@@ -453,7 +453,7 @@ nonisolated enum PunctuationRule: String, CaseIterable, Codable, Sendable {
     /// An example of the rule's fix, for Settings › Writing.
     var example: String? {
         switch self {
-        case .formatLists: return "1. 3. 2. → 1. 2. 3."
+        case .formatLists: return "1.First, 1. 3. 2. → 1. First, 1. 2. 3."
         case .formatHeadings: return "#Heading → # Heading"
         case .formatSpacing: return "hello  world → hello world"
         case .formatSpans: return "`hell`o → `hello`, ** hi ** → **hi**"

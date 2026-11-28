@@ -191,6 +191,70 @@ final class WritingPartnerTests: XCTestCase {
         XCTAssertEqual(WritingPartnerActiveVoice.shared.documentFlavor, .github)
     }
 
+    // MARK: Formatting & Broken Lists
+
+    func testBrokenListItemsTidyAfterLeavingTheList() throws {
+        let harness = try editor()
+        harness.textView.becomeFirstResponder()
+        type("1.First\n2.Second\n\nDone", in: harness)
+        waitForPartner(harness)
+        XCTAssertEqual(harness.text, "1. First\n2. Second\n\nDone")
+    }
+
+    func testDanglingListMarkerJoinsAfterLeavingTheList() throws {
+        let harness = try editor()
+        harness.textView.becomeFirstResponder()
+        type("1.\nFirst item\n\nDone", in: harness)
+        waitForPartner(harness)
+        XCTAssertEqual(harness.text, "1. First item\n\nDone")
+    }
+
+    func testSplitListSuggestionCardShowsFixListAndAcceptsOnCopyeditLayer() throws {
+        let initial = "1. First\n\nSecond\n\n3. Third"
+        let harness = try editor(initial)
+        let host = try XCTUnwrap(harness.coordinator.partnerHost)
+        let overlay = try XCTUnwrap(host.partnerCanvas as? IOSWritingPartnerOverlay)
+        let suggestion = JazzTextSuggestion(
+            id: "ios-fix-split-list",
+            kind: .list,
+            range: JazzTextRange(start: 0, end: (initial as NSString).length),
+            replacement: "1. First\n2. Second\n3. Third",
+            why: "Merge split list items"
+        )
+        let stub = StubWritingBandleader(handler: { _ in
+            JazzTextLeadResponse(
+                genre: .list,
+                palette: [JazzTextVoice(voice: .punctuate, strength: 1.0)],
+                suggestions: [suggestion],
+                why: "Split ordered list"
+            )
+        })
+        let partner = harness.coordinator.writingPartner
+        let detector = WritingPauseDetector(pauseDelay: 0)
+        detector.noteTyping(
+            character: 0x0A,
+            paragraph: initial,
+            range: NSRange(location: 0, length: (initial as NSString).length),
+            caret: (initial as NSString).length,
+            enterEndedSentence: true
+        )
+        partner.setBandleaderForTesting(stub)
+        partner.setPauseDetectorForTesting(detector)
+        partner.triggerPauseCheckForTesting(in: host)
+        waitForPartner(harness)
+
+        XCTAssertTrue(partner.hasActiveSuggestion)
+        XCTAssertNotNil(overlay.activeNoteView)
+        XCTAssertEqual(suggestion.promptTitle(replacing: initial), "Fix list")
+
+        XCTAssertTrue(harness.textView.acceptPartnerSuggestionAtCaret())
+        waitForPartner(harness)
+        XCTAssertEqual(harness.text, "1. First\n2. Second\n3. Third")
+        let layers = partner.currentLayers(in: host).edits
+        XCTAssertEqual(layers.map(\.layer), [.copyedit])
+        partner.setBandleaderForTesting(nil)
+    }
+
     // MARK: Pause
 
     func testPausingTheDocumentStopsFixes() throws {

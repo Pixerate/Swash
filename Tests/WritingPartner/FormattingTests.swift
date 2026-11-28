@@ -63,6 +63,42 @@ func runFormattingTests() {
     expectTidy("- one\n - two\n", "- one\n- two\n", rule: .formatLists)
     expectTidy("- one\n  - nested\n- two\n", "- one\n  - nested\n- two\n", rule: .formatLists)
 
+    // Broken & split list repairs (SWA-83)
+    expectTidy("1.First\n2.Second\n", "1. First\n2. Second\n", rule: .formatLists)
+    expectTidy("1)First\n", "1) First\n", rule: .formatLists)
+    expectTidy("1. First\n2.Second\n", "1. First\n2. Second\n", rule: .formatLists)
+    expectTidy("1. First\n2)Second\n", "1. First\n2. Second\n", rule: .formatLists)
+    expectTidy("-First\n-Second\n", "- First\n- Second\n", rule: .formatLists)
+    expectTidy("+First\n+Second\n", "+ First\n+ Second\n", rule: .formatLists)
+    expectTidy("- First\n-Second\n", "- First\n- Second\n", rule: .formatLists)
+    expectTidy("• milk\n• eggs\n", "- milk\n- eggs\n", rule: .formatLists)
+    expectTidy("◦ one\n◦ two\n", "- one\n- two\n", rule: .formatLists)
+    expectTidy("Intro:\n2. Second\n3. Third\n", "Intro:\n\n2. Second\n3. Third\n", rule: .formatLists)
+    expectTidy("1.\nFirst item\n", "1. First item\n", rule: .formatLists)
+    expectTidy("-\nFirst item\n", "- First item\n", rule: .formatLists)
+    expectTidy("1. Alpha\n2.\nBeta\n", "1. Alpha\n2. Beta\n", rule: .formatLists)
+    expectTidy("- one\n-\n- two\n", "- one\n- two\n", rule: .formatLists)
+    expectTidy("1. one\n2. \n3. two\n", "1. one\n2. two\n", rule: .formatLists)
+    expectTidy("1. one\n2. \n\nAfter\n", "1. one\n\nAfter\n", rule: .formatLists)
+    expectTidy("- one\n\n\n- two\n", "- one\n\n- two\n", rule: .formatLists)
+    expectTidy("- one\n- two\n\n- three\n", "- one\n- two\n- three\n", rule: .formatLists)
+    expectTidy("- one\n- two\n\n\n- three\n", "- one\n- two\n- three\n", rule: .formatLists)
+    expectTidy("1. First\n\n1. Second\n", "1. First\n2. Second\n", rule: .formatLists)
+    expectTidy("1. First\n2) Second\n", "1. First\n2. Second\n", rule: .formatLists)
+    expectTidy("- one\n\n- two\n\n- three\n", "- one\n\n- two\n\n- three\n", rule: .formatLists) // deliberate uniform loose list
+    check(tidied("1.\nFirst item\n", isActive: { $0 == .formatSpacing }).text == "1.\nFirst item\n",
+          "gapEdit never widens a dangling empty list marker before its paragraph")
+
+    // False-positive guards for broken list detection
+    expectTidy("3.14 is pi\n", "3.14 is pi\n", rule: .formatLists)
+    expectTidy("1.1 Introduction\n", "1.1 Introduction\n", rule: .formatLists)
+    expectTidy("*italic* text\n", "*italic* text\n", rule: .formatLists)
+    expectTidy("**bold** text\n", "**bold** text\n", rule: .formatLists)
+    expectTidy("---\n", "---\n", rule: .formatLists)
+    expectTidy("-Shakespeare\n", "-Shakespeare\n", rule: .formatLists)
+    expectTidy("The number of windows is\n14. The number of doors is 6.\n",
+               "The number of windows is\n14. The number of doors is 6.\n", rule: .formatLists)
+
     // MARK: Headings
     expectTidy("#Heading\n", "# Heading\n", rule: .formatHeadings)
     expectTidy("##Heading\n", "## Heading\n", rule: .formatHeadings)
@@ -115,6 +151,16 @@ func runFormattingTests() {
     expectTidy("- [] buy milk\n- [X] eggs\n", "- [ ] buy milk\n- [x] eggs\n", rule: .formatTasks)
     expectTidy("* [ ] one\n* [x] two\n", "- [ ] one\n- [x] two\n", rule: .formatTasks)
     expectTidy("- [link] text\n", "- [link] text\n", rule: .formatTasks)
+    expectTidy("-[ ] milk\n", "- [ ] milk\n", rule: .formatTasks)
+    expectTidy("-[] milk\n", "- [ ] milk\n", rule: .formatTasks)
+    expectTidy("-[x]milk\n", "- [x] milk\n", rule: .formatTasks)
+    expectTidy("- [ ]milk\n", "- [ ] milk\n", rule: .formatTasks)
+    expectTidy("- []milk\n", "- [ ] milk\n", rule: .formatTasks)
+    expectTidy("- [X]milk\n", "- [x] milk\n", rule: .formatTasks)
+    expectTidy("[ ] milk\n[x] eggs\n", "- [ ] milk\n- [x] eggs\n", rule: .formatTasks)
+    expectTidy("- [ ]\nFirst item\n", "- [ ] First item\n", rule: .formatTasks)
+    expectTidy("- []\nFirst item\n", "- [ ] First item\n", rule: .formatTasks)
+    expectTidy("- [x](https://example.com)\n", "- [x](https://example.com)\n", rule: .formatTasks)
 
     // MARK: Tables
     expectTidy("| a | bbb |\n|---|:-:|\n| cccc | d |\n", "| a    | bbb |\n| ---- | :-: |\n| cccc |  d  |\n", rule: .formatTables)
@@ -233,6 +279,11 @@ func runFormattingTests() {
         ("- [] milk\n- [X] eggs\n\nDone", "- [ ] milk\n- [x] eggs\n\nDone\n\n"),
         ("Use `hell`o here\n\nNext", "Use `hello` here\n\nNext\n\n"),
         ("```\nhello  world\n```\n\nNext", "```\nhello  world\n```\n\nNext\n\n"),
+        ("1.First\n2.Second\n\nAfter", "1. First\n2. Second\n\nAfter\n\n"),
+        ("1.\nFirst item\n\nAfter", "1. First item\n\nAfter\n\n"),
+        ("- [ ]\nFirst item\n\nAfter", "- [ ] First item\n\nAfter\n\n"),
+        ("1. one\n2. \n3. two\n\nAfter", "1. one\n2. two\n\nAfter\n\n"),
+        ("- one\n- \n\nAfter", "- one\n\nAfter\n\n"),
     ]
     for timeline in timelines {
         let result = typeWithFormatting(timeline.typed)
