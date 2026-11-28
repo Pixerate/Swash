@@ -268,16 +268,90 @@ final class WritingPartnerTests: XCTestCase {
         #endif
         XCTAssertGreaterThan(classes, 0, "NLTagger gave no word classes, so the partner would never fix its/it's, id/I'd or ill/I'll")
     }
+
+    // MARK: Pre-warm (SWA-43)
+
+    func testPrewarmBandleaderIfNeededEligibilityAndLifecycle() {
+        let suiteName = "WritingPartnerPrewarmTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        WritingPartnerDefaults.setIntroShown(true, defaults)
+        defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+        defaults.set(WritingPartnerProvider.onDevice.rawValue, forKey: WritingPartnerDefaults.provider)
+
+        let savedMakeOnDevice = WritingBandleaderFactory.makeOnDeviceBandleader
+        defer { WritingBandleaderFactory.makeOnDeviceBandleader = savedMakeOnDevice }
+
+        let stub = StubBandleader(provider: .onDevice, fails: false)
+        WritingBandleaderFactory.makeOnDeviceBandleader = { stub }
+
+        let textView = MarkdownEditingTextView()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        window.addSubview(textView)
+        let host = IOSWritingPartnerHost(textView: textView, isStyled: false)
+        host.rawText = { "Hello world." }
+
+        let session = WritingPartnerSession(defaults: defaults)
+        session.prewarmBandleaderIfNeeded(in: host)
+        XCTAssertEqual(stub.prewarmCount, 1, "Pre-warms when on-device is primary, editable, and intro is shown")
+        XCTAssertTrue((session.activeBandleaderForTesting as AnyObject) === stub)
+
+        // documentDidChange resets and allows re-warming
+        session.documentDidChange()
+        XCTAssertNil(session.activeBandleaderForTesting)
+        session.prewarmBandleaderIfNeeded(in: host)
+        XCTAssertEqual(stub.prewarmCount, 2, "Re-warms after documentDidChange()")
+
+        // Does not pre-warm when mode is .off
+        session.resetBandleaderSession()
+        defaults.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
+        session.prewarmBandleaderIfNeeded(in: host)
+        XCTAssertEqual(stub.prewarmCount, 2)
+
+        // Does not pre-warm when paused
+        defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+        session.setPaused(true, in: host)
+        session.prewarmBandleaderIfNeeded(in: host)
+        XCTAssertEqual(stub.prewarmCount, 2)
+        session.setPaused(false, in: host)
+        XCTAssertEqual(stub.prewarmCount, 3, "Unpausing pre-warms")
+
+        // Does not pre-warm when .pixerate is primary
+        session.resetBandleaderSession()
+        defaults.set(WritingPartnerProvider.pixerate.rawValue, forKey: WritingPartnerDefaults.provider)
+        session.prewarmBandleaderIfNeeded(in: host)
+        XCTAssertEqual(stub.prewarmCount, 3)
+
+        // Does not pre-warm before first-run intro is answered
+        defaults.set(WritingPartnerProvider.onDevice.rawValue, forKey: WritingPartnerDefaults.provider)
+        WritingPartnerDefaults.setIntroShown(false, defaults)
+        session.prewarmBandleaderIfNeeded(in: host)
+        XCTAssertEqual(stub.prewarmCount, 3)
+        session.chooseIntroductionMode(.copyedit, in: host)
+        XCTAssertEqual(stub.prewarmCount, 4, "Answering intro with Copyedit pre-warms")
+
+        // Does not pre-warm when host is not editable
+        session.resetBandleaderSession()
+        textView.isEditable = false
+        session.prewarmBandleaderIfNeeded(in: host)
+        XCTAssertEqual(stub.prewarmCount, 4)
+    }
 }
 
 /// A pause-tier bandleader that answers with nothing to change, or fails like a dropped connection.
 private final class StubBandleader: WritingBandleader, @unchecked Sendable {
     let provider: WritingPartnerProvider
     var fails: Bool
+    private(set) var prewarmCount = 0
 
     init(provider: WritingPartnerProvider, fails: Bool) {
         self.provider = provider
         self.fails = fails
+    }
+
+    func prewarm() {
+        prewarmCount += 1
     }
 
     func lead(request: JazzTextLeadRequest) async throws -> JazzTextLeadResponse? {

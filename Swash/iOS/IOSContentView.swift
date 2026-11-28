@@ -153,6 +153,7 @@ struct IOSContentView: View {
                 }
             }
             editor.flavor = document.flavor
+            editor.prewarmWritingPartner()
             refreshConflicts()
         }
         .onChange(of: document.flavor) { _, flavor in
@@ -168,6 +169,7 @@ struct IOSContentView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 WritingPartnerActiveVoice.shared.documentFlavor = document.flavor
+                editor.prewarmWritingPartner()
                 refreshConflicts()
             }
         }

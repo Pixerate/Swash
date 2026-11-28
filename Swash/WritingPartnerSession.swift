@@ -313,6 +313,9 @@ final class WritingPartnerSession {
         WritingPartnerDefaults.setIntroShown(true, defaults)
         defaults.set(chosenMode.rawValue, forKey: WritingPartnerDefaults.mode)
         hideIntroduction(in: host)
+        if chosenMode != .off {
+            prewarmBandleaderIfNeeded(in: host)
+        }
     }
 
     /// Dismisses the first-run introduction ("Not now" / Escape), remembering `.off` in `UserDefaults`.
@@ -360,6 +363,8 @@ final class WritingPartnerSession {
             hideIntroduction(in: host)
             dismissUndoReminder(in: host)
             (host ?? currentHost)?.setSystemTextAssistsSuppressed(false)
+        } else {
+            prewarmBandleaderIfNeeded(in: host)
         }
         onPauseChange?(paused)
     }
@@ -1373,6 +1378,38 @@ final class WritingPartnerSession {
             guard let self, let host else { return }
             self.evaluatePause(in: host)
         }
+    }
+
+    func prewarmBandleaderIfNeeded(in host: (any WritingPartnerHost)? = nil) {
+        guard let host = host ?? currentHost, host.partnerCanEdit else { return }
+        currentHost = host
+        guard WritingPartnerDefaults.mode(defaults) != .off, !isPaused, !hasActiveIntroduction else { return }
+
+        let factoryOverride = MainActor.assumeIsolated { WritingBandleaderFactory.overrideBandleader }
+        let override = testingBandleader ?? factoryOverride
+        if override == nil, !WritingPartnerDefaults.introShown(defaults) {
+            return
+        }
+
+        let rawText = host.partnerRawText
+        if !rawText.isEmpty {
+            let detectedLanguage = GrammarLanguageSupport.detectLanguage(in: rawText)
+            guard GrammarLanguageSupport.onDeviceSupportedLanguages.contains(detectedLanguage) else { return }
+        }
+
+        if let override {
+            if activeBandleader == nil {
+                activeBandleader = override
+            }
+            activeBandleader?.prewarm()
+            return
+        }
+
+        guard WritingPartnerDefaults.provider(defaults) == .onDevice else { return }
+        if activeBandleader?.provider != .onDevice {
+            activeBandleader = MainActor.assumeIsolated { WritingBandleaderFactory.makeBandleader(.onDevice) }
+        }
+        activeBandleader?.prewarm()
     }
 
     @MainActor
