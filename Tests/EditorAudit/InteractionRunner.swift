@@ -2,6 +2,7 @@ import Foundation
 import MacAppKitExtras
 import SwiftUI
 import AppKit
+import FlairEffects
 import PixerateCore
 import PixerateMarkdown
 
@@ -1452,11 +1453,38 @@ struct InteractionRunner {
              log("find-replace-all-one-undo", original, "\(afterReplace == "One dog.\n\n| cat | B |\n|---|---|\n| 1 | 2 |\n\nTwo dog.\n\n![cat](cat.png)\n\nLast dog.") \(actionName) \(b.text == original)",
                  "Replace All leaves tables and images alone and one undo puts every match back",
                  expect: "true Replace All true") }
-        do { let b = TextBox("Intro.\n\n| cat | B |\n|---|---|\n| 1 | 2 |\n\n![cat photo](cat.png)\n\nEnd."); let tv = makeEditor(b)
+        do { let original = "Intro.\n\n| cat | B |\n|---|---|\n| 1 | 2 |\n\n![cat photo](cat.png)\n\nEnd."; let tv = makeEditor(TextBox(original))
              let counts = tv.textStorage.map { EditorFind.attachmentMatches(of: "cat", in: $0) }
              log("find-counts-attachment-matches", "", "tables=\(counts?.tables ?? -1) images=\(counts?.images ?? -1) visible=\(EditorFind.matches(of: "cat", in: tv.string as NSString).count)",
                  "matches inside the collapsed table and image are counted for the hint",
                  expect: "tables=1 images=2 visible=0") }
+
+        // SWA-82: Partner style settings section should not render the redundant treatment description footer
+        do {
+            let sectionHost = NSHostingView(rootView: Form { WritingPartnerStyleSection(level: .copyedit) }
+                .formStyle(.grouped)
+                .frame(width: 480))
+            sectionHost.layoutSubtreeIfNeeded()
+            let sectionHeight = sectionHost.fittingSize.height
+
+            let referenceHost = NSHostingView(rootView: Form {
+                Section {
+                    Picker("Partner style", selection: .constant(WritingPartnerDefaults.defaultStyle)) {
+                        Text("Default").tag(WritingPartnerDefaults.defaultStyle)
+                    }
+                    Color.clear.frame(height: 64)
+                }
+            }
+            .formStyle(.grouped)
+            .frame(width: 480))
+            referenceHost.layoutSubtreeIfNeeded()
+            let referenceHeight = referenceHost.fittingSize.height
+
+            let hasExtraFooterHeight = sectionHeight > referenceHeight + 8
+            log("partner-style-no-redundant-footer", "", "extraFooter=\(hasExtraFooterHeight)",
+                "Partner style section height (\(Int(sectionHeight))pt) matches footerless reference (\(Int(referenceHeight))pt)",
+                expect: "extraFooter=false")
+        }
 
         try? out.write(toFile: CommandLine.arguments[1], atomically: true, encoding: .utf8)
         print(out)
