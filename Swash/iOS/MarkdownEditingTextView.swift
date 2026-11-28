@@ -422,6 +422,37 @@ class MarkdownEditingTextView: UITextView {
         undoManager?.endUndoGrouping()
     }
 
+    // MARK: Paste
+
+    override func paste(_ sender: Any?) {
+        performTrackedPaste { super.paste(sender) }
+    }
+
+    override func pasteAndMatchStyle(_ sender: Any?) {
+        performTrackedPaste { super.pasteAndMatchStyle(sender) }
+    }
+
+    private func performTrackedPaste(_ body: () -> Void) {
+        guard let partner = writingPartner, let host = writingPartnerHost else {
+            body()
+            return
+        }
+        let rawBefore = markdownSelection
+        let lengthBefore = (markdownText as NSString).length
+        partner.isPasting = true
+        defer { partner.isPasting = false }
+        body()
+        if !partner.didNotePasteInWillType {
+            let afterNS = markdownText as NSString
+            let insertedLength = afterNS.length - (lengthBefore - rawBefore.length)
+            if insertedLength > 0, rawBefore.location >= 0, rawBefore.location + insertedLength <= afterNS.length {
+                let inserted = afterNS.substring(with: NSRange(location: rawBefore.location, length: insertedLength))
+                partner.willType(inserted, inRaw: rawBefore, host: host)
+                partner.didChange(in: host)
+            }
+        }
+    }
+
     // MARK: Hardware keyboard
 
     override var keyCommands: [UIKeyCommand]? {
