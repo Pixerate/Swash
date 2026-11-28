@@ -18,7 +18,8 @@ let fakeSpelling: (String, NSRange, String) -> String? = { word, _, _ in
 
 func type(_ typed: String, after prefix: String = "", suffix: String = "", flavor: MarkdownFlavor = .github,
           isActive: (PunctuationRule) -> Bool = { !$0.isTypography },
-          spelling: ((String, NSRange, String) -> String?)? = nil) -> (text: String, rules: [PunctuationRule]) {
+          spelling: ((String, NSRange, String) -> String?)? = nil,
+          tagger: @escaping TextMechanicsTagger = TextMechanics.naturalLanguageTagger) -> (text: String, rules: [PunctuationRule]) {
     var text = prefix
     var rules: [PunctuationRule] = []
     for character in typed {
@@ -27,7 +28,7 @@ func type(_ typed: String, after prefix: String = "", suffix: String = "", flavo
         let full = text + suffix
         let document = MarkdownDocument.parse(full, flavor: flavor)
         let edits = PunctuateVoice.edits(text: full, boundary: boundary, document: document, flavor: flavor, isActive: isActive,
-                                         spellingCorrection: spelling)
+                                         spellingCorrection: spelling, tagger: tagger)
         var updated = full as NSString
         for edit in edits.sorted(by: { $0.range.location > $1.range.location }) {
             updated = updated.replacingCharacters(in: edit.range, with: edit.replacement) as NSString
@@ -39,8 +40,10 @@ func type(_ typed: String, after prefix: String = "", suffix: String = "", flavo
 }
 
 func expect(_ typed: String, _ expected: String, after prefix: String = "", suffix: String = "", flavor: MarkdownFlavor = .github,
+            isActive: (PunctuationRule) -> Bool = { !$0.isTypography },
+            tagger: @escaping TextMechanicsTagger = TextMechanics.naturalLanguageTagger,
             line: Int = #line) {
-    let result = type(typed, after: prefix, suffix: suffix, flavor: flavor).text
+    let result = type(typed, after: prefix, suffix: suffix, flavor: flavor, isActive: isActive, tagger: tagger).text
     if result == expected {
         passes += 1
     } else {
@@ -61,7 +64,7 @@ expect("It doesnt matter, ", "It doesn't matter, ")
 expect("Dont go ", "Don't go ")
 expect("DONT STOP ", "DON'T STOP ")
 expect("Well im here ", "Well I'm here ")
-expect("Its fine, well see ", "Its fine, well see ") // real words without an apostrophe stay
+expect("Its fine, well see ", "It's fine, well see ") // predicate adjective before comma
 expect("its really interesting ", "It's really interesting ")
 expect("I think its a good day ", "I think it's a good day ")
 expect("its going well ", "It's going well ")
@@ -73,6 +76,62 @@ expect("in its own way ", "In its own way ")
 expect("its about time ", "Its about time ")
 expect("See `its really` ", "See `its really` ")
 expect("The wont of it ", "The wont of it ")
+// SWA-42 reproduction: predicate-adjective it's, -s verb/noun homograph guard, won't, and let's
+expect("its easy to add ", "It's easy to add ")
+expect("and if its stable weve got ", "And if it's stable we've got ")
+expect("and its ok when ", "And it's OK when ")
+expect("but its much harder to ", "But it's much harder to ")
+expect("I think its stable.\n", "I think it's stable.\n")
+expect("once warm, its fine\n", "Once warm, it's fine.\n")
+expect("tracks whether its fixes are kept ", "Tracks whether its fixes are kept ")
+expect("It wont replace ", "It won't replace ")
+expect("but it wont rewrite ", "But it won't rewrite ")
+expect("wont you stay for dinner\n", "Won't you stay for dinner?\n")
+expect("I asked, but he wont.\n", "I asked, but he won't.\n")
+expect("lets go ", "Let's go ")
+expect("lets check the logs ", "Let's check the logs ")
+expect("ok, lets merge ", "OK, let's merge ")
+expect("lets not forget ", "Let's not forget ")
+expect("lets just ship ", "Let's just ship ")
+
+// SWA-42 negative homograph traps (must remain untouched)
+expect("its big red ball ", "Its big red ball ")
+expect("on its own.\n", "On its own.\n")
+expect("at its best.\n", "At its best.\n")
+expect("for its good to ", "For its good to ")
+expect("Its original was lost ", "Its original was lost ")
+expect("As was her wont, ", "As was her wont, ")
+expect("He is wont to complain ", "He is wont to complain ")
+expect("His customary wont was ", "His customary wont was ")
+expect("She lets the cat out ", "She lets the cat out ")
+expect("This lets it edit ", "This lets it edit ")
+expect("Swash lets people write ", "Swash lets people write ")
+expect("emits URLs and lets the schema decide ", "Emits URLs and lets the schema decide ")
+expect("stops propagation, lets printable keys through ", "Stops propagation, lets printable keys through ")
+expect("Short lets in London ", "Short lets in London ")
+expect("Lets the cat out ", "Lets the cat out ")
+
+// SWA-42 Slack Chat voice parity & curly quotes composition
+expect("if its stable weve ", "if it's stable we've ", flavor: .slack)
+expect("wont go ", "won't go ", flavor: .slack)
+expect("- lets check ", "- let's check ", flavor: .slack)
+expect("its easy to add ", "It’s easy to add ", isActive: { _ in true })
+expect("It wont replace ", "It won’t replace ", isActive: { _ in true })
+expect("lets go ", "Let’s go ", isActive: { _ in true })
+
+// SWA-42 Nil-tagger Simulator fallback (zero false-positive edits)
+let emptyTagger: TextMechanicsTagger = { _ in [] }
+expect("its easy to add ", "Its easy to add ", tagger: emptyTagger)
+expect("It wont replace ", "It wont replace ", tagger: emptyTagger)
+expect("lets go ", "Lets go ", tagger: emptyTagger)
+
+// SWA-42 Protected Markdown contexts
+expect("See `its easy to` ", "See `its easy to` ")
+expect("See `wont go` ", "See `wont go` ")
+expect("See `lets check` ", "See `lets check` ")
+expect("See $its easy to$ ", "See $its easy to$ ")
+expect("| its easy | wont go | lets check |\n", "| its easy | wont go | lets check |\n")
+expect("[its easy](https://example.com/wont/lets) ", "[its easy](https://example.com/wont/lets) ")
 expect("iPhone is here ", "iPhone is here ")
 expect("Ask McDonalds now ", "Ask McDonalds now ")
 
