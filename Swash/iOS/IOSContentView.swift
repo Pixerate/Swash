@@ -341,6 +341,7 @@ struct IOSContentView: View {
     /// Where a vertical fold crosses this view (iOS 27.1's division region), if one does, with room
     /// for a pane on each side.
     private static func foldX(in proxy: GeometryProxy) -> CGFloat? {
+        #if canImport(SwiftUI, _version: 8.1)
         guard #available(iOS 27.1, *) else { return nil }
         let folds = proxy.reservedRegions(kind: .division).filter { $0.isActive && $0.frame.height > $0.frame.width }
         guard let fold = folds.first else { return nil }
@@ -348,6 +349,9 @@ struct IOSContentView: View {
         let minimumPane: CGFloat = 200
         guard x > minimumPane, x < proxy.size.width - minimumPane else { return nil }
         return x
+        #else
+        return nil
+        #endif
     }
 
     /// Edit Text for every flavour: Slack mrkdwn is parsed onto the same model (SlackMarkdown).

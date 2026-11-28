@@ -1157,11 +1157,15 @@ extension ToolbarContent {
     /// `visibilityPriority(_:)` where available (iOS 27); earlier systems keep the default order.
     @ToolbarContentBuilder
     func overflowPriority(_ priority: ToolbarOverflowPriority) -> some ToolbarContent {
+        #if canImport(SwiftUI, _version: 8.0)
         if #available(iOS 27.0, *) {
             visibilityPriority(priority == .high ? .high : .low)
         } else {
             self
         }
+        #else
+        self
+        #endif
     }
 }
 

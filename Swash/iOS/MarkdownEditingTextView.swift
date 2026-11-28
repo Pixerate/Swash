@@ -394,6 +394,13 @@ class MarkdownEditingTextView: UITextView {
 
     /// The replacement `replaceUndoably` is making, while it makes it.
     private var applyingReplacement: (range: NSRange, text: String)?
+    /// Prevents UIKit from re-entering `replace(_:withText:)` with smart punctuation during our own edit.
+    private var isInOwnReplace = false
+
+    override func replace(_ range: UITextRange, withText text: String) {
+        guard !isInOwnReplace else { return }
+        super.replace(range, withText: text)
+    }
 
     /// Whether a change the delegate is asked about is allowed: anything, except while Swash makes
     /// its own replacement, when only that replacement is. Once a text field with smart punctuation
@@ -412,12 +419,14 @@ class MarkdownEditingTextView: UITextView {
               let textRange = textRange(from: start, to: end) else { return }
         isApplyingEdit = true
         applyingReplacement = (range, replacement)
+        isInOwnReplace = true
         defer {
+            isInOwnReplace = false
             isApplyingEdit = false
             applyingReplacement = nil
         }
         undoManager?.beginUndoGrouping()
-        replace(textRange, withText: replacement)
+        super.replace(textRange, withText: replacement)
         undoManager?.setActionName(actionName)
         undoManager?.endUndoGrouping()
     }
@@ -1166,18 +1175,14 @@ class MarkdownEditingTextView: UITextView {
     /// step. A plain `insertText` from code does neither, and wipes the undo history (GOTCHAS #68).
     func typeFromBar(_ string: String) {
         let range = selectedRange
-        guard delegate?.textView?(self, shouldChangeTextIn: range, replacementText: string) ?? true,
-              let textRange = selectedTextRange else { return }
+        guard delegate?.textView?(self, shouldChangeTextIn: range, replacementText: string) ?? true else { return }
         // Edit Text restyles on the next turn of the run loop, which clears an undo step made
         // outside its own edits: go through the coordinator, which restyles in the same step
         if let styled = self as? StyledUITextView, let coordinator = styled.coordinator {
             coordinator.replaceSelection(with: string, in: styled, actionName: "Typing")
             return
         }
-        undoManager?.beginUndoGrouping()
-        replace(textRange, withText: string)
-        undoManager?.setActionName("Typing")
-        undoManager?.endUndoGrouping()
+        replaceUndoably(range, with: string, actionName: "Typing")
     }
 
     /// Generates character buttons for the accessory bar (#191).
