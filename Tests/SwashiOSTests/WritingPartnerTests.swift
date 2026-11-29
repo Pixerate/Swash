@@ -279,16 +279,18 @@ final class WritingPartnerTests: XCTestCase {
         // Untouched while the caret is still in the block
         XCTAssertEqual(harness.text, "#Heading")
 
-        type("\n\nNext paragraph", in: harness)
+        // End on the partner's tidy: typing from code after it isn't undoable and clears the
+        // undo history (GOTCHAS #68)
+        type("\n\n", in: harness)
         waitForPartner(harness)
-        XCTAssertEqual(harness.text, "# Heading\n\nNext paragraph")
+        XCTAssertEqual(harness.text, "# Heading\n\n")
 
         let undoManager = try XCTUnwrap(harness.textView.undoManager)
         XCTAssertTrue(undoManager.canUndo)
         XCTAssertEqual(undoManager.undoActionName, "Formatting")
         undoManager.undo()
         harness.pump(0.2)
-        XCTAssertEqual(harness.text, "#Heading\n\nNext paragraph")
+        XCTAssertEqual(harness.text, "#Heading\n\n")
         XCTAssertEqual(harness.coordinator.rawRange(forStorage: harness.textView.selectedRange, in: harness.textView).location,
                        (harness.text as NSString).length)
     }
@@ -303,7 +305,9 @@ final class WritingPartnerTests: XCTestCase {
         waitForPartner(harness)
         XCTAssertEqual(harness.text, "Don't ")
 
-        typeUndoably("next", in: harness.textView)
+        // The keyboard bar's undoable path: Edit Text restyles in the same step, so the typing
+        // stays undoable (a plain replace from code is cleared by the restyle, GOTCHAS #68)
+        for character in "next" { harness.textView.typeFromBar(String(character)) }
         harness.pumpUntilStyled()
         waitForPartner(harness)
         XCTAssertEqual(harness.text, "Don't next")
