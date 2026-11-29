@@ -1,6 +1,8 @@
 # Performance Audit
 
 **Date:** 2026-10-14 · **Build audited:** `main` @ `ed603fc` (v1.8.6)
+> **Historical:** Split view, which several findings below measure, has since been removed (`docs/READING_AND_WRITING.md`, principle 4).
+
 **Scope:** typing latency in every view mode, the preview, image and folder access, the Markdown parser, rich rendering (math and Mermaid), launch and document open, and the Quick Look, thumbnail, share and widget extensions.
 
 ## Summary
