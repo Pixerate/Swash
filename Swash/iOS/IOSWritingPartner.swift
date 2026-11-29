@@ -643,10 +643,10 @@ final class IOSWritingPartnerOverlay: UIView, WritingPartnerCanvas {
         undoReminder = nil
     }
 
-    func showSuggestionPrompt(suggestion: JazzTextSuggestion, at rect: CGRect,
+    func showSuggestionPrompt(suggestion: JazzTextSuggestion, original: String? = nil, at rect: CGRect,
                               onAccept: @escaping () -> Void, onDismiss: @escaping () -> Void) {
         hideSuggestionPrompt()
-        suggestionPrompt = place(PartnerSuggestionCard(title: suggestion.kind.title, why: suggestion.why,
+        suggestionPrompt = place(PartnerSuggestionCard(title: suggestion.promptTitle(replacing: original), why: suggestion.why,
                                                        symbol: suggestion.kind.symbolName,
                                                        onAccept: onAccept, onDismiss: onDismiss), near: rect)
     }
@@ -817,6 +817,13 @@ struct PartnerSuggestionCard: View {
 
 #Preview("Suggestion", traits: .sizeThatFitsLayout) {
     PartnerSuggestionCard(title: "List", why: "These three lines read as a list.", symbol: "list.bullet",
+                          onAccept: {}, onDismiss: {})
+        .padding()
+        .frame(width: 360)
+}
+
+#Preview("Fix list suggestion", traits: .sizeThatFitsLayout) {
+    PartnerSuggestionCard(title: "Fix list", why: "Merge these split list items into one ordered list.", symbol: "list.bullet",
                           onAccept: {}, onDismiss: {})
         .padding()
         .frame(width: 360)

@@ -70,7 +70,7 @@ protocol WritingPartnerCanvas: AnyObject {
     func hideIntroduction()
     func showUndoReminder(at rect: CGRect, text: String, onPause: @escaping () -> Void, onDismiss: @escaping () -> Void)
     func hideUndoReminder()
-    func showSuggestionPrompt(suggestion: JazzTextSuggestion, at rect: CGRect,
+    func showSuggestionPrompt(suggestion: JazzTextSuggestion, original: String?, at rect: CGRect,
                               onAccept: @escaping () -> Void, onDismiss: @escaping () -> Void)
     func hideSuggestionPrompt()
 }
