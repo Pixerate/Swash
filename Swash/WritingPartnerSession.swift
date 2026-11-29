@@ -178,10 +178,7 @@ final class WritingPartnerSession {
     /// it tidies a block once the caret has left it, and never touches text nobody edited.
     private(set) var formattingDirty: [NSRange] = []
     /// Set around paste calls so `willType` records pasted ranges for immediate continuation cleanup.
-    var isPasting = false {
-        didSet { if isPasting { didNotePasteInWillType = false } }
-    }
-    private(set) var didNotePasteInWillType = false
+    var isPasting = false
     private var pendingPasteRanges: [NSRange] = []
     private var isTidyScheduled = false
     /// The partner's undo steps since the person last typed, oldest first: typing keeps them all,
@@ -442,7 +439,6 @@ final class WritingPartnerSession {
     /// typing: not for Swash's edits, restyling, SwiftUI updates or Writing Tools.
     func willType(_ string: String?, inRaw raw: NSRange, host: any WritingPartnerHost) {
         currentHost = host
-        if isPasting { didNotePasteInWillType = true }
         // The person's typing (and undo) moves the partner's layers; what it rewrites becomes theirs (#229)
         if !layers.isEmpty {
             layers.move(through: raw, replacement: string ?? "")

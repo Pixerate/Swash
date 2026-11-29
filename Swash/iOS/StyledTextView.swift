@@ -739,7 +739,12 @@ struct StyledTextView: UIViewRepresentable {
             storage.enumerateAttribute(.attachment, in: storageRegion, options: []) { value, _, _ in
                 (value as? TableTextAttachment)?.host?.view.removeFromSuperview()
             }
-            storage.replaceCharacters(in: storageRegion, with: raw.substring(with: NSRange(location: start, length: end - start)))
+            // Only when the characters differ (a collapsed attachment): a character edit made outside
+            // UIKit's own input clears the text view's undo and redo history (GOTCHAS #131)
+            let rawRegion = raw.substring(with: NSRange(location: start, length: end - start))
+            if (storage.string as NSString).substring(with: storageRegion) != rawRegion {
+                storage.replaceCharacters(in: storageRegion, with: rawRegion)
+            }
             let region = NSRange(location: storageStart, length: end - start)
             storage.setAttributes(baseAttributes, range: region)
 
