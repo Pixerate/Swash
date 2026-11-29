@@ -1,6 +1,6 @@
 # Swash Brand
 
-> Draft for review. Collected from the app icon ([APP_ICON.md](APP_ICON.md), `brand/swash-avatar-1024.png`) and the Swash sticker set's style guide (`Pixerate/stickers`, `docs/sets/swash.md`). A person needs to approve it before it counts as settled.
+> Draft for review. Collected from the app icon ([APP_ICON.md](APP_ICON.md), `brand/swash-avatar-1024.png`), the marketing site's colours (`site/src/styles/global.css`) and the Swash sticker set's style guide (`Pixerate/stickers`, `docs/sets/swash.md`). A person needs to approve it before it counts as settled.
 
 This page is the reference for drawing Swash's own UI elements: list bullets, task checkboxes, callout icons, empty states, and anything else Swash draws itself instead of using a system control. System controls (toolbars, sheets, menus, Settings) stay standard iOS and macOS and follow the HIG.
 
@@ -8,20 +8,24 @@ This page is the reference for drawing Swash's own UI elements: list bullets, ta
 
 A calligraphic serif **S** with a looping **swash** flourish that breaks up into small **rounded-square pixels**. The swash stands for writing and the pixels stand for Pixerate.
 
-## Two moods
+## One palette, two finishes
 
-| Where | Look |
+Everything uses the same colours: pink → fuchsia → violet → indigo, with violet-black ink, cool white and obsidian. Only the finish changes.
+
+| Where | Finish |
 | --- | --- |
-| App icon, avatar, marketing | Neon: glossy pink → fuchsia → violet → indigo glow on a dark obsidian-violet background. |
-| Stickers (`art/swash/`) | Ink and parchment: midnight-plum lines and burnished gold on cream by day, gold on slate by night. Calligraphic swash tails and ink speckles. |
+| App icon, avatar | Glossy and dimensional: a neon glow on a dark obsidian-violet background. |
+| Marketing site, UI chrome | Flat: the site's ink, page and surface colours with the fuchsia accent, and pixel-square speckles in the gradient. |
+| Stickers (`art/swash/`) | Flat and calm: violet-black ink on cool white by day, lavender on obsidian by night, swashes in the pink → fuchsia → violet gradient, pixel-square speckles, and a soft fuchsia glow by night only. |
 
-Use the neon palette for UI chrome, and keep ink and parchment for sticker art. The sticker guide's section "Relationship to the Swash brand" says what the two share: the swash stroke, the pixel square (stickers may use it as a speckle), and tintable flourishes taking the Swash accent inside the app.
+The sticker guide's section "Relationship to the Swash brand" says what the stickers share with the app: the palette, the swash stroke, the pixel square, and tintable flourishes taking the Swash accent inside the app.
 
 ## Palette for UI elements
 
 | Role | Light | Dark | Notes |
 | --- | --- | --- | --- |
 | Accent (primary fuchsia) | `#C800DE` | `#EE6BFF` | Use the darker value on light backgrounds so it has enough contrast; it is Pixerate's `--primary`. |
+| Accent on tinted pages | `#B400C8` | `#EE6BFF` | The marketing site's `--accent`, and the tint for sticker flourishes inside Swash. `#C800DE` falls just short of 4.5:1 on the site's `#FBF9FC` page; `#B400C8` reaches 5.3:1. |
 | Accent gradient | `#EC4899` → `#E12AFB` → `#8E51FF` | same | For small fills only, such as active states (not list markers, which are native). |
 | Deep indigo | `#4338CA` | `#6D63F0` | Gradient end and secondary accent. |
 | Muted marker | `secondaryLabel` | `secondaryLabel` | Unticked boxes and bullets at rest, so the text stays the focus. |
