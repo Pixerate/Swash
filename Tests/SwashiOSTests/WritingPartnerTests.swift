@@ -202,9 +202,12 @@ final class WritingPartnerTests: XCTestCase {
     }
 
     func testDanglingListMarkerJoinsAfterLeavingTheList() throws {
-        let harness = try editor()
+        // Start from the dangling marker: Return straight after `1.` ends an empty list item
+        // (removing the marker) before the partner sees it
+        let harness = try editor("1.\nFirst item")
         harness.textView.becomeFirstResponder()
-        type("1.\nFirst item\n\nDone", in: harness)
+        harness.caret(after: "First item")
+        type("\n\nDone", in: harness)
         waitForPartner(harness)
         XCTAssertEqual(harness.text, "1. First item\n\nDone")
     }
