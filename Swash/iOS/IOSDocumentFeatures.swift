@@ -450,6 +450,10 @@ final class DocumentShareItemSource: NSObject, UIActivityItemSource {
     let fileURL: URL
     let flavor: MarkdownFlavor
     private let originalFileURL: URL?
+    /// Turns the HTML into rich text for Notes. UIKit's HTML import runs WebKit synchronously on the
+    /// main thread; tests swap in their own converter, because on a loaded CI simulator WebKit's
+    /// helper processes can fail to start and the import stalls for minutes before giving up.
+    var attributedStringFromHTML: (String) -> NSAttributedString? = DocumentExporter.attributedString(fromHTML:)
 
     var source: DocumentExporter.Source {
         DocumentExporter.Source(text: text, flavor: flavor, fileURL: originalFileURL, title: title)
@@ -500,14 +504,7 @@ final class DocumentShareItemSource: NSObject, UIActivityItemSource {
             return UIMarkupTextPrintFormatter(markupText: html)
         }
         if activityType?.rawValue == "com.apple.mobilenotes.SharingExtension" || activityType?.rawValue.contains("mobilenotes") == true {
-            if let data = html.data(using: .utf8),
-               let attributed = try? NSAttributedString(data: data, options: [
-                   .documentType: NSAttributedString.DocumentType.html,
-                   .characterEncoding: String.Encoding.utf8.rawValue
-               ], documentAttributes: nil) {
-                return attributed
-            }
-            return text
+            return attributedStringFromHTML(html) ?? text
         }
         return text
     }
