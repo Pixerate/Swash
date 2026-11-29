@@ -17,7 +17,7 @@ if [[ $what == render || $what == all ]]; then
   "$OUT/render" "$OUT/render-out" | sed -n "/^RENDER/,\$p"; echo "Rendering report: $OUT/render-out/report.md (side-by-side PNGs in shots/)"
 fi
 if [[ $what == interact || $what == all ]]; then
-  swiftc $EXTRAS -O -target arm64-apple-macos14.0 -sdk "$SDK" $CORE Swash/BubbleMenuView.swift Swash/AlertTypeSymbol.swift Swash/DocumentExporter.swift Tests/EditorAudit/InteractionRunner.swift -o "$OUT/interact"
+  swiftc $EXTRAS -O -target arm64-apple-macos15.0 -sdk "$SDK" $CORE Swash/BubbleMenuView.swift Swash/AlertTypeSymbol.swift Swash/DocumentExporter.swift Swash/SwashDocument.swift Swash/ViewMode.swift Swash/PreviewModifiers.swift Swash/WritingPartnerStyleSettings.swift Tests/EditorAudit/InteractionRunner.swift -o "$OUT/interact"
   "$OUT/interact" "$OUT/interaction.md" | sed -n "/^INTERACTION/,\$p"; echo "Interaction report: $OUT/interaction.md"
 fi
 if [[ $what == bubble || $what == all ]]; then

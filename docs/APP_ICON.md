@@ -5,7 +5,7 @@ This document records the brand palette, prompts, and rendering pipeline used to
 ## 1. Pixerate Brand Palette
 
 - **Background**: Deep obsidian-violet gradient (`#0D061A` to `#1A0B2E`)
-- **Primary Fuchsia (`--primary` / `AccentColor`)**: `#EE6BFF` (light) / `#C800DE` (dark)
+- **Primary Fuchsia (`--primary`)**: `#C800DE` (light) / `#EE6BFF` (dark). The darker value is for light backgrounds, as in [BRAND.md](BRAND.md). `AccentColor` in the asset catalog is still the system default.
 - **Glow Outline (`GlowOutline`)**: `#E12AFB` (`oklch(0.667 0.295 322.15)`)
 - **Glow Shadow (`GlowShadow`)**: `#8E51FF` / `#7F22FE` (`oklch(0.606 0.25 292.717)`)
 - **Swash / Pixel Gradient**: Hot pink (`#EC4899` / `#EE1D7E`) → electric fuchsia (`#E12AFB`) → luminous violet (`#8E51FF`) → electric indigo (`#4338CA`)

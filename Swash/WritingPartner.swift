@@ -453,7 +453,7 @@ nonisolated enum PunctuationRule: String, CaseIterable, Codable, Sendable {
     /// An example of the rule's fix, for Settings › Writing.
     var example: String? {
         switch self {
-        case .formatLists: return "1. 3. 2. → 1. 2. 3."
+        case .formatLists: return "1.First, 1. 3. 2. → 1. First, 1. 2. 3."
         case .formatHeadings: return "#Heading → # Heading"
         case .formatSpacing: return "hello  world → hello world"
         case .formatSpans: return "`hell`o → `hello`, ** hi ** → **hi**"
@@ -648,7 +648,8 @@ nonisolated struct PunctuateVoice: WritingPartner, Sendable {
         flavor: MarkdownFlavor,
         enterEndedLine: Bool? = nil,
         isActive: (PunctuationRule) -> Bool = { _ in true },
-        spellingCorrection: ((_ word: String, _ range: NSRange, _ text: String) -> String?)? = nil
+        spellingCorrection: ((_ word: String, _ range: NSRange, _ text: String) -> String?)? = nil,
+        tagger: @escaping TextMechanicsTagger = TextMechanics.naturalLanguageTagger
     ) -> [PunctuationEdit] {
         withoutActuallyEscaping(isActive) { isActive in
             let ns = text as NSString
@@ -661,10 +662,37 @@ nonisolated struct PunctuateVoice: WritingPartner, Sendable {
                 enabled: { $0 == .terminalPunctuation ? false : isActive(PunctuationRule($0)) },
                 enterEndedLine: enterEndedLine,
                 spelling: spellingCorrection,
-                tagger: TextMechanics.naturalLanguageTagger
+                tagger: tagger
             )
-            let baseEdits = TextMechanics.edits(at: boundary, in: text, document: document, options: options).map {
+            var baseEdits = TextMechanics.edits(at: boundary, in: text, document: document, options: options).map {
                 PunctuationEdit(range: $0.range, replacement: $0.replacement, rules: $0.checks.map(PunctuationRule.init))
+            }
+            if isActive(.contraction), boundary >= 0, boundary < ns.length {
+                let typed = ns.character(at: boundary)
+                if isWordBoundary(typed) || typed == 0x0A {
+                    baseEdits = filterImmediateItsFalsePositives(baseEdits, ns: ns, tagger: tagger)
+                    var extraEdits = contextualContractions(
+                        ns: ns,
+                        boundary: boundary,
+                        document: document,
+                        flavor: flavor,
+                        enterEndedLine: enterEndedLine,
+                        priorEdits: baseEdits,
+                        tagger: tagger
+                    )
+                    if isActive(.curlyQuotes) && flavor != .slack {
+                        for index in extraEdits.indices {
+                            let curled = extraEdits[index].replacement.replacingOccurrences(of: "'", with: "’")
+                            if curled != extraEdits[index].replacement {
+                                extraEdits[index].replacement = curled
+                                if !extraEdits[index].rules.contains(.curlyQuotes) {
+                                    extraEdits[index].rules.append(.curlyQuotes)
+                                }
+                            }
+                        }
+                    }
+                    baseEdits.append(contentsOf: extraEdits)
+                }
             }
             let grammarEdits = GrammarVoice.edits(
                 text: text,
@@ -1378,6 +1406,614 @@ nonisolated extension PunctuateVoice {
             guard let strRange = Range(token.range, in: text) else { return nil }
             return tagger.tag(at: strRange.lowerBound, unit: .word, scheme: .lexicalClass).0
         }
+    }
+
+    // MARK: - Contextual Contractions (itsBefore, won't, let's)
+
+    private struct LineWordToken {
+        let range: NSRange
+        let text: String
+        var lower: String { text.lowercased() }
+    }
+
+    private static let purePrepositionsForIts: Set<String> = [
+        "in", "on", "at", "of", "for", "with", "by", "from", "to", "into", "onto", "upon",
+        "without", "within", "through", "throughout", "over", "under", "between", "among",
+        "against", "despite", "during", "per", "via", "toward", "towards", "around", "about",
+        "across", "behind", "beside", "besides", "beyond", "inside", "outside", "near", "past",
+        "underneath",
+    ]
+
+    private static let clauseStartersForIts: Set<String> = [
+        "if", "when", "whenever", "where", "wherever", "while", "because", "since", "though",
+        "although", "unless", "until", "once", "that", "whether", "and", "but", "or", "so",
+        "yet", "as", "than", "how", "why", "after", "before",
+        "think", "thinks", "thought", "know", "knows", "knew", "believe", "believes", "believed",
+        "feel", "feels", "felt", "hope", "hopes", "hoped", "say", "says", "said",
+        "see", "sees", "saw", "find", "finds", "found", "mean", "means", "meant",
+        "guess", "guesses", "guessed", "suppose", "supposes", "supposed",
+        "assume", "assumes", "assumed", "agree", "agrees", "agreed",
+        "ensure", "ensures", "ensured", "realize", "realizes", "realized",
+        "realise", "realises", "realised", "notice", "notices", "noticed",
+        "sure", "glad", "afraid", "happy", "sorry", "certain", "clear", "obvious", "true",
+        "likely", "unlikely", "maybe", "perhaps", "yes", "no", "well", "now", "then",
+        "also", "still", "even", "actually", "honestly", "basically", "clearly", "obviously",
+        "fortunately", "unfortunately", "hopefully", "apparently", "evidently", "presumably",
+        "probably", "possibly", "certainly", "definitely", "surely", "really", "truly",
+    ]
+
+    private static let nominalizedOrSuperlativeAdjectives: Set<String> = [
+        "own", "best", "worst", "first", "last", "most", "least", "next", "only", "main",
+        "whole", "entire", "total", "original", "opposite", "default", "maximum", "minimum",
+        "average", "ideal", "prime", "good", "cool",
+    ]
+
+    private static let subordinatingConjunctionsForIts: Set<String> = [
+        "that", "when", "where", "while", "if", "whether", "because", "since", "though",
+        "although", "unless", "until", "once", "than", "how", "why",
+    ]
+
+    private static let nominativeSubjectPronouns: Set<String> = [
+        "i", "you", "he", "she", "it", "we", "they", "there",
+        "we've", "weve", "we’ve", "i'm", "im", "i’m", "i've", "ive", "i’ve",
+        "i'd", "id", "i’d", "i'll", "ill", "i’ll", "you're", "youre", "you’re",
+        "you've", "youve", "you’ve", "you'd", "youd", "you’d", "you'll", "youll", "you’ll",
+        "they're", "theyre", "they’re", "they've", "theyve", "they’ve",
+        "they'd", "theyd", "they’d", "they'll", "theyll", "they’ll",
+        "he's", "hes", "he’s", "she's", "shes", "she’s", "it's", "there's", "theres", "there’s",
+    ]
+
+    private static let postPredicateAdverbs: Set<String> = [
+        "now", "already", "enough", "yet", "still", "too", "though", "instead", "here", "there",
+    ]
+
+    private static let comparativeAdjectivesForIts: Set<String> = [
+        "harder", "easier", "better", "worse", "more", "less", "faster", "slower",
+        "simpler", "cleaner", "safer", "clearer", "shorter", "longer", "smaller",
+        "bigger", "higher", "lower",
+    ]
+
+    private static let wontBlockingPreceders: Set<String> = [
+        "the", "a", "an", "this", "that", "these", "those", "my", "your", "his", "her", "its",
+        "our", "their", "whose", "customary", "usual", "old", "common", "habitual", "daily",
+        "of", "in", "by", "as", "with", "for", "from", "to",
+        "is", "are", "am", "was", "were", "be", "been", "being",
+        "he's", "hes", "he’s", "she's", "shes", "she’s", "it's", "it’s",
+        "you're", "youre", "you’re", "we're", "we’re", "they're", "theyre", "they’re",
+        "i'm", "im", "i’m",
+    ]
+
+    private static let letsDiscourseStarters: Set<String> = [
+        "ok", "okay", "well", "so", "now", "then", "first", "next", "instead", "otherwise",
+        "anyway", "meanwhile", "hey", "alright", "please", "yes", "no",
+    ]
+
+    private static let letsInterveningAdverbs: Set<String> = [
+        "just", "also", "always", "still", "first", "quickly",
+    ]
+
+    private static let nonBareInfinitiveFiniteForms: Set<String> = [
+        "is", "are", "am", "was", "were", "has", "had", "does", "did",
+    ]
+
+    private static let closedSVerbsOrPronouns: Set<String> = [
+        "is", "was", "has", "does", "us", "yes", "this", "his",
+    ]
+
+    /// Drops false-positive `its` → `it's` edits from `TextMechanics.itsBefore` when `NLTagger`
+    /// mis-tags an `-s` plural-noun/3sg-verb homograph (e.g. `"whether its fixes"`) as `.verb`.
+    private static func filterImmediateItsFalsePositives(
+        _ edits: [PunctuationEdit],
+        ns: NSString,
+        tagger: TextMechanicsTagger
+    ) -> [PunctuationEdit] {
+        edits.compactMap { edit in
+            guard edit.rules.contains(.contraction) else { return edit }
+            let raw = ns.substring(with: edit.range)
+            let repLower = edit.replacement.lowercased()
+            guard raw.lowercased() == "its", repLower == "it's" || repLower == "it’s" else {
+                return edit
+            }
+            let afterSpace = NSMaxRange(edit.range)
+            guard afterSpace + 1 < ns.length, ns.character(at: afterSpace) == 0x20 else {
+                return edit
+            }
+            var wordEnd = afterSpace + 1
+            while wordEnd < ns.length, isWordCharacter(ns.character(at: wordEnd)) {
+                wordEnd += 1
+            }
+            guard wordEnd > afterSpace + 1 else { return edit }
+            let nextRange = NSRange(location: afterSpace + 1, length: wordEnd - (afterSpace + 1))
+            let nextLower = ns.substring(with: nextRange).lowercased()
+            guard nextLower.hasSuffix("s"),
+                  !nextLower.hasSuffix("ss"),
+                  !nextLower.hasSuffix("ous"),
+                  !closedSVerbsOrPronouns.contains(nextLower) else {
+                return edit
+            }
+            let lineStart = lineStartLocation(before: edit.range.location, in: ns)
+            let line = ns.substring(with: NSRange(location: lineStart, length: wordEnd - lineStart))
+            let tags = tagger(line)
+            guard let tag = tagAtOffset(nextRange.location - lineStart, in: tags), tag == .verb else {
+                return edit
+            }
+            if edit.rules.contains(.sentenceCase) {
+                var kept = edit
+                kept.replacement = raw.prefix(1).uppercased() + raw.dropFirst()
+                kept.rules.removeAll { $0 == .contraction }
+                return kept.rules.isEmpty ? nil : kept
+            }
+            return nil
+        }
+    }
+
+    /// Runs `itsBefore`, `wontContraction`, and `letsContraction` at a word boundary or newline.
+    private static func contextualContractions(
+        ns: NSString,
+        boundary: Int,
+        document: MarkdownDocument,
+        flavor: MarkdownFlavor,
+        enterEndedLine: Bool?,
+        priorEdits: [PunctuationEdit],
+        tagger: TextMechanicsTagger
+    ) -> [PunctuationEdit] {
+        var out: [PunctuationEdit] = []
+        if let edit = itsBefore(
+            ns: ns,
+            boundary: boundary,
+            document: document,
+            enterEndedLine: enterEndedLine,
+            priorEdits: priorEdits,
+            tagger: tagger
+        ) {
+            out.append(edit)
+        }
+        if let edit = wontContraction(
+            ns: ns,
+            boundary: boundary,
+            document: document,
+            enterEndedLine: enterEndedLine,
+            priorEdits: priorEdits + out,
+            tagger: tagger
+        ) {
+            out.append(edit)
+        }
+        if let edit = letsContraction(
+            ns: ns,
+            boundary: boundary,
+            document: document,
+            priorEdits: priorEdits + out,
+            tagger: tagger
+        ) {
+            out.append(edit)
+        }
+        return out
+    }
+
+    /// Restores `its` → `it's` before predicate adjectives not followed by a noun, either at a
+    /// clause-ending stop (`its <adj>.` / `,` / `\n`) or one word further (`its <adj> <non-noun>`).
+    private static func itsBefore(
+        ns: NSString,
+        boundary: Int,
+        document: MarkdownDocument,
+        enterEndedLine: Bool?,
+        priorEdits: [PunctuationEdit],
+        tagger: TextMechanicsTagger
+    ) -> PunctuationEdit? {
+        guard let wordB = wordEnding(at: boundary, in: ns) else { return nil }
+        let typed = ns.character(at: boundary)
+
+        // 1. Clause-stop predicate adjective: `its <adj><stop>`
+        if isClauseStop(typed, boundary: boundary, ns: ns, enterEndedLine: enterEndedLine),
+           let wordA = previousWordBefore(wordB.range.location, in: ns),
+           let fixed = itsReplacement(for: wordA.text),
+           isValidContractionPair(wordA.range, wordB.range, in: ns, document: document, priorEdits: priorEdits),
+           isClauseStartForIts(before: wordA.range.location, ns: ns),
+           !nominalizedOrSuperlativeAdjectives.contains(wordB.lower) {
+            let lineStart = lineStartLocation(before: wordA.range.location, in: ns)
+            let candidate = candidateLine(
+                ns: ns,
+                lineStart: lineStart,
+                lineEnd: boundary,
+                replacing: wordA.range,
+                with: fixed
+            )
+            let tags = tagger(candidate.line)
+            if !tags.isEmpty {
+                let tagB = tagAtOffset(wordB.range.location - lineStart + candidate.delta, in: tags)
+                if tagB == .adjective || wordB.lower == "ok" || wordB.lower == "okay" {
+                    return PunctuationEdit(range: wordA.range, replacement: fixed, rules: [.contraction])
+                }
+            }
+        }
+
+        // 2. Two-word predicate-adjective lookback: `its <adj> <non-noun-follower><boundary>`
+        guard let word1 = previousWordBefore(wordB.range.location, in: ns),
+              let word0 = previousWordBefore(word1.range.location, in: ns),
+              let fixed = itsReplacement(for: word0.text),
+              isValidContractionPair(word0.range, wordB.range, in: ns, document: document, priorEdits: priorEdits),
+              isProseWord(word1.range, in: ns, document: document),
+              isClauseStartForIts(before: word0.range.location, ns: ns),
+              word1.lower != "own" else {
+            return nil
+        }
+
+        let lineStart = lineStartLocation(before: word0.range.location, in: ns)
+        let candidate = candidateLine(
+            ns: ns,
+            lineStart: lineStart,
+            lineEnd: NSMaxRange(wordB.range),
+            replacing: word0.range,
+            with: fixed
+        )
+        let tags = tagger(candidate.line)
+        guard !tags.isEmpty else { return nil }
+
+        let tag1 = tagAtOffset(word1.range.location - lineStart + candidate.delta, in: tags)
+        let tag2 = tagAtOffset(wordB.range.location - lineStart + candidate.delta, in: tags)
+        let word2Lower = wordB.lower
+
+        // Degree-modifier pair: `its much/far/way <comparative>`
+        let isDegreePair = ["much", "far", "way"].contains(word1.lower) &&
+            (comparativeAdjectivesForIts.contains(word2Lower) || (tag2 == .adjective && word2Lower.hasSuffix("er")))
+        if isDegreePair {
+            return PunctuationEdit(range: word0.range, replacement: fixed, rules: [.contraction])
+        }
+
+        guard tag1 == .adjective || word1.lower == "ok" || word1.lower == "okay" else { return nil }
+
+        // Closed-class followers that prove a predicate adjective even if NLTagger mis-tags
+        // an unapostrophized contraction like "weve" as a noun.
+        if word2Lower == "to" ||
+            subordinatingConjunctionsForIts.contains(word2Lower) ||
+            nominativeSubjectPronouns.contains(word2Lower) ||
+            postPredicateAdverbs.contains(word2Lower) {
+            return PunctuationEdit(range: word0.range, replacement: fixed, rules: [.contraction])
+        }
+
+        // Reject noun/attributive/coordinate/verb followers
+        if ["and", "or", "but"].contains(word2Lower) { return nil }
+        if tag2 == .noun || tag2 == .verb || tag2 == .adjective { return nil }
+
+        guard tag2 == .preposition else { return nil }
+        return PunctuationEdit(range: word0.range, replacement: fixed, rules: [.contraction])
+    }
+
+    /// Restores `wont` → `won't` using `NLTagger` on the apostrophized candidate line, while
+    /// guarding the noun/adjective `wont` ("The wont of it", "is wont to").
+    private static func wontContraction(
+        ns: NSString,
+        boundary: Int,
+        document: MarkdownDocument,
+        enterEndedLine: Bool?,
+        priorEdits: [PunctuationEdit],
+        tagger: TextMechanicsTagger
+    ) -> PunctuationEdit? {
+        guard let wordB = wordEnding(at: boundary, in: ns) else { return nil }
+        let typed = ns.character(at: boundary)
+
+        // 1. Clause-stop after pronoun subject: `he wont.`
+        if isClauseStop(typed, boundary: boundary, ns: ns, enterEndedLine: enterEndedLine),
+           let fixed = wontReplacement(for: wordB.text),
+           isProseWord(wordB.range, in: ns, document: document),
+           !priorEdits.contains(where: { NSIntersectionRange($0.range, wordB.range).length > 0 }),
+           let prev = previousWordBefore(wordB.range.location, in: ns),
+           ["i", "you", "he", "she", "it", "we", "they", "there"].contains(prev.lower),
+           isProseWord(prev.range, in: ns, document: document) {
+            if let beforePrev = previousWordBefore(prev.range.location, in: ns),
+               purePrepositionsForIts.contains(beforePrev.lower) {
+                return nil
+            }
+            let lineStart = lineStartLocation(before: prev.range.location, in: ns)
+            let line = ns.substring(with: NSRange(location: lineStart, length: boundary - lineStart))
+            let tags = tagger(line)
+            if !tags.isEmpty, tagAtOffset(prev.range.location - lineStart, in: tags) == .pronoun {
+                return PunctuationEdit(range: wordB.range, replacement: fixed, rules: [.contraction])
+            }
+        }
+
+        // 2. Follower disambiguation: `wont <nextWord>`
+        guard let wordA = previousWordBefore(wordB.range.location, in: ns),
+              let fixed = wontReplacement(for: wordA.text),
+              isValidContractionPair(wordA.range, wordB.range, in: ns, document: document, priorEdits: priorEdits),
+              wordB.lower != "to", wordB.lower != "of" else {
+            return nil
+        }
+
+        if let prev = previousWordBefore(wordA.range.location, in: ns),
+           wontBlockingPreceders.contains(prev.lower) {
+            return nil
+        }
+
+        let lineStart = lineStartLocation(before: wordA.range.location, in: ns)
+        let candidate = candidateLine(
+            ns: ns,
+            lineStart: lineStart,
+            lineEnd: NSMaxRange(wordB.range),
+            replacing: wordA.range,
+            with: fixed
+        )
+        let tags = tagger(candidate.line)
+        guard !tags.isEmpty else { return nil }
+
+        let tagB = tagAtOffset(wordB.range.location - lineStart + candidate.delta, in: tags)
+        if tagB == .verb && isBareInfinitiveCandidate(wordB.text, allowAllCaps: wordA.text == "WONT") {
+            return PunctuationEdit(range: wordA.range, replacement: fixed, rules: [.contraction])
+        }
+        if tagB == .adverb {
+            return PunctuationEdit(range: wordA.range, replacement: fixed, rules: [.contraction])
+        }
+        if (tagB == .pronoun || tagB == .determiner) && isClauseStartForIts(before: wordA.range.location, ns: ns) {
+            return PunctuationEdit(range: wordA.range, replacement: fixed, rules: [.contraction])
+        }
+        return nil
+    }
+
+    /// Restores `lets` → `let's` when at an imperative clause start and followed by a bare
+    /// infinitive (or `not`/`never`, or a single intervening adverb + bare infinitive).
+    private static func letsContraction(
+        ns: NSString,
+        boundary: Int,
+        document: MarkdownDocument,
+        priorEdits: [PunctuationEdit],
+        tagger: TextMechanicsTagger
+    ) -> PunctuationEdit? {
+        guard let wordB = wordEnding(at: boundary, in: ns) else { return nil }
+
+        // 1. One-word lookback: `lets <wordB>`
+        if let wordA = previousWordBefore(wordB.range.location, in: ns),
+           let fixed = letsReplacement(for: wordA.text),
+           isValidContractionPair(wordA.range, wordB.range, in: ns, document: document, priorEdits: priorEdits),
+           isImperativeClauseStartForLets(before: wordA.range.location, ns: ns) {
+            let lineStart = lineStartLocation(before: wordA.range.location, in: ns)
+            let candidate = candidateLine(
+                ns: ns,
+                lineStart: lineStart,
+                lineEnd: NSMaxRange(wordB.range),
+                replacing: wordA.range,
+                with: fixed
+            )
+            let tags = tagger(candidate.line)
+            guard !tags.isEmpty else { return nil }
+            if wordB.lower == "not" || wordB.lower == "never" {
+                return PunctuationEdit(range: wordA.range, replacement: fixed, rules: [.contraction])
+            }
+            if isBareInfinitiveCandidate(wordB.text, allowAllCaps: wordA.text == "LETS"),
+               tagAtOffset(wordB.range.location - lineStart + candidate.delta, in: tags) == .verb {
+                return PunctuationEdit(range: wordA.range, replacement: fixed, rules: [.contraction])
+            }
+            return nil
+        }
+
+        // 2. Two-word lookback: `lets <adv> <verb>`
+        guard let word1 = previousWordBefore(wordB.range.location, in: ns),
+              letsInterveningAdverbs.contains(word1.lower),
+              let word0 = previousWordBefore(word1.range.location, in: ns),
+              let fixed = letsReplacement(for: word0.text),
+              isValidContractionPair(word0.range, wordB.range, in: ns, document: document, priorEdits: priorEdits),
+              isProseWord(word1.range, in: ns, document: document),
+              isImperativeClauseStartForLets(before: word0.range.location, ns: ns),
+              isBareInfinitiveCandidate(wordB.text, allowAllCaps: word0.text == "LETS") else {
+            return nil
+        }
+
+        let lineStart = lineStartLocation(before: word0.range.location, in: ns)
+        let candidate = candidateLine(
+            ns: ns,
+            lineStart: lineStart,
+            lineEnd: NSMaxRange(wordB.range),
+            replacing: word0.range,
+            with: fixed
+        )
+        let tags = tagger(candidate.line)
+        guard !tags.isEmpty else { return nil }
+        if tagAtOffset(wordB.range.location - lineStart + candidate.delta, in: tags) == .verb {
+            return PunctuationEdit(range: word0.range, replacement: fixed, rules: [.contraction])
+        }
+        return nil
+    }
+
+    // MARK: Shared Contraction Helpers
+
+    private static func itsReplacement(for raw: String) -> String? {
+        switch raw {
+        case "its": return "it's"
+        case "Its": return "It's"
+        case "ITS": return "IT'S"
+        default: return nil
+        }
+    }
+
+    private static func wontReplacement(for raw: String) -> String? {
+        switch raw {
+        case "wont": return "won't"
+        case "Wont": return "Won't"
+        case "WONT": return "WON'T"
+        default: return nil
+        }
+    }
+
+    private static func letsReplacement(for raw: String) -> String? {
+        switch raw {
+        case "lets": return "let's"
+        case "Lets": return "Let's"
+        case "LETS": return "LET'S"
+        default: return nil
+        }
+    }
+
+    private static func wordEnding(at boundary: Int, in ns: NSString) -> LineWordToken? {
+        guard boundary > 0, boundary <= ns.length else { return nil }
+        var start = boundary
+        while start > 0, isWordCharacter(ns.character(at: start - 1)) {
+            start -= 1
+        }
+        guard start < boundary else { return nil }
+        let range = NSRange(location: start, length: boundary - start)
+        return LineWordToken(range: range, text: ns.substring(with: range))
+    }
+
+    private static func previousWordBefore(_ location: Int, in ns: NSString) -> LineWordToken? {
+        guard location >= 2, ns.character(at: location - 1) == 0x20 else { return nil }
+        return wordEnding(at: location - 1, in: ns)
+    }
+
+    private static func lineStartLocation(before location: Int, in ns: NSString) -> Int {
+        var i = max(0, min(location, ns.length))
+        while i > 0, ns.character(at: i - 1) != 0x0A {
+            i -= 1
+        }
+        // Skip leading Markdown block markers (`#`, `>`, `-`, `*`, `+`, `1.`) so NLTagger
+        // sees natural prose rather than list/quote punctuation.
+        var proseStart = i
+        while proseStart < location {
+            let c = ns.character(at: proseStart)
+            if c == 0x20 || c == 0x09 || c == 0x23 || c == 0x3E {
+                proseStart += 1
+            } else {
+                break
+            }
+        }
+        if proseStart < location {
+            let c = ns.character(at: proseStart)
+            if (c == 0x2D || c == 0x2A || c == 0x2B),
+               proseStart + 1 < location,
+               ns.character(at: proseStart + 1) == 0x20 {
+                proseStart += 2
+                while proseStart < location, ns.character(at: proseStart) == 0x20 { proseStart += 1 }
+            }
+        }
+        return proseStart <= location ? proseStart : i
+    }
+
+    private static func tagAtOffset(_ offset: Int, in tags: [(range: NSRange, tag: TextMechanicsWordClass)]) -> TextMechanicsWordClass? {
+        tags.first { $0.range.location <= offset && offset < NSMaxRange($0.range) }?.tag
+    }
+
+    private static func candidateLine(
+        ns: NSString,
+        lineStart: Int,
+        lineEnd: Int,
+        replacing range: NSRange,
+        with replacement: String
+    ) -> (line: String, delta: Int) {
+        let prefix = ns.substring(with: NSRange(location: lineStart, length: range.location - lineStart))
+        let suffixStart = NSMaxRange(range)
+        let suffix = ns.substring(with: NSRange(location: suffixStart, length: max(0, lineEnd - suffixStart)))
+        let delta = (replacement as NSString).length - range.length
+        return (prefix + replacement + suffix, delta)
+    }
+
+    private static func isProseWord(_ range: NSRange, in ns: NSString, document: MarkdownDocument) -> Bool {
+        TextMechanics.isProse(range, ns: ns, document: document) && !GrammarVoice.insideUnclosedSpan(before: range.location, ns: ns)
+    }
+
+    private static func isValidContractionPair(
+        _ first: NSRange,
+        _ last: NSRange,
+        in ns: NSString,
+        document: MarkdownDocument,
+        priorEdits: [PunctuationEdit]
+    ) -> Bool {
+        guard isProseWord(first, in: ns, document: document),
+              isProseWord(last, in: ns, document: document),
+              !priorEdits.contains(where: { NSIntersectionRange($0.range, first).length > 0 }) else {
+            return false
+        }
+        let firstNode = GrammarVoice.node(at: first.location, in: document)
+        let lastNode = GrammarVoice.node(at: last.location, in: document)
+        return firstNode.kind == .text && lastNode.kind == .text && firstNode.range == lastNode.range
+    }
+
+    private static func isClauseStop(_ c: unichar, boundary: Int, ns: NSString, enterEndedLine: Bool?) -> Bool {
+        if c == 0x2E || c == 0x3F || c == 0x21 || c == 0x3B || c == 0x3A || c == 0x2C {
+            return true
+        }
+        if c == 0x0A {
+            return enterEndedLine ?? (boundary + 1 >= ns.length || ns.character(at: boundary + 1) == 0x0A)
+        }
+        return false
+    }
+
+    private static func isLinePrefixOnlyBlockMarkers(_ prefix: String) -> Bool {
+        let trimmed = prefix.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+        if trimmed.isEmpty { return true }
+        if trimmed.allSatisfy({ $0 == "#" || $0 == ">" || $0 == "-" || $0 == "*" || $0 == "+" || $0 == " " || $0 == "\t" }) {
+            return true
+        }
+        return trimmed.range(of: #"^(?:>\s*)*(?:[-*+]|\d+[.)])$"#, options: .regularExpression) != nil
+    }
+
+    private static func isClauseStartForIts(before location: Int, ns: NSString) -> Bool {
+        let lineStart = lineStartLocation(before: location, in: ns)
+        var i = location
+        while i > lineStart, ns.character(at: i - 1) == 0x20 || ns.character(at: i - 1) == 0x09 {
+            i -= 1
+        }
+        if i == lineStart { return true }
+        let prefix = ns.substring(with: NSRange(location: lineStart, length: i - lineStart))
+        if isLinePrefixOnlyBlockMarkers(prefix) { return true }
+        let prevChar = ns.character(at: i - 1)
+        if [0x2E, 0x3F, 0x21, 0x3B, 0x3A, 0x2C, 0x2014, 0x2013, 0x28, 0x5B, 0x22, 0x27, 0x201C, 0x2018].contains(prevChar) {
+            return true
+        }
+        guard let prevWord = wordEnding(at: i, in: ns) else { return false }
+        if purePrepositionsForIts.contains(prevWord.lower) { return false }
+        return clauseStartersForIts.contains(prevWord.lower)
+    }
+
+    private static func isImperativeClauseStartForLets(before location: Int, ns: NSString) -> Bool {
+        let lineStart = lineStartLocation(before: location, in: ns)
+        var i = location
+        while i > lineStart, ns.character(at: i - 1) == 0x20 || ns.character(at: i - 1) == 0x09 {
+            i -= 1
+        }
+        if i == lineStart { return true }
+        let prefix = ns.substring(with: NSRange(location: lineStart, length: i - lineStart))
+        if isLinePrefixOnlyBlockMarkers(prefix) { return true }
+        let prevChar = ns.character(at: i - 1)
+        if [0x2E, 0x3F, 0x21, 0x3B, 0x3A, 0x2014, 0x2013, 0x28, 0x5B, 0x22, 0x27, 0x201C, 0x2018].contains(prevChar) {
+            return true
+        }
+        if prevChar == 0x2C {
+            var beforeComma = i - 1
+            while beforeComma > lineStart, ns.character(at: beforeComma - 1) == 0x20 || ns.character(at: beforeComma - 1) == 0x09 {
+                beforeComma -= 1
+            }
+            if let word = wordEnding(at: beforeComma, in: ns) {
+                return letsDiscourseStarters.contains(word.lower)
+            }
+            return false
+        }
+        guard let prevWord = wordEnding(at: i, in: ns) else { return false }
+        if ["and", "but", "or", "so"].contains(prevWord.lower) {
+            var beforeConj = prevWord.range.location
+            while beforeConj > lineStart, ns.character(at: beforeConj - 1) == 0x20 || ns.character(at: beforeConj - 1) == 0x09 {
+                beforeConj -= 1
+            }
+            return beforeConj > lineStart && ns.character(at: beforeConj - 1) == 0x2C
+        }
+        return letsDiscourseStarters.contains(prevWord.lower)
+    }
+
+    private static func isBareInfinitiveCandidate(_ word: String, allowAllCaps: Bool) -> Bool {
+        guard !word.isEmpty else { return false }
+        let isLower = word == word.lowercased()
+        let isUpper = allowAllCaps && word == word.uppercased()
+        guard isLower || isUpper else { return false }
+        guard word.unicodeScalars.allSatisfy({ CharacterSet.letters.contains($0) }) else { return false }
+        let lower = word.lowercased()
+        if nonBareInfinitiveFiniteForms.contains(lower) { return false }
+        if lower.hasSuffix("ing") && lower.count > 4 && !["bring", "sing", "ring", "wing", "king", "ping", "fling", "sling", "sting", "swing", "wring", "cling", "spring", "string"].contains(lower) {
+            return false
+        }
+        if lower.hasSuffix("ed") && lower.count > 3 && !lower.hasSuffix("eed") {
+            return false
+        }
+        if lower.hasSuffix("s") && !lower.hasSuffix("ss") && lower != "focus" {
+            return false
+        }
+        return true
     }
 }
 
