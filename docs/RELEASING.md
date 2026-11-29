@@ -88,6 +88,8 @@ Testing Swash Pro purchases and entitlement verification requires an App Store e
 
 ## Pixie (official builds, Mac)
 
+**Off for now:** `INCLUDE_PIXIE` is `'false'` in `.github/workflows/release.yml`, so the Mac App Store build keeps the stub too. `PIXERATE_PACKAGES_TOKEN` can't read Pixerate/pixie (HTTP 403), which failed every release at the Mac App Store archive. To bring Pixie back, give the token read-only Contents access to Pixerate/pixie and set `INCLUDE_PIXIE` to `'true'`.
+
 `Packages/SwashPixie` is an open-source stub: Pixie isn't in it (`SwashPixie.isAvailable` is false), so anyone can build Swash and her toggle and View › Show Pixie stay hidden. `Packages/SwashPixieFull` is the same package with her chat, on the private [Pixerate/pixie](https://github.com/Pixerate/pixie) package; Swash only ever references `Packages/SwashPixie`, so builds without access never try to fetch it.
 
 Pixie ships in the **Mac App Store** build only: the direct download (DMG and Sparkle) is built and published from the open-source stub first, as the stickers rule requires. To build with Pixie yourself (you need read access to Pixerate/pixie), run `./scripts/use-full-pixie.sh`, which copies the full package over the stub (resolving its link to the shared `SwashPixieDocument.swift`). Don't commit the result: `git checkout -- Packages/SwashPixie Swash.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` puts the stub back. The release runs the script before the Mac App Store archive and lets git fetch Pixerate/pixie with `PIXERATE_PACKAGES_TOKEN`, so that token needs read-only Contents access to Pixerate/pixie as well as Pixerate/stickers. Without the token the Mac App Store build keeps the stub.
