@@ -81,8 +81,6 @@ struct ContentView: View {
     @State private var bubbleMenuSize: CGSize = CGSize(width: 414, height: 40)
     
     @State private var window: NSWindow? = nil
-    @State private var previousSingleWidth: CGFloat = 800
-    @State private var previousSplitWidth: CGFloat = 1200
     @State private var scrollSyncs = ScrollSyncStore()
     private var scrollSync: ScrollSync { scrollSyncs.sync(for: documentID) }
 
@@ -274,6 +272,9 @@ struct ContentView: View {
                 .pickerStyle(.segmented)
                 .help("Choose how the document is shown")
             }
+            // Not in the default toolbar (docs/READING_AND_WRITING.md, principle 4): the View
+            // menu switches with ⌘1 / ⌘2, and Customize Toolbar can add the switch back
+            .defaultCustomization(.hidden)
             
             ToolbarItem(id: "share", placement: .primaryAction) {
                 ShareLink(
@@ -358,8 +359,7 @@ struct ContentView: View {
             cellActiveFormats = []
             isPartnerPaused = false
         }
-        .onChange(of: viewMode) { oldMode, newMode in
-            handleViewModeChange(from: oldMode, to: newMode)
+        .onChange(of: viewMode) { _, _ in
             findHint = nil
         }
         .task(id: document.text) {
@@ -440,31 +440,6 @@ struct ContentView: View {
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(bubbleMenuOverlay)
-                } else if viewMode == .split {
-                    HSplitView {
-                        SwashTextView(
-                            text: $document.text,
-                            selectedRange: $selectedRange,
-                            selectionRect: $selectionRect,
-                            scrollSync: scrollSync,
-                            isStyled: false,
-                            flavor: document.flavor,
-                            baseURL: effectiveBaseURL,
-                            controller: editor,
-                            onFormatCommand: { handleFormatCommand($0) },
-                            onCaretMove: { updateCurrentHeading(caret: $0) },
-                            writingOptions: writingOptions,
-                            typography: typography,
-                            isPartnerPaused: isPartnerPaused,
-                            onPartnerPauseChange: { isPartnerPaused = $0 }
-                        )
-                        .frame(minWidth: 250, maxWidth: .infinity, maxHeight: .infinity)
-                        .overlay(bubbleMenuOverlay)
-                        
-                        MarkdownPreviewView(text: document.text, flavor: document.flavor, baseURL: effectiveBaseURL, scrollSync: scrollSync, typography: typography)
-                            .frame(minWidth: 250, maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1975,27 +1950,6 @@ struct ContentView: View {
         viewMode = .edit
     }
 
-    private func handleViewModeChange(from oldMode: ViewMode, to newMode: ViewMode) {
-        guard oldMode != newMode else { return }
-        guard let window = self.window, !window.styleMask.contains(.fullScreen) else { return }
-        
-        if oldMode != .split && newMode == .split {
-            // Entering split mode from single pane view
-            let currentWidth = window.frame.width
-            previousSingleWidth = currentWidth
-            
-            let targetWidth = max(previousSplitWidth, currentWidth * 1.5)
-            animateWindowWidth(to: targetWidth, window: window)
-        } else if oldMode == .split && newMode != .split {
-            // Exiting split mode to single pane view
-            let currentWidth = window.frame.width
-            previousSplitWidth = currentWidth
-            
-            let targetWidth = max(600, min(previousSingleWidth, currentWidth * 0.67))
-            animateWindowWidth(to: targetWidth, window: window)
-        }
-    }
-    
     /// The outline column is shown while `showOutline` is on, and never in distraction-free mode.
     private var outlineColumnVisibility: Binding<NavigationSplitViewVisibility> {
         Binding(
@@ -2006,42 +1960,6 @@ struct ContentView: View {
         )
     }
     
-    private func animateWindowWidth(to targetWidth: CGFloat, window: NSWindow) {
-        let currentFrame = window.frame
-        var adjustedTargetWidth = targetWidth
-        
-        if let screen = window.screen {
-            let maxAllowedWidth = screen.visibleFrame.width
-            adjustedTargetWidth = min(adjustedTargetWidth, maxAllowedWidth)
-        }
-        
-        let deltaWidth = adjustedTargetWidth - currentFrame.width
-        guard abs(deltaWidth) > 1 else { return }
-        
-        var newOriginX = currentFrame.origin.x - (deltaWidth / 2)
-        
-        if let screen = window.screen {
-            let screenFrame = screen.visibleFrame
-            if newOriginX < screenFrame.minX {
-                newOriginX = screenFrame.minX
-            } else if newOriginX + adjustedTargetWidth > screenFrame.maxX {
-                newOriginX = screenFrame.maxX - adjustedTargetWidth
-            }
-        }
-        
-        let newFrame = NSRect(
-            x: newOriginX,
-            y: currentFrame.origin.y,
-            width: adjustedTargetWidth,
-            height: currentFrame.size.height
-        )
-        
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.28
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            window.animator().setFrame(newFrame, display: true)
-        }
-    }
 }
 
 /// The closures the menu commands call through focused values, made once per view. Focused values

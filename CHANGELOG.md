@@ -1,5 +1,23 @@
 # swash
 
+## 1.54.2
+
+### Patch Changes
+
+- 5d8ae75: iOS: the Insert panel (and the format panel) stays open when an iPhone Duo folds or unfolds, or anything else changes the size class, instead of giving way to the keyboard, and the keyboard bar's + keeps its highlight. Insert panel titles such as "Code Block" wrap instead of being cut off at iPhone width, and the grid drops to one scrolling column at accessibility text sizes.
+
+## 1.54.1
+
+### Patch Changes
+
+- 4513ed7: Document why a freshly booted iOS 27.2 simulator keeps Create Document spinning and shows "Folder is Empty" in Browse: the system document browser causes both, not Swash (GOTCHAS #127).
+
+## 1.54.0
+
+### Minor Changes
+
+- 2699299: Find and replace on iPhone and iPad, and safer find and replace in Formatted mode on the Mac (#271). On iOS, the Source and Formatted editors have a find bar with Replace, reached from the More menu (Find, Find and Replace) or with ⌘F, ⌥⌘F, ⌘G and ⇧⌘G on a hardware keyboard. On both platforms, replacing works like typing: the Formatted editor restyles what changed and Replace All is one undo step. In Formatted, matches that would cut through hidden formatting are left alone and counted, and matches inside tables and images are listed with a Show in Source button. Also fixes Swash's own edits on iOS (inserting a table, formatting) picking up smart punctuation after a text field with smart punctuation had the keyboard, which turned a table's `---` into `—`.
+
 ## 1.53.0
 
 ### Minor Changes
