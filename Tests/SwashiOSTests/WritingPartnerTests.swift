@@ -278,10 +278,18 @@ final class WritingPartnerTests: XCTestCase {
 
         WritingPartnerDefaults.setIntroShown(true, defaults)
         defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
-        defaults.set(WritingPartnerProvider.onDevice.rawValue, forKey: WritingPartnerDefaults.provider)
 
-        let savedMakeOnDevice = WritingBandleaderFactory.makeOnDeviceBandleader
-        defer { WritingBandleaderFactory.makeOnDeviceBandleader = savedMakeOnDevice }
+        // The provider isn't a setting: it follows what's available (Pixerate when signed in,
+        // otherwise on-device)
+        let saved = (WritingBandleaderFactory.makeOnDeviceBandleader, WritingBandleaderFactory.isPixerateAvailable,
+                     WritingBandleaderFactory.isOnDeviceAvailable)
+        defer {
+            WritingBandleaderFactory.makeOnDeviceBandleader = saved.0
+            WritingBandleaderFactory.isPixerateAvailable = saved.1
+            WritingBandleaderFactory.isOnDeviceAvailable = saved.2
+        }
+        WritingBandleaderFactory.isPixerateAvailable = { false }
+        WritingBandleaderFactory.isOnDeviceAvailable = { true }
 
         let stub = StubBandleader(provider: .onDevice, fails: false)
         WritingBandleaderFactory.makeOnDeviceBandleader = { stub }
@@ -319,12 +327,12 @@ final class WritingPartnerTests: XCTestCase {
 
         // Does not pre-warm when .pixerate is primary
         session.resetBandleaderSession()
-        defaults.set(WritingPartnerProvider.pixerate.rawValue, forKey: WritingPartnerDefaults.provider)
+        WritingBandleaderFactory.isPixerateAvailable = { true }
         session.prewarmBandleaderIfNeeded(in: host)
         XCTAssertEqual(stub.prewarmCount, 3)
 
         // Does not pre-warm before first-run intro is answered
-        defaults.set(WritingPartnerProvider.onDevice.rawValue, forKey: WritingPartnerDefaults.provider)
+        WritingBandleaderFactory.isPixerateAvailable = { false }
         WritingPartnerDefaults.setIntroShown(false, defaults)
         session.prewarmBandleaderIfNeeded(in: host)
         XCTAssertEqual(stub.prewarmCount, 3)
