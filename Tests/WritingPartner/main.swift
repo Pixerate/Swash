@@ -2090,6 +2090,35 @@ do {
     WritingBandleaderFactory.isOnDeviceAvailable = savedIsOnDevice
 }
 
+// Pre-warm LanguageModelSession on document open / window activation (SWA-43)
+do {
+    nonisolated final class Counter: @unchecked Sendable {
+        var value = 0
+    }
+    let customCalls = Counter()
+    let leader = OnDeviceWritingBandleader(customPrewarm: {
+        customCalls.value += 1
+    })
+    check(leader.prewarmCount == 0, "OnDeviceWritingBandleader starts with prewarmCount == 0")
+    leader.prewarm()
+    check(leader.prewarmCount == 1 && customCalls.value == 1, "prewarm() invokes customPrewarm and increments prewarmCount")
+    // Rapid repeat within cooldown is deduplicated
+    leader.prewarm()
+    check(leader.prewarmCount == 1 && customCalls.value == 1, "prewarm() deduplicates rapid repeat calls within cooldown")
+    // resetSession() clears cooldown so a new document pre-warms immediately
+    leader.resetSession()
+    leader.prewarm()
+    check(leader.prewarmCount == 2 && customCalls.value == 2, "resetSession() clears prewarm cooldown for next document")
+
+    let stubPrewarmCount = Counter()
+    let stub = StubWritingBandleader(
+        handler: { _ in nil },
+        prewarmHandler: { stubPrewarmCount.value += 1 }
+    )
+    stub.prewarm()
+    check(stub.prewarmCount == 1 && stubPrewarmCount.value == 1, "StubWritingBandleader records prewarm() calls")
+}
+
 // WritingPartner protocol conformance (#61): PunctuateVoice conforms to WritingPartner so the fast-tier
 // duet can be injected or moved to a shared package
 do {
