@@ -190,11 +190,14 @@ public struct InsertPanelView: View {
     public let onSelectCallout: (AlertType) -> Void
     public let onSelectImageSource: (ImageInsertSource) -> Void
     public let close: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// The icon's square, growing with the titles' text size.
+    @ScaledMetric(relativeTo: .title3) private var iconSize: CGFloat = 28
 
-    private let columns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12),
-    ]
+    /// Two columns, or one at accessibility text sizes, where two leave no room for the titles.
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 12), count: dynamicTypeSize.isAccessibilitySize ? 1 : 2)
+    }
 
     public init(
         onSelect: @escaping (BlockInsertKind) -> Void = { _ in },
@@ -223,13 +226,15 @@ public struct InsertPanelView: View {
                 .accessibilityLabel("Close Insert Panel")
             }
 
-            LazyVGrid(columns: columns, spacing: 12) {
-                ForEach(BlockInsertKind.allCases) { kind in
-                    gridTile(for: kind)
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(BlockInsertKind.allCases) { kind in
+                        gridTile(for: kind)
+                    }
                 }
+                .padding(.bottom, 12)
             }
-
-            Spacer(minLength: 0)
+            .scrollBounceBehavior(.basedOnSize)
         }
         .padding(.horizontal, 16)
         .padding(.top, 14)
@@ -285,13 +290,18 @@ public struct InsertPanelView: View {
     private func tileLabel(for kind: BlockInsertKind) -> some View {
         HStack(spacing: 10) {
             Image(systemName: kind.symbolName)
-                .font(.system(size: 20, weight: .medium))
-                .frame(width: 28, height: 28)
+                .font(.title3.weight(.medium))
+                .frame(width: iconSize, height: iconSize)
                 .foregroundStyle(Color.accentColor)
+            // At iPhone width a title such as "Code Block" doesn't fit on one
+            // line: it wraps to a second, and shrinks a little beyond that
             Text(kind.title)
                 .font(.body.weight(.medium))
                 .foregroundStyle(Color.primary)
-                .lineLimit(1)
+                .lineLimit(2)
+                .minimumScaleFactor(0.85)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 12)
@@ -324,5 +334,20 @@ public struct InsertPanelView: View {
     InsertPanelView()
         .frame(width: 360, height: 260)
         .preferredColorScheme(.dark)
+}
+
+#Preview("Insert Panel - Narrow iPhone") {
+    InsertPanelView()
+        .frame(width: 320, height: 260)
+}
+
+#Preview("Insert Panel - Large Text", traits: .fixedLayout(width: 393, height: 300)) {
+    InsertPanelView()
+        .dynamicTypeSize(.xxxLarge)
+}
+
+#Preview("Insert Panel - Accessibility Text", traits: .fixedLayout(width: 393, height: 300)) {
+    InsertPanelView()
+        .dynamicTypeSize(.accessibility3)
 }
 #endif
