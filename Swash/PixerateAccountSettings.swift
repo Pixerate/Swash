@@ -9,10 +9,6 @@
 import SwiftUI
 import PixerateAccount
 import PixerateStore
-import StoreKit
-#if canImport(UIKit)
-import UIKit
-#endif
 
 struct PixerateAccountSections: View {
     var access: PixerateAccess = .shared
@@ -59,17 +55,18 @@ struct PixerateAccountSections: View {
         Section {
             if let source = activeStore.proSource {
                 LabeledContent("Status") {
-                    Text(Self.statusText(for: source))
+                    Text(source.statusText(appProName: "Swash Pro"))
                         .foregroundStyle(Color.accentColor)
                 }
-                if source == .complimentary, let expiresAt = complimentaryExpiresAt {
+                if source == .complimentary,
+                   let expiresAt = activeStore.complimentaryExpiresAt ?? account.activeTeam?.complimentary?.expiresAtDate {
                     Text("Pixerate has given you Pro until \(expiresAt, style: .date).")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                if case .appStore = source {
+                if source.isManagedInAppStore {
                     Button("Manage Subscription…") {
-                        manageSubscriptions()
+                        activeStore.openManageSubscriptions { openURL($0) }
                     }
                 }
                 if activeStore.canPurchase {
@@ -110,50 +107,6 @@ struct PixerateAccountSections: View {
         } header: {
             Text("Swash Pro")
         }
-    }
-
-    static func statusText(for source: PixerateProSource) -> String {
-        switch source {
-        case .appStore(familyShared: false):
-            return "Swash Pro"
-        case .appStore(familyShared: true):
-            return "Swash Pro, shared by your family"
-        case .pixeratePro:
-            return "Included with Pixerate Pro"
-        case .complimentary:
-            return "Complimentary"
-        case .plan, .offline:
-            return "Swash Pro"
-        }
-    }
-
-    private var complimentaryExpiresAt: Date? {
-        if let grantExpiry = activeStore.grants.first(where: \.isComplimentary)?.expiresAt {
-            return grantExpiry
-        }
-        return account.activeTeam?.complimentary?.expiresAtDate
-    }
-
-    private func manageSubscriptions() {
-        #if os(iOS)
-        Task {
-            if let scene = UIApplication.shared.connectedScenes
-                .compactMap({ $0 as? UIWindowScene })
-                .first(where: { $0.activationState == .foregroundActive })
-                ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
-                do {
-                    try await AppStore.showManageSubscriptions(in: scene)
-                    return
-                } catch {
-                    openURL(PixerateAccess.manageSubscriptionsURL)
-                }
-            } else {
-                openURL(PixerateAccess.manageSubscriptionsURL)
-            }
-        }
-        #else
-        openURL(PixerateAccess.manageSubscriptionsURL)
-        #endif
     }
 
     // MARK: - Pixerate Account Section
@@ -257,9 +210,7 @@ struct PixerateAccountSections: View {
             showMovePurchaseAlert = true
         } catch PixerateStoreError.unauthenticated {
             // No App Store customer session to link yet; ignore quietly.
-        } catch is CancellationError {
-            // Ignore cancellation
-        } catch let urlError as URLError where urlError.code == .cancelled {
+        } catch where PixerateStoreError.isCancellation(error) {
             // Ignore cancellation
         } catch {
             linkError = error.localizedDescription
@@ -270,9 +221,7 @@ struct PixerateAccountSections: View {
         linkError = nil
         do {
             try await activeStore.link(confirmMove: true)
-        } catch is CancellationError {
-            // Ignore cancellation
-        } catch let urlError as URLError where urlError.code == .cancelled {
+        } catch where PixerateStoreError.isCancellation(error) {
             // Ignore cancellation
         } catch {
             linkError = error.localizedDescription
@@ -299,10 +248,10 @@ struct PixerateAccountSections: View {
     }
 
     private var displayedAccountError: String? {
-        if let linkError, !PixerateAccess.isCancellationMessage(linkError) {
+        if let linkError, !PixerateStoreError.isCancellationMessage(linkError) {
             return linkError
         }
-        if let error = account.error, !PixerateAccess.isCancellationMessage(error) {
+        if let error = account.error, !PixerateStoreError.isCancellationMessage(error) {
             return error
         }
         return nil

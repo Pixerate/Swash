@@ -11,6 +11,7 @@
 
 import Foundation
 import PixerateAccount
+import PixerateStore
 
 nonisolated final class PixerateWritingBandleader: WritingBandleader, @unchecked Sendable {
     var provider: WritingPartnerProvider { .pixerate }
