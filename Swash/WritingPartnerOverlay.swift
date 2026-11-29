@@ -89,6 +89,7 @@ final class WritingPartnerOverlay: NSView {
     /// Shows an inline prompt for a structural suggestion (`suggestion`) positioned near `rect`.
     func showSuggestionPrompt(
         suggestion: JazzTextSuggestion,
+        original: String? = nil,
         at rect: NSRect,
         onAccept: @escaping () -> Void,
         onDismiss: @escaping () -> Void
@@ -102,8 +103,8 @@ final class WritingPartnerOverlay: NSView {
             suggestionPrompt = prompt
         }
 
-        prompt.configure(with: suggestion, onAccept: onAccept, onDismiss: onDismiss)
-        let size = SuggestionPromptView.preferredSize(for: suggestion)
+        prompt.configure(with: suggestion, original: original, onAccept: onAccept, onDismiss: onDismiss)
+        let size = SuggestionPromptView.preferredSize(for: suggestion, original: original)
 
         let margin: CGFloat = 12
         let originX = max(margin, min(rect.minX, bounds.width - size.width - margin))
@@ -772,6 +773,7 @@ final class SuggestionPromptView: NSView {
     var onAccept: (() -> Void)?
     var onDismiss: (() -> Void)?
     private(set) var currentSuggestion: JazzTextSuggestion?
+    var currentTitle: String { titleLabel.stringValue }
 
     override var isFlipped: Bool { true }
 
@@ -854,6 +856,7 @@ final class SuggestionPromptView: NSView {
 
     func configure(
         with suggestion: JazzTextSuggestion,
+        original: String? = nil,
         onAccept: @escaping () -> Void,
         onDismiss: @escaping () -> Void
     ) {
@@ -861,7 +864,8 @@ final class SuggestionPromptView: NSView {
         self.onAccept = onAccept
         self.onDismiss = onDismiss
 
-        titleLabel.stringValue = suggestion.kind.title
+        let title = suggestion.promptTitle(replacing: original)
+        titleLabel.stringValue = title
         whyLabel.stringValue = suggestion.why
 
         let symbolName: String
@@ -876,9 +880,9 @@ final class SuggestionPromptView: NSView {
         case .houseStyle: symbolName = "person.2"
         case .tone: symbolName = "waveform"
         }
-        iconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: suggestion.kind.title)
+        iconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: title)
 
-        setAccessibilityLabel("Writing partner suggestion: \(suggestion.kind.title). \(suggestion.why). Press Tab to accept, Escape to dismiss.")
+        setAccessibilityLabel("Writing partner suggestion: \(title). \(suggestion.why). Press Tab to accept, Escape to dismiss.")
         setAccessibilityChildren([titleLabel, whyLabel, acceptButton, dismissButton])
         needsLayout = true
     }
@@ -911,8 +915,9 @@ final class SuggestionPromptView: NSView {
         }
     }
 
-    static func preferredSize(for suggestion: JazzTextSuggestion) -> NSSize {
-        let titleW = (suggestion.kind.title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width
+    static func preferredSize(for suggestion: JazzTextSuggestion, original: String? = nil) -> NSSize {
+        let title = suggestion.promptTitle(replacing: original)
+        let titleW = (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width
         let whyW = (suggestion.why as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .regular)]).width
         let textW = max(titleW, whyW)
         let totalW = max(320, min(500, 10 + 18 + 8 + textW + 12 + 84 + 6 + 78 + 10))

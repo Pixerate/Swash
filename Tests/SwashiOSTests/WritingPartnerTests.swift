@@ -191,6 +191,73 @@ final class WritingPartnerTests: XCTestCase {
         XCTAssertEqual(WritingPartnerActiveVoice.shared.documentFlavor, .github)
     }
 
+    // MARK: Formatting & Broken Lists
+
+    func testBrokenListItemsTidyAfterLeavingTheList() throws {
+        let harness = try editor()
+        harness.textView.becomeFirstResponder()
+        type("1.First\n2.Second\n\nDone", in: harness)
+        waitForPartner(harness)
+        XCTAssertEqual(harness.text, "1. First\n2. Second\n\nDone")
+    }
+
+    func testDanglingListMarkerJoinsAfterLeavingTheList() throws {
+        // Start from the dangling marker: Return straight after `1.` ends an empty list item
+        // (removing the marker) before the partner sees it
+        let harness = try editor("1.\nFirst item")
+        harness.textView.becomeFirstResponder()
+        harness.caret(after: "First item")
+        type("\n\nDone", in: harness)
+        waitForPartner(harness)
+        XCTAssertEqual(harness.text, "1. First item\n\nDone")
+    }
+
+    func testSplitListSuggestionCardShowsFixListAndAcceptsOnCopyeditLayer() throws {
+        let initial = "1. First\n\nSecond\n\n3. Third"
+        let harness = try editor(initial)
+        let host = try XCTUnwrap(harness.coordinator.partnerHost)
+        let overlay = try XCTUnwrap(host.partnerCanvas as? IOSWritingPartnerOverlay)
+        let suggestion = JazzTextSuggestion(
+            id: "ios-fix-split-list",
+            kind: .list,
+            range: JazzTextRange(start: 0, end: (initial as NSString).length),
+            replacement: "1. First\n2. Second\n3. Third",
+            why: "Merge split list items"
+        )
+        let stub = StubWritingBandleader(handler: { _ in
+            JazzTextLeadResponse(
+                genre: .list,
+                palette: [JazzTextVoice(voice: .punctuate, strength: 1.0)],
+                suggestions: [suggestion],
+                why: "Split ordered list"
+            )
+        })
+        let partner = harness.coordinator.writingPartner
+        let detector = WritingPauseDetector(pauseDelay: 0)
+        detector.noteTyping(
+            character: 0x0A,
+            paragraph: initial,
+            range: NSRange(location: 0, length: (initial as NSString).length),
+            caret: (initial as NSString).length,
+            enterEndedSentence: true
+        )
+        partner.setBandleaderForTesting(stub)
+        partner.setPauseDetectorForTesting(detector)
+        partner.triggerPauseCheckForTesting(in: host)
+        waitForPartner(harness)
+
+        XCTAssertTrue(partner.hasActiveSuggestion)
+        XCTAssertNotNil(overlay.activeNoteView)
+        XCTAssertEqual(suggestion.promptTitle(replacing: initial), "Fix list")
+
+        XCTAssertTrue(harness.textView.acceptPartnerSuggestionAtCaret())
+        waitForPartner(harness)
+        XCTAssertEqual(harness.text, "1. First\n2. Second\n3. Third")
+        let layers = partner.currentLayers(in: host).edits
+        XCTAssertEqual(layers.map(\.layer), [.copyedit])
+        partner.setBandleaderForTesting(nil)
+    }
+
     // MARK: Pause
 
     func testPausingTheDocumentStopsFixes() throws {
@@ -268,16 +335,98 @@ final class WritingPartnerTests: XCTestCase {
         #endif
         XCTAssertGreaterThan(classes, 0, "NLTagger gave no word classes, so the partner would never fix its/it's, id/I'd or ill/I'll")
     }
+
+    // MARK: Pre-warm (SWA-43)
+
+    func testPrewarmBandleaderIfNeededEligibilityAndLifecycle() {
+        let suiteName = "WritingPartnerPrewarmTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        WritingPartnerDefaults.setIntroShown(true, defaults)
+        defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+
+        // The provider isn't a setting: it follows what's available (Pixerate when signed in,
+        // otherwise on-device)
+        let saved = (WritingBandleaderFactory.makeOnDeviceBandleader, WritingBandleaderFactory.isPixerateAvailable,
+                     WritingBandleaderFactory.isOnDeviceAvailable)
+        defer {
+            WritingBandleaderFactory.makeOnDeviceBandleader = saved.0
+            WritingBandleaderFactory.isPixerateAvailable = saved.1
+            WritingBandleaderFactory.isOnDeviceAvailable = saved.2
+        }
+        WritingBandleaderFactory.isPixerateAvailable = { false }
+        WritingBandleaderFactory.isOnDeviceAvailable = { true }
+
+        let stub = StubBandleader(provider: .onDevice, fails: false)
+        WritingBandleaderFactory.makeOnDeviceBandleader = { stub }
+
+        let textView = MarkdownEditingTextView()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        window.addSubview(textView)
+        let host = IOSWritingPartnerHost(textView: textView, isStyled: false)
+        host.rawText = { "Hello world." }
+
+        let session = WritingPartnerSession(defaults: defaults)
+        session.prewarmBandleaderIfNeeded(in: host)
+        XCTAssertEqual(stub.prewarmCount, 1, "Pre-warms when on-device is primary, editable, and intro is shown")
+        XCTAssertTrue((session.activeBandleaderForTesting as AnyObject) === stub)
+
+        // documentDidChange resets and allows re-warming
+        session.documentDidChange()
+        XCTAssertNil(session.activeBandleaderForTesting)
+        session.prewarmBandleaderIfNeeded(in: host)
+        XCTAssertEqual(stub.prewarmCount, 2, "Re-warms after documentDidChange()")
+
+        // Does not pre-warm when mode is .off
+        session.resetBandleaderSession()
+        defaults.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
+        session.prewarmBandleaderIfNeeded(in: host)
+        XCTAssertEqual(stub.prewarmCount, 2)
+
+        // Does not pre-warm when paused
+        defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+        session.setPaused(true, in: host)
+        session.prewarmBandleaderIfNeeded(in: host)
+        XCTAssertEqual(stub.prewarmCount, 2)
+        session.setPaused(false, in: host)
+        XCTAssertEqual(stub.prewarmCount, 3, "Unpausing pre-warms")
+
+        // Does not pre-warm when .pixerate is primary
+        session.resetBandleaderSession()
+        WritingBandleaderFactory.isPixerateAvailable = { true }
+        session.prewarmBandleaderIfNeeded(in: host)
+        XCTAssertEqual(stub.prewarmCount, 3)
+
+        // Does not pre-warm before first-run intro is answered
+        WritingBandleaderFactory.isPixerateAvailable = { false }
+        WritingPartnerDefaults.setIntroShown(false, defaults)
+        session.prewarmBandleaderIfNeeded(in: host)
+        XCTAssertEqual(stub.prewarmCount, 3)
+        session.chooseIntroductionMode(.copyedit, in: host)
+        XCTAssertEqual(stub.prewarmCount, 4, "Answering intro with Copyedit pre-warms")
+
+        // Does not pre-warm when host is not editable
+        session.resetBandleaderSession()
+        textView.isEditable = false
+        session.prewarmBandleaderIfNeeded(in: host)
+        XCTAssertEqual(stub.prewarmCount, 4)
+    }
 }
 
 /// A pause-tier bandleader that answers with nothing to change, or fails like a dropped connection.
 private final class StubBandleader: WritingBandleader, @unchecked Sendable {
     let provider: WritingPartnerProvider
     var fails: Bool
+    private(set) var prewarmCount = 0
 
     init(provider: WritingPartnerProvider, fails: Bool) {
         self.provider = provider
         self.fails = fails
+    }
+
+    func prewarm() {
+        prewarmCount += 1
     }
 
     func lead(request: JazzTextLeadRequest) async throws -> JazzTextLeadResponse? {

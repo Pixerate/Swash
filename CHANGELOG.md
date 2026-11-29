@@ -1,5 +1,16 @@
 # swash
 
+## 1.55.0
+
+### Minor Changes
+
+- 6d95679: Split view is gone on the Mac, iPad and iPhone: the formatted view is editable, so showing the source beside it mostly showed the same text twice. Switch between Formatted and Source from the View menu (⌘1 / ⌘2) or the view switch; a document that was last left in Split opens in Formatted. On the Mac the Formatted/Source switch is no longer in the toolbar by default; add it back with View › Customize Toolbar.
+
+### Patch Changes
+
+- 43ae51d: Docs: an implementation plan for reading and writing (docs/READING_AND_WRITING_PLAN.md): per-document reading and writing state, what switches a document to writing, new documents opening for writing, what reading hides, matching Quick Look without a jump at the switch, migrating the Focus and Typewriter settings and intents, and a sequence of PRs.
+- ca03e1e: Document the agreed design principles for reading and writing documents: documents open for reading and switch to writing on the first edit, new documents open for writing, reading matches Quick Look, Split view goes, and writing aids and the writing partner apply only while writing (docs/READING_AND_WRITING.md).
+
 ## 1.54.2
 
 ### Patch Changes

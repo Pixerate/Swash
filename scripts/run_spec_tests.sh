@@ -34,7 +34,7 @@ swiftc $EXTRAS \
   Swash/FormatCommands.swift \
   Swash/MarkdownPreviewView.swift \
   Swash/DetectedLink.swift \
-  Swash/BubbleMenuView.swift \
+  Swash/BubbleMenuView.swift Swash/AlertTypeSymbol.swift \
   Swash/InteractiveTableView.swift \
   Swash/DocumentExporter.swift \
   Swash/SwashTextView.swift Swash/DocumentActivity.swift Swash/EditorFind.swift Swash/EditorTextFinder.swift Swash/WritingPartner.swift Swash/EditLayers.swift Swash/FormattingVoice.swift Swash/WritingPartnerSession.swift Swash/WritingPartnerHost.swift Swash/WritingPartnerMacHost.swift Swash/PartnerMarks.swift Swash/WritingPartnerOverlay.swift Swash/WritingBandleader.swift Swash/FolderIndex.swift Swash/WritingModes.swift Swash/EditorTypography.swift Swash/ImageInsertion.swift \

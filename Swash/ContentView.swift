@@ -215,6 +215,9 @@ struct ContentView: View {
                 ConflictResolutionSheet(url: url, onKeep: { version in
                     showConflictSheet = false
                     resolveConflicts(keeping: version, at: url)
+                }, onKeepBoth: {
+                    showConflictSheet = false
+                    resolveConflictsKeepingBoth(at: url)
                 }, onCancel: { showConflictSheet = false })
             }
         }
@@ -498,6 +501,15 @@ struct ContentView: View {
             if let text = try DocumentConflicts.resolve(at: url, keeping: version) {
                 commitEdit(text, selection: NSRange(location: 0, length: 0), actionName: "Keep Other Version")
             }
+        } catch {
+            NSApp.presentError(error)
+        }
+        refreshConflicts()
+    }
+
+    private func resolveConflictsKeepingBoth(at url: URL) {
+        do {
+            _ = try DocumentConflicts.resolveKeepingBoth(at: url)
         } catch {
             NSApp.presentError(error)
         }

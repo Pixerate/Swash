@@ -248,8 +248,18 @@ final class FormatPanelInputView: UIInputView {
 final class InsertPanelInputView: UIInputView {
     private let host: UIHostingController<InsertPanelView>
 
-    init(onSelect: @escaping (BlockInsertKind) -> Void = { _ in }, close: @escaping () -> Void = {}) {
-        host = UIHostingController(rootView: InsertPanelView(onSelect: onSelect, close: close))
+    init(
+        onSelect: @escaping (BlockInsertKind) -> Void = { _ in },
+        onSelectCallout: @escaping (AlertType) -> Void = { _ in },
+        onSelectImageSource: @escaping (ImageInsertSource) -> Void = { _ in },
+        close: @escaping () -> Void = {}
+    ) {
+        host = UIHostingController(rootView: InsertPanelView(
+            onSelect: onSelect,
+            onSelectCallout: onSelectCallout,
+            onSelectImageSource: onSelectImageSource,
+            close: close
+        ))
         super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 300), inputViewStyle: .keyboard)
         allowsSelfSizing = true
         autoresizingMask = .flexibleWidth

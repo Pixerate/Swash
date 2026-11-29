@@ -6,6 +6,12 @@ on:
   pull_request:
     branches:
       - main
+    # Docs and changesets don't change the app: skip the macOS builds, which share a small
+    # concurrency limit with every other PR
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'site/**'
 
 concurrency:
   group: pr-build-${{ github.event.pull_request.number }}
@@ -131,12 +137,23 @@ jobs:
           print(next(d["udid"] for r in ios for d in runtimes[r] if d["name"].startswith("iPhone")))
           ')
           echo "Testing on $(xcrun simctl list devices | grep "$DEVICE_ID")"
+          # PreviewSnapshotTests also writes its SwiftUI preview screenshots here, for review
+          mkdir -p build-tests/previews
+          TEST_RUNNER_SWASH_PREVIEW_EXPORT_DIR="$PWD/build-tests/previews" \
           xcodebuild test -scheme Swash \
             -destination "platform=iOS Simulator,id=$DEVICE_ID" \
             -configuration Debug \
             -derivedDataPath build-tests \
             -resultBundlePath build-tests/SwashiOSTests.xcresult \
             CODE_SIGNING_ALLOWED=NO
+
+      - name: Upload iOS preview screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-preview-screenshots
+          path: build-tests/previews
+          if-no-files-found: ignore
 
       - name: Upload iOS test results
         if: failure()
