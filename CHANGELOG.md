@@ -1,5 +1,11 @@
 # swash
 
+## 1.54.1
+
+### Patch Changes
+
+- 4513ed7: Document why a freshly booted iOS 27.2 simulator keeps Create Document spinning and shows "Folder is Empty" in Browse: the system document browser causes both, not Swash (GOTCHAS #127).
+
 ## 1.54.0
 
 ### Minor Changes
