@@ -81,6 +81,9 @@ struct IOSContentView: View {
                 ConflictResolutionSheet(url: url, onKeep: { version in
                     showingConflictSheet = false
                     resolveConflicts(keeping: version, at: url)
+                }, onKeepBoth: {
+                    showingConflictSheet = false
+                    resolveConflictsKeepingBoth(at: url)
                 }, onCancel: { showingConflictSheet = false })
             }
         }
@@ -538,6 +541,15 @@ struct IOSContentView: View {
                 commit(MarkdownEdit(text: text, selection: NSRange(location: 0, length: 0)),
                        actionName: "Keep Other Version")
             }
+        } catch {
+            conflictError = error.localizedDescription
+        }
+        refreshConflicts()
+    }
+
+    private func resolveConflictsKeepingBoth(at url: URL) {
+        do {
+            _ = try DocumentConflicts.resolveKeepingBoth(at: url)
         } catch {
             conflictError = error.localizedDescription
         }

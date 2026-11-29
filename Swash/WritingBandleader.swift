@@ -330,6 +330,41 @@ nonisolated struct JazzTextSuggestion: Codable, Sendable, Equatable {
         id ?? "\(kind.rawValue):\(range.start)-\(range.end):\(replacement)"
     }
 
+    /// Title shown on the suggestion prompt: `"Fix list"` when repairing an existing or broken list,
+    /// `"Make this a list"` when turning plain text into a list.
+    func promptTitle(replacing original: String? = nil) -> String {
+        if kind == .list, let original, Self.looksLikeExistingOrBrokenList(original) {
+            return "Fix list"
+        }
+        return kind.title
+    }
+
+    private static let existingOrBrokenListLinePattern = try! NSRegularExpression(
+        pattern: "^[ \\t]{0,3}(?:[-*+][ \\t]+\\S|[•◦▪‣][ \\t]*\\S|\\d{1,3}[.)][ \\t]*[\\p{L}\\[`*_~]|[-*+]?[ \\t]*\\[[ xX]?\\][ \\t]*\\S|\\(\\d{1,3}\\)[ \\t]+\\S|\\([a-zA-Z]\\)[ \\t]+\\S|\\d{1,3}[ \\t]+[-–—][ \\t]+\\S)")
+    private static let missingBulletListLinePattern = try! NSRegularExpression(
+        pattern: "^[ \\t]{0,3}([-*+])(?=\\p{L})")
+
+    private static func looksLikeExistingOrBrokenList(_ text: String) -> Bool {
+        var missingBulletLines = 0
+        for lineSub in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            let line = String(lineSub)
+            let nsLine = line as NSString
+            let full = NSRange(location: 0, length: nsLine.length)
+            if existingOrBrokenListLinePattern.firstMatch(in: line, range: full) != nil {
+                return true
+            }
+            if let m = missingBulletListLinePattern.firstMatch(in: line, range: full) {
+                let marker = nsLine.substring(with: m.range(at: 1))
+                let tail = nsLine.substring(from: NSMaxRange(m.range(at: 1)))
+                if marker != "*" || !tail.contains("*") {
+                    missingBulletLines += 1
+                    if missingBulletLines >= 2 { return true }
+                }
+            }
+        }
+        return false
+    }
+
     /// Certain inline suggestions apply at once through the partner's cursor in Automatic mode;
     /// lower-confidence or ambiguous ones are offered as underlined suggestions (#103, #120).
     var shouldApplyAtOnce: Bool {
@@ -996,8 +1031,9 @@ nonisolated enum BandleaderContextExtractor {
             return nil
         }
 
-        // Find the paragraph boundaries around the caret.
-        guard let pRange = findParagraphRange(at: clampedCaret, ns: ns) else {
+        // Find the paragraph boundaries around the caret, expanding across stray blank lines when
+        // the caret is inside a split list unit.
+        guard let pRange = findParagraphRange(at: clampedCaret, ns: ns, document: document) else {
             return nil
         }
 
@@ -1038,7 +1074,75 @@ nonisolated enum BandleaderContextExtractor {
         )
     }
 
-    private static func findParagraphRange(at location: Int, ns: NSString) -> NSRange? {
+    private static func findParagraphRange(at location: Int, ns: NSString, document: MarkdownDocument) -> NSRange? {
+        guard let baseRange = rawParagraphRange(at: location, ns: ns) else { return nil }
+        guard !isBarrierBlock(baseRange, ns: ns, document: document) else { return baseRange }
+
+        var firstRange = baseRange
+        var lastRange = baseRange
+
+        if isListLikeChunk(baseRange, ns: ns, document: document) {
+            // Walk backward across single blank lines, including a single short unmarked item
+            // sandwiched between two list-like chunks.
+            while let prev = previousSingleBlankChunk(before: firstRange, in: ns) {
+                if isListLikeChunk(prev, ns: ns, document: document) {
+                    let candidate = NSUnionRange(prev, lastRange)
+                    guard candidate.length <= 4000 else { break }
+                    firstRange = prev
+                } else if let beforePrev = previousSingleBlankChunk(before: prev, in: ns),
+                          isListLikeChunk(beforePrev, ns: ns, document: document),
+                          isBridgeableUnmarkedItem(prev, ns: ns, prevRange: beforePrev, nextRange: firstRange, document: document) {
+                    let candidate = NSUnionRange(beforePrev, lastRange)
+                    guard candidate.length <= 4000 else { break }
+                    firstRange = beforePrev
+                } else {
+                    break
+                }
+            }
+            // Walk forward across single blank lines.
+            while let next = nextSingleBlankChunk(after: lastRange, in: ns) {
+                if isListLikeChunk(next, ns: ns, document: document) {
+                    let candidate = NSUnionRange(firstRange, next)
+                    guard candidate.length <= 4000 else { break }
+                    lastRange = next
+                } else if let afterNext = nextSingleBlankChunk(after: next, in: ns),
+                          isListLikeChunk(afterNext, ns: ns, document: document),
+                          isBridgeableUnmarkedItem(next, ns: ns, prevRange: lastRange, nextRange: afterNext, document: document) {
+                    let candidate = NSUnionRange(firstRange, afterNext)
+                    guard candidate.length <= 4000 else { break }
+                    lastRange = afterNext
+                } else {
+                    break
+                }
+            }
+        } else if let prev = previousSingleBlankChunk(before: baseRange, in: ns),
+                  let next = nextSingleBlankChunk(after: baseRange, in: ns),
+                  isListLikeChunk(prev, ns: ns, document: document),
+                  isListLikeChunk(next, ns: ns, document: document),
+                  isBridgeableUnmarkedItem(baseRange, ns: ns, prevRange: prev, nextRange: next, document: document) {
+            let initialUnion = NSUnionRange(prev, next)
+            if initialUnion.length <= 4000 {
+                firstRange = prev
+                lastRange = next
+                while let beforeFirst = previousSingleBlankChunk(before: firstRange, in: ns),
+                      isListLikeChunk(beforeFirst, ns: ns, document: document) {
+                    let candidate = NSUnionRange(beforeFirst, lastRange)
+                    guard candidate.length <= 4000 else { break }
+                    firstRange = beforeFirst
+                }
+                while let afterLast = nextSingleBlankChunk(after: lastRange, in: ns),
+                      isListLikeChunk(afterLast, ns: ns, document: document) {
+                    let candidate = NSUnionRange(firstRange, afterLast)
+                    guard candidate.length <= 4000 else { break }
+                    lastRange = afterLast
+                }
+            }
+        }
+
+        return NSUnionRange(firstRange, lastRange)
+    }
+
+    private static func rawParagraphRange(at location: Int, ns: NSString) -> NSRange? {
         guard ns.length > 0 else { return nil }
 
         // Expand backward to double newline or start of string
@@ -1076,6 +1180,103 @@ nonisolated enum BandleaderContextExtractor {
 
         guard end > start else { return nil }
         return NSRange(location: start, length: end - start)
+    }
+
+    private static func previousSingleBlankChunk(before range: NSRange, in ns: NSString) -> NSRange? {
+        guard range.location >= 3,
+              ns.character(at: range.location - 1) == 0x0A,
+              ns.character(at: range.location - 2) == 0x0A,
+              ns.character(at: range.location - 3) != 0x0A else { return nil }
+        return rawParagraphRange(at: range.location - 3, ns: ns)
+    }
+
+    private static func nextSingleBlankChunk(after range: NSRange, in ns: NSString) -> NSRange? {
+        let after = NSMaxRange(range)
+        guard after + 2 < ns.length,
+              ns.character(at: after) == 0x0A,
+              ns.character(at: after + 1) == 0x0A,
+              ns.character(at: after + 2) != 0x0A else { return nil }
+        return rawParagraphRange(at: after + 2, ns: ns)
+    }
+
+    private static func isBarrierBlock(_ range: NSRange, ns: NSString, document: MarkdownDocument) -> Bool {
+        if isParagraphExcluded(ns.substring(with: range)) { return true }
+        for block in document.root.children {
+            let blockSpan = FormattingVoice.lineSpan(of: block.range, in: ns)
+            guard NSIntersectionRange(blockSpan, range).length > 0 else { continue }
+            switch block.kind {
+            case .heading, .codeBlock, .math, .table, .blockQuote, .alert, .thematicBreak,
+                 .htmlBlock, .frontMatter, .footnoteDefinition, .linkReferenceDefinition:
+                return true
+            default:
+                break
+            }
+        }
+        return false
+    }
+
+    private static let listLikeLinePattern = try! NSRegularExpression(
+        pattern: "^[ \\t]{0,3}(?:[-*+][ \\t]+\\S|[•◦▪‣][ \\t]*\\S|\\d{1,3}[.)][ \\t]*[\\p{L}\\[`*_~]|[-*+]?[ \\t]*\\[[ xX]?\\][ \\t]*\\S|\\(\\d{1,3}\\)[ \\t]+\\S|\\([a-zA-Z]\\)[ \\t]+\\S|[a-zA-Z]\\)[ \\t]+\\S|\\d{1,3}[ \\t]+[-–—][ \\t]+\\S)")
+    private static let listLikeMissingBulletPattern = try! NSRegularExpression(
+        pattern: "^[ \\t]{0,3}([-*+])(?=\\p{L})")
+
+    private static func isListLikeChunk(_ range: NSRange, ns: NSString, document: MarkdownDocument) -> Bool {
+        guard !isBarrierBlock(range, ns: ns, document: document) else { return false }
+        var overlapping = 0
+        var allLists = true
+        for block in document.root.children {
+            let blockSpan = FormattingVoice.lineSpan(of: block.range, in: ns)
+            guard NSIntersectionRange(blockSpan, range).length > 0 else { continue }
+            overlapping += 1
+            if case .list = block.kind {
+                continue
+            } else {
+                allLists = false
+                break
+            }
+        }
+        if overlapping > 0 && allLists { return true }
+
+        let chunk = ns.substring(with: range)
+        let lines = chunk.split(separator: "\n", omittingEmptySubsequences: true)
+        guard !lines.isEmpty else { return false }
+        return lines.allSatisfy { lineSub in
+            let line = String(lineSub)
+            let nsLine = line as NSString
+            let full = NSRange(location: 0, length: nsLine.length)
+            if listLikeLinePattern.firstMatch(in: line, range: full) != nil { return true }
+            if let m = listLikeMissingBulletPattern.firstMatch(in: line, range: full) {
+                let marker = nsLine.substring(with: m.range(at: 1))
+                let tail = nsLine.substring(from: NSMaxRange(m.range(at: 1)))
+                return marker != "*" || !tail.contains("*")
+            }
+            return false
+        }
+    }
+
+    private static func isBridgeableUnmarkedItem(
+        _ range: NSRange,
+        ns: NSString,
+        prevRange: NSRange,
+        nextRange: NSRange,
+        document: MarkdownDocument
+    ) -> Bool {
+        guard !isBarrierBlock(range, ns: ns, document: document) else { return false }
+        let text = ns.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !text.contains("\n"), text.count <= 80 else { return false }
+        let words = text.split(whereSeparator: { $0 == " " || $0 == "\t" })
+        guard words.count <= 10 else { return false }
+        if let last = text.last, last == "." || last == "?" || last == "!" {
+            guard words.count <= 5, text.count <= 40 else { return false }
+            let endsWithTerminal: (NSRange) -> Bool = { r in
+                ns.substring(with: r).split(separator: "\n", omittingEmptySubsequences: true).contains { line in
+                    guard let c = line.trimmingCharacters(in: .whitespaces).last else { return false }
+                    return c == "." || c == "?" || c == "!"
+                }
+            }
+            guard endsWithTerminal(prevRange) || endsWithTerminal(nextRange) else { return false }
+        }
+        return true
     }
 
     private static func isExcludedAt(_ location: Int, ns: NSString, document: MarkdownDocument) -> Bool {
@@ -1588,6 +1789,15 @@ nonisolated enum BandleaderSuggestionPlanner {
             guard !memory.isDismissed(suggestion: suggestion, in: paragraph) else { continue }
 
             if !suggestion.kind.isInlineEdit {
+                guard mode != .off else { continue }
+                let localStart = suggestion.range.start
+                let localEnd = suggestion.range.end
+                guard localStart >= 0, localEnd >= localStart, localEnd <= paragraphNS.length else { continue }
+                let localRange = NSRange(location: localStart, length: localEnd - localStart)
+                let rawRange = NSRange(location: paragraphRange.location + localStart, length: localRange.length)
+                guard NSMaxRange(rawRange) <= documentNS.length else { continue }
+                let original = paragraphNS.substring(with: localRange)
+                guard documentNS.substring(with: rawRange) == original, original != suggestion.replacement else { continue }
                 if structuralSuggestion == nil {
                     structuralSuggestion = suggestion
                 }

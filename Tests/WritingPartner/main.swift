@@ -18,7 +18,8 @@ let fakeSpelling: (String, NSRange, String) -> String? = { word, _, _ in
 
 func type(_ typed: String, after prefix: String = "", suffix: String = "", flavor: MarkdownFlavor = .github,
           isActive: (PunctuationRule) -> Bool = { !$0.isTypography },
-          spelling: ((String, NSRange, String) -> String?)? = nil) -> (text: String, rules: [PunctuationRule]) {
+          spelling: ((String, NSRange, String) -> String?)? = nil,
+          tagger: @escaping TextMechanicsTagger = TextMechanics.naturalLanguageTagger) -> (text: String, rules: [PunctuationRule]) {
     var text = prefix
     var rules: [PunctuationRule] = []
     for character in typed {
@@ -27,7 +28,7 @@ func type(_ typed: String, after prefix: String = "", suffix: String = "", flavo
         let full = text + suffix
         let document = MarkdownDocument.parse(full, flavor: flavor)
         let edits = PunctuateVoice.edits(text: full, boundary: boundary, document: document, flavor: flavor, isActive: isActive,
-                                         spellingCorrection: spelling)
+                                         spellingCorrection: spelling, tagger: tagger)
         var updated = full as NSString
         for edit in edits.sorted(by: { $0.range.location > $1.range.location }) {
             updated = updated.replacingCharacters(in: edit.range, with: edit.replacement) as NSString
@@ -39,8 +40,10 @@ func type(_ typed: String, after prefix: String = "", suffix: String = "", flavo
 }
 
 func expect(_ typed: String, _ expected: String, after prefix: String = "", suffix: String = "", flavor: MarkdownFlavor = .github,
+            isActive: (PunctuationRule) -> Bool = { !$0.isTypography },
+            tagger: @escaping TextMechanicsTagger = TextMechanics.naturalLanguageTagger,
             line: Int = #line) {
-    let result = type(typed, after: prefix, suffix: suffix, flavor: flavor).text
+    let result = type(typed, after: prefix, suffix: suffix, flavor: flavor, isActive: isActive, tagger: tagger).text
     if result == expected {
         passes += 1
     } else {
@@ -61,7 +64,7 @@ expect("It doesnt matter, ", "It doesn't matter, ")
 expect("Dont go ", "Don't go ")
 expect("DONT STOP ", "DON'T STOP ")
 expect("Well im here ", "Well I'm here ")
-expect("Its fine, well see ", "Its fine, well see ") // real words without an apostrophe stay
+expect("Its fine, well see ", "It's fine, well see ") // predicate adjective before comma
 expect("its really interesting ", "It's really interesting ")
 expect("I think its a good day ", "I think it's a good day ")
 expect("its going well ", "It's going well ")
@@ -73,6 +76,62 @@ expect("in its own way ", "In its own way ")
 expect("its about time ", "Its about time ")
 expect("See `its really` ", "See `its really` ")
 expect("The wont of it ", "The wont of it ")
+// SWA-42 reproduction: predicate-adjective it's, -s verb/noun homograph guard, won't, and let's
+expect("its easy to add ", "It's easy to add ")
+expect("and if its stable weve got ", "And if it's stable we've got ")
+expect("and its ok when ", "And it's OK when ")
+expect("but its much harder to ", "But it's much harder to ")
+expect("I think its stable.\n", "I think it's stable.\n")
+expect("once warm, its fine\n", "Once warm, it's fine.\n")
+expect("tracks whether its fixes are kept ", "Tracks whether its fixes are kept ")
+expect("It wont replace ", "It won't replace ")
+expect("but it wont rewrite ", "But it won't rewrite ")
+expect("wont you stay for dinner\n", "Won't you stay for dinner?\n")
+expect("I asked, but he wont.\n", "I asked, but he won't.\n")
+expect("lets go ", "Let's go ")
+expect("lets check the logs ", "Let's check the logs ")
+expect("ok, lets merge ", "OK, let's merge ")
+expect("lets not forget ", "Let's not forget ")
+expect("lets just ship ", "Let's just ship ")
+
+// SWA-42 negative homograph traps (must remain untouched)
+expect("its big red ball ", "Its big red ball ")
+expect("on its own.\n", "On its own.\n")
+expect("at its best.\n", "At its best.\n")
+expect("for its good to ", "For its good to ")
+expect("Its original was lost ", "Its original was lost ")
+expect("As was her wont, ", "As was her wont, ")
+expect("He is wont to complain ", "He is wont to complain ")
+expect("His customary wont was ", "His customary wont was ")
+expect("She lets the cat out ", "She lets the cat out ")
+expect("This lets it edit ", "This lets it edit ")
+expect("Swash lets people write ", "Swash lets people write ")
+expect("emits URLs and lets the schema decide ", "Emits URLs and lets the schema decide ")
+expect("stops propagation, lets printable keys through ", "Stops propagation, lets printable keys through ")
+expect("Short lets in London ", "Short lets in London ")
+expect("Lets the cat out ", "Lets the cat out ")
+
+// SWA-42 Slack Chat voice parity & curly quotes composition
+expect("if its stable weve ", "if it's stable we've ", flavor: .slack)
+expect("wont go ", "won't go ", flavor: .slack)
+expect("- lets check ", "- let's check ", flavor: .slack)
+expect("its easy to add ", "It’s easy to add ", isActive: { _ in true })
+expect("It wont replace ", "It won’t replace ", isActive: { _ in true })
+expect("lets go ", "Let’s go ", isActive: { _ in true })
+
+// SWA-42 Nil-tagger Simulator fallback (zero false-positive edits)
+let emptyTagger: TextMechanicsTagger = { _ in [] }
+expect("its easy to add ", "Its easy to add ", tagger: emptyTagger)
+expect("It wont replace ", "It wont replace ", tagger: emptyTagger)
+expect("lets go ", "Lets go ", tagger: emptyTagger)
+
+// SWA-42 Protected Markdown contexts
+expect("See `its easy to` ", "See `its easy to` ")
+expect("See `wont go` ", "See `wont go` ")
+expect("See `lets check` ", "See `lets check` ")
+expect("See $its easy to$ ", "See $its easy to$ ")
+expect("| its easy | wont go | lets check |\n", "| its easy | wont go | lets check |\n")
+expect("[its easy](https://example.com/wont/lets) ", "[its easy](https://example.com/wont/lets) ")
 expect("iPhone is here ", "iPhone is here ")
 expect("Ask McDonalds now ", "Ask McDonalds now ")
 
@@ -495,6 +554,9 @@ do {
     check(res?.suggestions.count == 2, "Response has 2 suggestions")
     check(res?.suggestions[0].kind == .list, "First suggestion is list")
     check(res?.suggestions[0].kind.title == "Make this a list", "Suggestion title derived from kind")
+    check(res?.suggestions[0].promptTitle(replacing: "First\nSecond\nThird") == "Make this a list", "Plain lines prompt as Make this a list")
+    check(res?.suggestions[0].promptTitle(replacing: "1. First\n\nSecond\n\n3. Third") == "Fix list", "Split list prompts as Fix list")
+    check(res?.suggestions[0].promptTitle(replacing: "(1) First\n(2) Second") == "Fix list", "Broken marker list prompts as Fix list")
     check(res?.suggestions[1].kind == .heading, "Second suggestion is heading")
     check(res?.palette.first?.voice == .punctuate, "Palette voice is punctuate")
     check(res?.palette.first?.strength == 0.0, "Palette voice strength is 0.0")
@@ -631,6 +693,52 @@ do {
     check(hugeReq != nil, "Extracts context from large doc")
     check((hugeReq?.before?.count ?? 0) <= 2000, "Context before capped at 2000 chars")
     check((hugeReq?.after?.count ?? 0) <= 2000, "Context after capped at 2000 chars")
+
+    // Split-list grouping across stray blank lines (SWA-83)
+    let splitDoc = """
+    # Heading
+
+    Introductory prose paragraph.
+
+    1. First
+
+    Second
+
+    3. Third
+
+    Concluding prose paragraph.
+    """
+    let splitFirstLoc = (splitDoc as NSString).range(of: "First").location
+    let splitMidLoc = (splitDoc as NSString).range(of: "Second").location
+    let splitThirdLoc = (splitDoc as NSString).range(of: "Third").location
+    let splitFromFirst = BandleaderContextExtractor.extract(from: splitDoc, caret: splitFirstLoc, flavor: .github)
+    let splitFromMid = BandleaderContextExtractor.extract(from: splitDoc, caret: splitMidLoc, flavor: .github)
+    let splitFromThird = BandleaderContextExtractor.extract(from: splitDoc, caret: splitThirdLoc, flavor: .github)
+    let expectedSplit = "1. First\n\nSecond\n\n3. Third"
+    check(splitFromFirst?.paragraph == expectedSplit, "Groups split list from first item: \(splitFromFirst?.paragraph ?? "nil")")
+    check(splitFromMid?.paragraph == expectedSplit, "Groups split list from unmarked middle item: \(splitFromMid?.paragraph ?? "nil")")
+    check(splitFromThird?.paragraph == expectedSplit, "Groups split list from last item: \(splitFromThird?.paragraph ?? "nil")")
+    check(splitFromFirst?.before?.contains("Introductory prose paragraph.") == true, "Before context keeps intro outside split list")
+    check(splitFromFirst?.after?.contains("Concluding prose paragraph.") == true, "After context keeps conclusion outside split list")
+
+    let parenDoc = "(1) First\n\n(2) Second"
+    let parenReq = BandleaderContextExtractor.extract(from: parenDoc, caret: 2, flavor: .github)
+    check(parenReq?.paragraph == parenDoc, "Groups non-CommonMark (1)/(2) split list items")
+
+    let strayBulletDoc = "- Apples\n- Oranges\n\n- Bananas"
+    let strayBulletReq = BandleaderContextExtractor.extract(from: strayBulletDoc, caret: 4, flavor: .github)
+    check(strayBulletReq?.paragraph == strayBulletDoc, "Groups bullet list split by blank line")
+
+    let separatedListsDoc = """
+    - Item one.
+
+    This is a completely separate prose sentence explaining the next section.
+
+    - Another item.
+    """
+    let sepLoc = (separatedListsDoc as NSString).range(of: "Item one").location
+    let sepReq = BandleaderContextExtractor.extract(from: separatedListsDoc, caret: sepLoc, flavor: .github)
+    check(sepReq?.paragraph == "- Item one.", "Does not bridge two lists separated by full prose sentence")
 }
 
 // 5. Paragraph voice settings tests
@@ -1766,6 +1874,42 @@ do {
         memory: memory
     )
     check(codePlan.automaticEdits.isEmpty && codePlan.offeredEdits.isEmpty, "Planner never edits inside inline code")
+
+    // Structural .list suggestion spans split list range and rejects no-op / out-of-bounds
+    let splitParagraph = "1. First\n\nSecond\n\n3. Third"
+    let splitSuggestion = JazzTextSuggestion(
+        id: "sug-fix-split-list",
+        kind: .list,
+        range: JazzTextRange(start: 0, end: (splitParagraph as NSString).length),
+        replacement: "1. First\n2. Second\n3. Third",
+        why: "Merge split list items"
+    )
+    let noopSuggestion = JazzTextSuggestion(
+        id: "sug-noop-list",
+        kind: .list,
+        range: JazzTextRange(start: 0, end: (splitParagraph as NSString).length),
+        replacement: splitParagraph,
+        why: "No change"
+    )
+    let oobSuggestion = JazzTextSuggestion(
+        id: "sug-oob-list",
+        kind: .list,
+        range: JazzTextRange(start: 0, end: 999),
+        replacement: "1. First",
+        why: "Out of bounds"
+    )
+    let splitPlan = BandleaderSuggestionPlanner.plan(
+        response: JazzTextLeadResponse(genre: .list, palette: [], suggestions: [noopSuggestion, oobSuggestion, splitSuggestion], why: "Broken list"),
+        paragraph: splitParagraph,
+        paragraphRange: NSRange(location: 0, length: (splitParagraph as NSString).length),
+        documentText: splitParagraph,
+        flavor: .github,
+        mode: .copyedit,
+        spellingEnabled: true,
+        memory: BandleaderSessionMemory()
+    )
+    check(splitPlan.structuralSuggestion?.id == "sug-fix-split-list",
+          "Planner selects valid split-list structural suggestion and skips no-op/OOB ones")
 
     // 3. Feedback reporting (POST /api/agent/text-feedback, Pixerate/schemas#87)
     nonisolated final class FeedbackRecorder: @unchecked Sendable {
