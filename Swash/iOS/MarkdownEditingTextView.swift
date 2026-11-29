@@ -8,8 +8,10 @@
 //
 
 #if os(iOS)
+import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import MacAppKitExtras
 import PixerateMarkdown
 
@@ -867,8 +869,14 @@ class MarkdownEditingTextView: UITextView {
             onSelect: { [weak self] kind in
                 self?.handleInsertBlock(kind)
             },
+            onSelectCallout: { [weak self] alertType in
+                self?.handleInsertCallout(alertType)
+            },
+            onSelectImageSource: { [weak self] source in
+                self?.handleInsertImageSource(source)
+            },
             close: { [weak self] in
-                self?.dismissInsertPanel()
+                self?.dismissInsertPanel(restoreFocus: true)
             }
         )
         insertButton?.isSelected = true
@@ -884,28 +892,117 @@ class MarkdownEditingTextView: UITextView {
         }
 
         if isShowingInsertPanel {
-            dismissInsertPanel()
+            dismissInsertPanel(restoreFocus: true)
         } else {
             presentInsertPanel(targeting: markdownSelection.location)
         }
     }
 
-    /// Closes the insert panel if open.
-    func dismissInsertPanel() {
+    /// Closes the insert panel if open, optionally restoring keyboard focus to the editor.
+    func dismissInsertPanel(restoreFocus: Bool = false) {
         targetedInsertLocation = nil
         if inputView is InsertPanelInputView {
             inputView = nil
             reloadInputViews()
         }
         insertButton?.isSelected = false
+        if restoreFocus && !isFirstResponder {
+            becomeFirstResponder()
+        }
     }
+
+    /// Whether tapping Image from the Insert panel should attempt to present the system picker.
+    /// Tests can set this to `false` to exercise the markdown-template fallback directly.
+    var presentsImagePickerOnInsert = true
+    private var activeImagePicker: IOSImagePickerCoordinator?
 
     /// Handles block insertion selection from the Insert panel.
     func handleInsertBlock(_ kind: BlockInsertKind) {
         let location = targetedInsertLocation ?? markdownSelection.location
-        dismissInsertPanel()
+        if kind == .image {
+            handleInsertImageSource(.photoLibrary, at: location)
+            return
+        }
+        dismissInsertPanel(restoreFocus: true)
         let edit = MarkdownEditingCommands.insertBlock(kind, text: markdownText, at: location)
         applyMarkdownEdit(edit, actionName: "Insert \(kind.title)")
+    }
+
+    /// Inserts a callout block with an explicit GitHub alert type.
+    func handleInsertCallout(_ alertType: AlertType) {
+        let location = targetedInsertLocation ?? markdownSelection.location
+        dismissInsertPanel(restoreFocus: true)
+        let edit = MarkdownEditingCommands.insertBlock(.callout, calloutType: alertType, text: markdownText, at: location)
+        let actionName = alertType == .note ? "Insert Callout" : "Insert \(alertType.title) Callout"
+        applyMarkdownEdit(edit, actionName: actionName)
+    }
+
+    /// Handles image insertion from the photo library, file picker, or markdown template fallback.
+    func handleInsertImageSource(_ source: ImageInsertSource, at explicitLocation: Int? = nil) {
+        let location = explicitLocation ?? targetedInsertLocation ?? markdownSelection.location
+        dismissInsertPanel(restoreFocus: source == .markdownTemplate)
+
+        switch source {
+        case .markdownTemplate:
+            insertImageTemplate(at: location)
+        case .photoLibrary, .file:
+            guard presentsImagePickerOnInsert, let presenter = nearestPresentingViewController() else {
+                insertImageTemplate(at: location)
+                return
+            }
+            let coordinator = IOSImagePickerCoordinator(
+                baseURL: baseURL,
+                onInsert: { [weak self] alt, url in
+                    guard let self else { return }
+                    self.activeImagePicker = nil
+                    self.insertImageMarkdown(alt: alt, url: url, at: location)
+                    if !self.isFirstResponder { self.becomeFirstResponder() }
+                },
+                onFallback: { [weak self] in
+                    guard let self else { return }
+                    self.activeImagePicker = nil
+                    self.insertImageTemplate(at: location)
+                },
+                onCancel: { [weak self] in
+                    guard let self else { return }
+                    self.activeImagePicker = nil
+                    if !self.isFirstResponder { self.becomeFirstResponder() }
+                }
+            )
+            activeImagePicker = coordinator
+            if source == .photoLibrary {
+                coordinator.presentPhotoPicker(from: presenter)
+            } else {
+                coordinator.presentFilePicker(from: presenter)
+            }
+        }
+    }
+
+    /// Inserts the fallback `![Image]()` template at `location` and restores focus.
+    func insertImageTemplate(at location: Int) {
+        let edit = MarkdownEditingCommands.insertBlock(.image, text: markdownText, at: location)
+        applyMarkdownEdit(edit, actionName: "Insert Image")
+        if !isFirstResponder { becomeFirstResponder() }
+    }
+
+    /// Inserts a resolved image link `![alt](url)` at `location` using block-boundary padding.
+    func insertImageMarkdown(alt: String, url: String, at location: Int) {
+        let edit = MarkdownEditingCommands.insertBlock(.image, imageAlt: alt, imageURL: url, text: markdownText, at: location)
+        applyMarkdownEdit(edit, actionName: "Insert Image")
+    }
+
+    private func nearestPresentingViewController() -> UIViewController? {
+        var responder: UIResponder? = self
+        while let next = responder?.next {
+            if var vc = next as? UIViewController {
+                while let presented = vc.presentedViewController {
+                    vc = presented
+                }
+                return vc
+            }
+            responder = next
+        }
+        return nil
     }
 
     /// A panel shown in place of the keyboard.
@@ -1543,5 +1640,152 @@ enum MarkdownCharacterBar {
         MarkdownCharacterEntry("!", label: "Exclamation mark"),
         MarkdownCharacterEntry("~", label: "Tilde", variants: ["~~"]),
     ]
+}
+
+/// Presents the iOS photo library or file picker for the Insert panel's Image action, copies
+/// picked images into the document's `assets/` folder when `baseURL` is available, and falls
+/// back to the markdown template if the document is untitled or writing fails.
+@MainActor
+final class IOSImagePickerCoordinator: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+    private let baseURL: URL?
+    private let onInsert: (String, String) -> Void
+    private let onFallback: () -> Void
+    private let onCancel: () -> Void
+
+    init(
+        baseURL: URL?,
+        onInsert: @escaping (String, String) -> Void,
+        onFallback: @escaping () -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.baseURL = baseURL
+        self.onInsert = onInsert
+        self.onFallback = onFallback
+        self.onCancel = onCancel
+    }
+
+    nonisolated deinit {}
+
+    func presentPhotoPicker(from presenter: UIViewController) {
+        var configuration = PHPickerConfiguration(photoLibrary: .shared())
+        configuration.filter = .images
+        configuration.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: configuration)
+        picker.delegate = self
+        picker.presentationController?.delegate = self
+        presenter.present(picker, animated: true)
+    }
+
+    func presentFilePicker(from presenter: UIViewController) {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.image], asCopy: true)
+        picker.delegate = self
+        picker.allowsMultipleSelection = false
+        picker.presentationController?.delegate = self
+        presenter.present(picker, animated: true)
+    }
+
+    nonisolated func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        Task { @MainActor in
+            self.onCancel()
+        }
+    }
+
+    nonisolated func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        Task { @MainActor in
+            picker.dismiss(animated: true)
+            guard let provider = results.first?.itemProvider else {
+                self.onCancel()
+                return
+            }
+            let suggestedName = provider.suggestedName
+            if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { [weak self] data, _ in
+                    Task { @MainActor in
+                        guard let self else { return }
+                        if let data, !data.isEmpty {
+                            self.insertData(data, suggestedName: suggestedName, preferredExtension: "png")
+                        } else {
+                            self.onFallback()
+                        }
+                    }
+                }
+            } else {
+                self.onFallback()
+            }
+        }
+    }
+
+    nonisolated func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        Task { @MainActor in
+            guard let url = urls.first else {
+                self.onCancel()
+                return
+            }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let data = try Data(contentsOf: url)
+                let name = url.deletingPathExtension().lastPathComponent
+                let ext = url.pathExtension.isEmpty ? "png" : url.pathExtension
+                self.insertData(data, suggestedName: name, preferredExtension: ext)
+            } catch {
+                self.onFallback()
+            }
+        }
+    }
+
+    nonisolated func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        Task { @MainActor in
+            self.onCancel()
+        }
+    }
+
+    private func insertData(_ data: Data, suggestedName: String?, preferredExtension: String) {
+        guard let documentURL = baseURL else {
+            onFallback()
+            return
+        }
+        do {
+            let savedURL = try Self.writeImageData(
+                data,
+                besides: documentURL,
+                name: suggestedName,
+                extension: preferredExtension
+            )
+            let alt = savedURL.deletingPathExtension().lastPathComponent
+            let source = MarkdownImageSource.source(for: savedURL, relativeTo: documentURL)
+            onInsert(alt, source)
+        } catch {
+            onFallback()
+        }
+    }
+
+    /// Writes `data` into the document's assets folder beside `documentURL` with a unique filename.
+    static func writeImageData(_ data: Data, besides documentURL: URL, name: String?, extension ext: String, date: Date = Date()) throws -> URL {
+        let folderName = (UserDefaults.standard.string(forKey: "imageAssetsFolder") ?? "assets")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/ ").union(.whitespacesAndNewlines))
+        let parentFolder = documentURL.deletingLastPathComponent()
+        let destinationFolder = folderName.isEmpty ? parentFolder : parentFolder.appendingPathComponent(folderName, isDirectory: true)
+        try FileManager.default.createDirectory(at: destinationFolder, withIntermediateDirectories: true)
+
+        let baseName: String
+        if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            baseName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyyMMdd-HHmmss"
+            baseName = "Image-\(formatter.string(from: date))"
+        }
+
+        let cleanExt = ext.isEmpty ? "png" : ext
+        var candidate = destinationFolder.appendingPathComponent("\(baseName).\(cleanExt)")
+        var suffix = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = destinationFolder.appendingPathComponent("\(baseName)-\(suffix).\(cleanExt)")
+            suffix += 1
+        }
+        try data.write(to: candidate, options: .atomic)
+        return candidate
+    }
 }
 #endif
