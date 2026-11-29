@@ -1127,6 +1127,53 @@ final class StyledTextViewTests: XCTestCase {
         XCTAssertNil(try DocumentConflicts.resolve(at: fileURL, keeping: choices.first?.version))
     }
 
+    func testSanitizedDeviceName() {
+        XCTAssertEqual(DocumentConflicts.sanitizedDeviceName(nil), "other device")
+        XCTAssertEqual(DocumentConflicts.sanitizedDeviceName(""), "other device")
+        XCTAssertEqual(DocumentConflicts.sanitizedDeviceName("   \n\t  "), "other device")
+        XCTAssertEqual(DocumentConflicts.sanitizedDeviceName("iPad"), "iPad")
+        XCTAssertEqual(DocumentConflicts.sanitizedDeviceName("Jack's MacBook Pro"), "Jack's MacBook Pro")
+        XCTAssertEqual(DocumentConflicts.sanitizedDeviceName("iPhone/Work"), "iPhoneWork")
+        XCTAssertEqual(DocumentConflicts.sanitizedDeviceName("device:1?*<test>"), "device1test")
+        XCTAssertEqual(DocumentConflicts.sanitizedDeviceName("/:\\?%*|\"<>"), "other device")
+    }
+
+    func testUniqueURLCollisionResolution() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("SwashUniqueURL-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let firstURL = DocumentConflicts.uniqueURL(in: folder, name: "Note (from iPad)", extension: "md")
+        XCTAssertEqual(firstURL.lastPathComponent, "Note (from iPad).md")
+        try "test".write(to: firstURL, atomically: true, encoding: .utf8)
+
+        let secondURL = DocumentConflicts.uniqueURL(in: folder, name: "Note (from iPad)", extension: "md")
+        XCTAssertEqual(secondURL.lastPathComponent, "Note (from iPad) 2.md")
+        try "test".write(to: secondURL, atomically: true, encoding: .utf8)
+
+        let thirdURL = DocumentConflicts.uniqueURL(in: folder, name: "Note (from iPad)", extension: "md")
+        XCTAssertEqual(thirdURL.lastPathComponent, "Note (from iPad) 3.md")
+
+        let noExt1 = DocumentConflicts.uniqueURL(in: folder, name: "Plain", extension: "")
+        XCTAssertEqual(noExt1.lastPathComponent, "Plain")
+        try "test".write(to: noExt1, atomically: true, encoding: .utf8)
+
+        let noExt2 = DocumentConflicts.uniqueURL(in: folder, name: "Plain", extension: "")
+        XCTAssertEqual(noExt2.lastPathComponent, "Plain 2")
+    }
+
+    func testResolveKeepingBothWithoutConflictsReturnsEmpty() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("SwashConflictsBoth-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let fileURL = folder.appendingPathComponent("Document.md")
+        try "# Text".write(to: fileURL, atomically: true, encoding: .utf8)
+
+        let createdURLs = try DocumentConflicts.resolveKeepingBoth(at: fileURL)
+        XCTAssertTrue(createdURLs.isEmpty)
+    }
+
     // MARK: - Caret size (SWA-64 / #186)
 
     func testCaretRectHeightMatchesVisibleTextAndNeverCollapsesToDot() throws {

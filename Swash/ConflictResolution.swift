@@ -7,6 +7,7 @@
 //
 
 import SwiftUI
+import MacAppKitExtras
 #if os(macOS)
 import AppKit
 #endif
@@ -38,6 +39,57 @@ enum DocumentConflicts {
             try? conflict.remove()
         }
         return replacement
+    }
+
+    /// Strips invalid filename characters and falls back to `"other device"` when empty or nil.
+    static func sanitizedDeviceName(_ raw: String?) -> String {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return "other device"
+        }
+        let invalidCharacters = CharacterSet(charactersIn: "/:\\?%*|\"<>").union(.controlCharacters)
+        let cleaned = raw.components(separatedBy: invalidCharacters).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? "other device" : cleaned
+    }
+
+    /// Generates non-colliding file URLs by appending integer suffixes if a file already exists at the destination path.
+    static func uniqueURL(in folder: URL, name: String, extension ext: String) -> URL {
+        var counter = 1
+        while true {
+            let candidateName = counter == 1 ? name : "\(name) \(counter)"
+            let candidateURL = ext.isEmpty
+                ? folder.appendingPathComponent(candidateName)
+                : folder.appendingPathComponent(candidateName).appendingPathExtension(ext)
+            if !FileManager.default.fileExists(atPath: candidateURL.path) {
+                return candidateURL
+            }
+            counter += 1
+        }
+    }
+
+    /// Saves every unresolved conflict version as a separate file named `Name (from <device>).md` beside
+    /// `url`, then marks all conflicts resolved and removes them. Returns the URLs of the created files.
+    @MainActor
+    static func resolveKeepingBoth(at url: URL) throws -> [URL] {
+        let conflicts = unresolved(at: url)
+        guard !conflicts.isEmpty else { return [] }
+        let folder = url.deletingLastPathComponent()
+        _ = FolderAccessManager.shared.ensureAccess(for: folder)
+        let baseName = url.deletingPathExtension().lastPathComponent
+        let ext = url.pathExtension
+        var createdURLs: [URL] = []
+        for conflict in conflicts {
+            let device = sanitizedDeviceName(conflict.localizedNameOfSavingComputer)
+            let name = "\(baseName) (from \(device))"
+            let targetURL = uniqueURL(in: folder, name: name, extension: ext)
+            let data = try Data(contentsOf: conflict.url)
+            try data.write(to: targetURL, options: .atomic)
+            createdURLs.append(targetURL)
+        }
+        for conflict in conflicts {
+            conflict.isResolved = true
+            try? conflict.remove()
+        }
+        return createdURLs
     }
 
     static func preview(of version: NSFileVersion) -> String {
@@ -101,6 +153,7 @@ struct ConflictBanner: View {
 struct ConflictResolutionSheet: View {
     let url: URL
     let onKeep: (NSFileVersion?) -> Void
+    let onKeepBoth: () -> Void
     let onCancel: () -> Void
 
     @State private var selection = 0
@@ -110,7 +163,7 @@ struct ConflictResolutionSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Which version of “\(url.lastPathComponent)” do you want to keep?")
                 .font(.headline)
-            Text("The other versions are discarded. Keeping another version replaces this document's text, which you can undo.")
+            Text("Versions not chosen are permanently deleted. Keeping another version replaces this document’s text (which you can undo). Choose “Keep Both” to save the other version as a separate file next to this document.")
                 .font(.system(size: 12))
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -130,6 +183,7 @@ struct ConflictResolutionSheet: View {
             .pickerStyle(.radioGroup)
             .labelsHidden()
             HStack {
+                Button("Keep Both", action: onKeepBoth)
                 Spacer()
                 Button("Cancel", action: onCancel)
                     .keyboardShortcut(.cancelAction)
@@ -174,6 +228,7 @@ struct ConflictBanner: View {
 struct ConflictResolutionSheet: View {
     let url: URL
     let onKeep: (NSFileVersion?) -> Void
+    let onKeepBoth: () -> Void
     let onCancel: () -> Void
 
     @State private var selection = 0
@@ -218,7 +273,13 @@ struct ConflictResolutionSheet: View {
                     Text("Which version of “\(url.lastPathComponent)” do you want to keep?")
                         .textCase(nil)
                 } footer: {
-                    Text("The other versions are discarded. Keeping another version replaces this document’s text, which you can undo.")
+                    Text("Versions not chosen are permanently deleted. Keeping another version replaces this document’s text (which you can undo).")
+                }
+
+                Section {
+                    Button("Keep Both", action: onKeepBoth)
+                } footer: {
+                    Text("Saves the other version as a separate file next to this document.")
                 }
             }
             .navigationTitle("Resolve Conflict")
@@ -245,5 +306,5 @@ struct ConflictResolutionSheet: View {
 }
 
 #Preview("Conflict Resolution Sheet") {
-    ConflictResolutionSheet(url: URL(fileURLWithPath: "/tmp/Notes.md"), onKeep: { _ in }, onCancel: {})
+    ConflictResolutionSheet(url: URL(fileURLWithPath: "/tmp/Notes.md"), onKeep: { _ in }, onKeepBoth: {}, onCancel: {})
 }
