@@ -12,4 +12,4 @@
 
 *blockers*
 - nothing blocking right now, ok to merge the account gate PR whenever you're ready
-- ping me or <@U67890> if you'd like to pair on the afternoon test pass
+- let's check the afternoon test pass together, ping me or <@U67890> if you'd like to pair
