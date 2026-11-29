@@ -34,11 +34,6 @@ struct WritingPartnerStyleSection: View {
             WritingPartnerStylePreview(style: style, level: level)
                 .frame(height: 64)
                 .accessibilityLabel(WritingPartnerPreviewScript.script(for: level).accessibilityLabel)
-        } footer: {
-            // Other targets compile this file without SettingsView's footer style
-            Text(FlairTextTreatments.treatment(id: style)?.description ?? "")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
         }
     }
 }
