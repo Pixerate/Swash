@@ -27,7 +27,7 @@
 
 ### Edit formatted text, keep plain Markdown
 
-- **Formatted editing.** Write straight into styled text: the Markdown symbols disappear and you see headings, bold, links, quotes and lists. Switch to **Source** to see every character, or **Split** to see both side by side, scrolling together.
+- **Formatted editing.** Write straight into styled text: the Markdown symbols disappear and you see headings, bold, links, quotes and lists. Switch to **Source** to see every character.
 - **Feels like Notion.** Press Enter to continue a list or to-do, Tab to nest it, and Backspace to undo a heading or bullet. Type **/** on an empty line to insert a heading, list, quote, callout, code block, divider or table.
 - **Formatting at your fingertips.** Select text for a floating formatting menu, or use the Format menu and familiar shortcuts like ⌘B, ⌘I and ⌘K.
 - **Paste from anywhere.** Text copied from web pages, Google Docs, Word or Pages is turned into clean Markdown, with its headings, links, lists, tables and images.
@@ -72,7 +72,7 @@
 | ⇧⌘8 / ⇧⌘7 / ⇧⌘9 | Bulleted / numbered / to-do list |
 | ⇧⌘. | Quote |
 | ⌥⌘C | Code block |
-| ⌘1 / ⌘2 / ⌘3 | Formatted / Source / Split view |
+| ⌘1 / ⌘2 | Formatted / Source |
 | ⌃⌘S | Show or hide the outline |
 | ⌘P | Print (File › Export for PDF and HTML) |
 | ⇧⌘D / ⌃⌘T | Focus Mode / Typewriter Scrolling |
@@ -87,7 +87,7 @@
 
 ## 📱 On iPhone and iPad
 
-Swash for iPhone and iPad is on its way. It has the same formatted editor, slash menu and editable tables as the Mac, a formatting bar above the keyboard, Split view on iPad, a Quick Note widget, Shortcuts, and a **Save to Swash** share option for other apps. Follow along in [#39](https://github.com/Pixerate/Swash/issues/39).
+Swash for iPhone and iPad is on its way. It has the same formatted editor, slash menu and editable tables as the Mac, a formatting bar above the keyboard, a Quick Note widget, Shortcuts, and a **Save to Swash** share option for other apps. Follow along in [#39](https://github.com/Pixerate/Swash/issues/39).
 
 ---
 

@@ -87,7 +87,7 @@ export const partnerPrinciples: { title: string; body: string }[] = [
 
 /** The editor underneath. */
 export const editorExtras: string[] = [
-  'Formatted, Source and Split views',
+  'Formatted and Source views',
   'A “/” menu for blocks',
   'Editable tables and clickable to-dos',
   'Paste from the web, Docs or Word as clean Markdown',

@@ -172,7 +172,7 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
     private static func restoreFocus(of textView: TextView, until deadline: Date) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak textView] in
             guard let textView else { return }
-            if textView.window != nil, !textView.isFirstResponder { textView.becomeFirstResponder() }
+            if textView.window != nil, !textView.isFirstResponder { textView.restoreFocusAfterMove() }
             if Date() < deadline { restoreFocus(of: textView, until: deadline) }
         }
     }
@@ -890,10 +890,76 @@ class MarkdownEditingTextView: UITextView {
         applyMarkdownEdit(edit, actionName: "Insert \(kind.title)")
     }
 
+    /// A panel shown in place of the keyboard.
+    enum KeyboardPanel: Equatable {
+        case format
+        case insert(target: Int?)
+    }
+
+    /// The panel that was showing when the text view last lost the keyboard, and when. Moving the
+    /// kept text view into a new host (an iPhone Duo folding or unfolding, GOTCHAS #115) takes the
+    /// keyboard away; `restoreFocusAfterMove` gives it back with this panel rather than the keyboard.
+    private var panelAtResign: (panel: KeyboardPanel?, time: Date)?
+
+    /// Whether a panel was showing at a resign under two seconds ago.
+    private var hasRecentPanelAtResign: Bool {
+        guard let saved = panelAtResign, saved.panel != nil else { return false }
+        return Date().timeIntervalSince(saved.time) < 2
+    }
+
+    /// The panel showing in place of the keyboard, if any.
+    var shownKeyboardPanel: KeyboardPanel? {
+        if isShowingInsertPanel { return .insert(target: targetedInsertLocation) }
+        if isShowingFormatPanel { return .format }
+        return nil
+    }
+
+    /// Takes the keyboard back after the text view moved into a new host, with the panel it showed
+    /// when it lost the keyboard a moment ago (so a fold doesn't swap the Insert or format panel for
+    /// the keyboard).
+    @discardableResult
+    func restoreFocusAfterMove() -> Bool {
+        let saved = panelAtResign
+        let kept = hasRecentPanelAtResign ? saved?.panel : nil
+        panelAtResign = nil
+        // The panel goes in before the keyboard comes up, so the keyboard doesn't flash in between
+        switch kept {
+        case .insert(let target)?:
+            presentInsertPanel(targeting: target)
+        case .format?:
+            if !isShowingFormatPanel { toggleFormatPanel() }
+        case nil:
+            becomeFirstResponder()
+        }
+        guard isFirstResponder else {
+            // Not in the new window yet: take the panel down again and keep it for the next try
+            if isShowingInsertPanel { dismissInsertPanel() }
+            if isShowingFormatPanel {
+                inputView = nil
+                formatPanelButton?.isSelected = false
+            }
+            panelAtResign = saved
+            return false
+        }
+        return true
+    }
+
+    @discardableResult
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        // Editing started anew: an earlier panel isn't to be brought back
+        if became { panelAtResign = nil }
+        return became
+    }
+
     /// The keyboard comes back the next time editing starts.
     override func resignFirstResponder() -> Bool {
+        let panel = shownKeyboardPanel
         let resigned = super.resignFirstResponder()
         if resigned {
+            // A fold can resign twice (the move, then SwiftUI's viewWillDisappear on the old
+            // host): the second finds the panel already gone and mustn't forget it
+            if panel != nil || !hasRecentPanelAtResign { panelAtResign = (panel, Date()) }
             if isShowingFormatPanel {
                 inputView = nil
                 formatPanelButton?.isSelected = false
@@ -906,7 +972,7 @@ class MarkdownEditingTextView: UITextView {
     }
 
     private weak var formatPanelButton: UIButton?
-    private weak var insertButton: UIButton?
+    private(set) weak var insertButton: UIButton?
     private weak var formattingBar: GlassAccessoryBar?
     /// The recent format buttons currently shown in the keyboard bar, in order.
     private(set) var recentFormatButtons: [UIButton] = []
