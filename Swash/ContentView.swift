@@ -134,8 +134,10 @@ struct ContentView: View {
                          lineWidth: typographyLineWidth, theme: typographyTheme)
     }
 
+    /// Focus dimming and typewriter scrolling only while the document is being written.
     private var writingOptions: WritingOptions {
-        WritingOptions(focus: focusMode ? focusUnit : nil, typewriter: typewriterScrolling,
+        WritingOptions(activity: activity.activity, focus: focusMode ? focusUnit : nil,
+                       typewriter: typewriterScrolling,
                        readableColumn: distractionFree || typographyLineWidth == .readable,
                        columnWidth: typography.readableColumnWidth)
     }
@@ -351,6 +353,7 @@ struct ContentView: View {
         .focusedSceneValue(\.pixieVisibility, Self.pixieInspector == nil ? nil : $showPixie)
         .focusedSceneValue(\.viewModeSelection, ViewModeSelection(current: viewMode, select: actions.selectViewMode))
         .focusedSceneValue(\.markdownFlavorSelection, MarkdownFlavorSelection(current: document.flavor, select: actions.selectFlavor))
+        .focusedSceneValue(\.documentActivity, activity.activity)
     }
 
     /// Mode changes, insights, the folder banner and first appearance.
