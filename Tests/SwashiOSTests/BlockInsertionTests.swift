@@ -95,14 +95,14 @@ final class BlockInsertionTests: XCTestCase {
 
         e.textView.targetedInsertLocation = 6
         e.textView.handleInsertBlock(.table)
-        e.pumpForStyling()
+        e.pumpUntilStyled()
 
         XCTAssertEqual(e.text, "Intro\n\n| Column 1 | Column 2 |\n| --- | --- |\n|  |  |\n\nOutro")
         XCTAssertFalse(e.text.contains("\u{2014}"))
         XCTAssertTrue(e.textView.undoManager?.canUndo ?? false)
 
         e.textView.undoManager?.undo()
-        e.pumpForStyling()
+        e.pumpUntilStyled()
         XCTAssertEqual(e.text, "Intro\n\nOutro")
     }
 
@@ -112,17 +112,17 @@ final class BlockInsertionTests: XCTestCase {
         e.pump(0.05)
 
         e.textView.handleInsertCallout(.warning)
-        e.pumpForStyling()
+        e.pumpUntilStyled()
         XCTAssertEqual(e.text, "> [!WARNING]\n> ")
         XCTAssertEqual(e.textView.markdownSelection.location, ("> [!WARNING]\n> " as NSString).length)
 
         e.textView.undoManager?.undo()
-        e.pumpForStyling()
+        e.pumpUntilStyled()
         XCTAssertEqual(e.text, "")
 
         e.textView.presentsImagePickerOnInsert = false
         e.textView.handleInsertBlock(.image)
-        e.pumpForStyling()
+        e.pumpUntilStyled()
         XCTAssertEqual(e.text, "![Image]()")
         XCTAssertEqual(e.textView.markdownSelection.location, ("![Image](" as NSString).length)
     }
