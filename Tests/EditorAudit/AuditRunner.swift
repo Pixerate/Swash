@@ -102,7 +102,7 @@ func sideBySide(_ md: String, to url: URL) {
         }.frame(width: 420, height: 380)
         Divider()
         VStack(alignment: .leading, spacing: 0) {
-            Text("PREVIEW (split view)").font(.caption.bold()).padding(4)
+            Text("PREVIEW (renderer)").font(.caption.bold()).padding(4)
             MarkdownPreviewView(text: md, flavor: .github)
         }.frame(width: 420, height: 380)
     }.background(Color.white)
