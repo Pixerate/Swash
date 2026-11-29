@@ -88,7 +88,7 @@ expect("first line\nsecond line ", "First line\nSecond line ") // Swash shows ea
 expect("# hello there ", "# Hello there ")
 expect("- buy milk ", "- Buy milk ")
 expect("> quoted text ", "> Quoted text ")
-expect("**bold** start ", "**bold** start ")
+expect("**bold** start ", "**Bold** start ") // a closed bold word gets its sentence capital (Pixerate/editor#899)
 expect("**bold start ", "**Bold start ")
 
 // Never in code, math, links' addresses, HTML or URLs
@@ -233,11 +233,12 @@ expect("hey <@U123> <@dont> in <#C456|dont i> <#channel> <!here> <!subteam^S1|do
        "hey <@U123> <@dont> in <#C456|dont i> <#channel> <!here> <!subteam^S1|dont> I don't know ", flavor: .slack)
 expect("see <https://example.com|dont i> and <https://dont.com/i> when youre free ",
        "see <https://example.com|dont i> and <https://dont.com/i> when you're free ", flavor: .slack)
-// Slack's *bold*, _italic_ and ~strike~ markers are never changed; words right inside closing markers
-// aren't fixed yet (see the editor issue for emphasis markers in text mechanics)
+// Slack's *bold*, _italic_ and ~strike~ markers are never changed, but the words inside them are
+// fixed (Pixerate/editor#899)
 expect("*bold* _italic_ ~strike~ and *dont* _i dont know_ ~cant~ _its really_ ",
-       "*bold* _italic_ ~strike~ and *dont* _i don't know_ ~cant~ _its really_ ", flavor: .slack)
-expect("keep file_dont and __dont__ alone ", "keep file_dont and __dont__ alone ", flavor: .slack)
+       "*bold* _italic_ ~strike~ and *don't* _I don't know_ ~can't~ _it's really_ ", flavor: .slack)
+// An identifier stays as it is; emphasis that opens a token doesn't make it one
+expect("keep file_dont and __dont__ alone ", "keep file_dont and __don't__ alone ", flavor: .slack)
 do {
     let chatSpelling: (String, NSRange, String) -> String? = { word, _, _ in
         ["becuase": "because", "teh": "the", "lol": "Lot", "tbh": "the", "idk": "ink", "lgtm": "let", "monday": "Monday"][word]
