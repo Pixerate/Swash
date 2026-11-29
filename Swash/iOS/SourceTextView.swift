@@ -15,7 +15,6 @@ import PixerateMarkdown
 struct SourceTextView: UIViewRepresentable {
     @Binding var text: String
     let controller: IOSEditorController
-    var scrollSync: ScrollSync?
     var formattingEnabled: Bool = true
     /// Space under the navigation bar and banner (see `UIScrollView.setTopBarInset`).
     var topInset: CGFloat = 0
@@ -27,8 +26,7 @@ struct SourceTextView: UIViewRepresentable {
     func makeUIView(context: Context) -> MarkdownEditingTextView {
         let retainer = context.coordinator.retainer
         if let textView = retainer.keptTextView {
-            // The same editor in a new container (#65); not re-registered with the scroll sync,
-            // which would move it to the other pane's offset
+            // The same editor in a new container (#65)
             updateUIView(textView, context: context)
             retainer.reattached(textView)
             return textView
@@ -55,7 +53,6 @@ struct SourceTextView: UIViewRepresentable {
         textView.flavor = flavor
         textView.baseURL = baseURL
         textView.installFormattingBar(enabled: formattingEnabled)
-        scrollSync?.register(textView)
         textView.setTopBarInset(topInset)
         context.coordinator.lastBaseURL = baseURL
         context.coordinator.installWritingPartner(in: textView)

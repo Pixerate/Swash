@@ -3,7 +3,7 @@
 //  Swash
 //
 //  The document screen on iPhone and iPad. It offers the same modes as the Mac window:
-//  Source, Formatted, and Split side by side when the width is regular (iPad).
+//  Source and Formatted.
 //
 
 #if os(iOS)
@@ -16,16 +16,13 @@ struct IOSContentView: View {
     @Binding var document: SwashDocument
     let fileURL: URL?
 
+    /// A "Split" stored before Split view was removed reads as Formatted (`ViewMode(rawValue:)`).
     @SceneStorage("viewMode") private var viewMode: ViewMode = .preview
-    /// The last of Source and Formatted, which Split falls back to at compact width (closing an
-    /// iPhone Duo, Slide Over, a narrow Split View) instead of always Source (#65).
-    @SceneStorage("lastSingleViewMode") private var lastSingleMode: ViewMode = .preview
     /// Whether the iPad split view shows the outline sidebar; the system sidebar button sets it.
     @SceneStorage("outlineColumnVisible") private var outlineVisible = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @State private var editor = IOSEditorController()
-    @State private var scrollSync = ScrollSync()
     @State private var showingSettings = false
     @State private var distractionFree = false
     @AppStorage(WritingDefaults.focusMode) private var focusMode = false
@@ -46,8 +43,6 @@ struct IOSContentView: View {
     /// Global y of the top safe-area edge and of the editor, which extends under the bar.
     @State private var safeAreaTop: CGFloat = 0
     @State private var editorTop: CGFloat = 0
-    /// Where an iPhone Duo's fold crosses the editors, for the Split divider (`foldX(in:)`).
-    @State private var foldX: CGFloat?
     @ObservedObject private var folderAccessManager = FolderAccessManager.shared
     private var typography = IOSTypographySettings()
     @State private var features = IOSDocumentFeaturesModel()
@@ -58,15 +53,6 @@ struct IOSContentView: View {
     init(document: Binding<SwashDocument>, fileURL: URL?) {
         _document = document
         self.fileURL = fileURL
-    }
-
-    /// Split needs room for two columns; in compact width it falls back to the last single-pane mode.
-    private var effectiveMode: ViewMode {
-        viewMode == .split && horizontalSizeClass == .compact ? lastSingleMode : viewMode
-    }
-
-    private var availableModes: [ViewMode] {
-        horizontalSizeClass == .compact ? [.edit, .preview] : ViewMode.allCases
     }
 
     private var unreadableFolderURL: URL? {
@@ -159,8 +145,7 @@ struct IOSContentView: View {
         .onChange(of: document.flavor) { _, flavor in
             editor.flavor = flavor
         }
-        .onChange(of: viewMode, initial: true) { _, mode in
-            if mode != .split, mode != lastSingleMode { lastSingleMode = mode }
+        .onChange(of: viewMode) { _, _ in
             findHint = nil
         }
         .onChange(of: fileURL) { _, _ in
@@ -238,7 +223,7 @@ struct IOSContentView: View {
         }
         .overlay(alignment: .bottom) {
             // Above the find bar, which sits over the keyboard or at the bottom of the screen
-            if let findHint, effectiveMode == .preview {
+            if let findHint, viewMode == .preview {
                 EditorFindHintView(hint: findHint, onShowInSource: { showInSource(findHint) },
                                    onDismiss: { self.findHint = nil })
                     .padding(.bottom, 8)
@@ -314,42 +299,13 @@ struct IOSContentView: View {
 
     /// The editors ignore the top safe area so text scrolls under the bar; `topInset` is the
     /// bar's (and banner's) height, which they apply as a content inset.
-    ///
-    /// Each pane keeps one structural position whatever the mode, so Split ⇄ Source (opening or
-    /// closing an iPhone Duo, resizing a window) only adds or removes the preview: the source
-    /// editor's text view, with its caret, scroll offset, focus and undo stack, stays (#65).
     @ViewBuilder
     private func content(topInset: CGFloat) -> some View {
-        let mode = effectiveMode
-        let source = mode != .preview ? sourceEditor(topInset: topInset) : nil
-        let styled = mode == .preview ? styledEditor(topInset: topInset) : nil
-        let previewPane = mode == .split ? preview(topInset: topInset) : nil
-        // An HStack rather than a split `ArrangementView` (iOS 27.1); see GOTCHAS #116
-        HStack(spacing: 0) {
-            // In Split on an iPhone Duo's inner display the divider sits on the fold, so neither
-            // pane's text runs across the hinge; elsewhere the panes share the width equally
-            source
-                .frame(width: previewPane == nil ? nil : foldX)
-            styled
-            if let previewPane {
-                Divider()
-                previewPane
-            }
+        if viewMode == .preview {
+            styledEditor(topInset: topInset)
+        } else {
+            sourceEditor(topInset: topInset)
         }
-        // Measured without a GeometryReader, so the panes' layout doesn't change elsewhere
-        .onGeometryChange(for: CGFloat?.self) { Self.foldX(in: $0) } action: { foldX = $0 }
-    }
-
-    /// Where a vertical fold crosses this view (iOS 27.1's division region), if one does, with room
-    /// for a pane on each side.
-    private static func foldX(in proxy: GeometryProxy) -> CGFloat? {
-        guard #available(iOS 27.1, *) else { return nil }
-        let folds = proxy.reservedRegions(kind: .division).filter { $0.isActive && $0.frame.height > $0.frame.width }
-        guard let fold = folds.first else { return nil }
-        let x = fold.frame.midX
-        let minimumPane: CGFloat = 200
-        guard x > minimumPane, x < proxy.size.width - minimumPane else { return nil }
-        return x
     }
 
     /// Edit Text for every flavour: Slack mrkdwn is parsed onto the same model (SlackMarkdown).
@@ -367,28 +323,12 @@ struct IOSContentView: View {
         SourceTextView(
             text: $document.text,
             controller: editor,
-            scrollSync: effectiveMode == .split ? scrollSync : nil,
             formattingEnabled: !distractionFree,
             topInset: topInset,
             flavor: document.flavor,
             baseURL: fileURL,
             textSize: typography.stored.textSize
         )
-    }
-
-    private func preview(topInset: CGFloat) -> some View {
-        MarkdownPreviewView(
-            text: document.text,
-            flavor: document.flavor,
-            baseURL: fileURL,
-            scrollSync: effectiveMode == .split ? scrollSync : nil,
-            topInset: topInset,
-            typography: typography.scaled
-        )
-        .environment(\.openURL, OpenURLAction { url in
-            openRelativeNoteIfPossible(url) ? .handled : .systemAction
-        })
-        .id(folderAccessManager.accessGrantedTrigger)
     }
 
     @ToolbarContentBuilder
@@ -398,22 +338,22 @@ struct IOSContentView: View {
             // In the centre group on iPad; on iPhone the overflow would hide its one-tap switch
             ToolbarItem(placement: horizontalSizeClass == .regular ? .secondaryAction : .primaryAction) {
                 // A glyph button, not a segmented control: iOS 26 toolbars squeeze segmented
-                // controls into one glass circle. Tap switches Source and Formatted; hold for every mode.
+                // controls into one glass circle. Tap switches Source and Formatted; hold to choose.
                 Menu {
                     Picker("View Mode", selection: $viewMode) {
-                        ForEach(availableModes) { mode in
+                        ForEach(ViewMode.menuOrder) { mode in
                             Label(mode.rawValue, systemImage: mode.icon).tag(mode)
                         }
                     }
                     .pickerStyle(.inline)
                 } label: {
-                    Label("View Mode: \(effectiveMode.rawValue)", systemImage: effectiveMode.icon)
+                    Label("View Mode: \(viewMode.rawValue)", systemImage: viewMode.icon)
                 } primaryAction: {
-                    viewMode = effectiveMode == .preview ? .edit : .preview
+                    viewMode = viewMode == .preview ? .edit : .preview
                 }
                 .accessibilityLabel("View Mode")
-                .accessibilityValue(effectiveMode.rawValue)
-                .accessibilityHint("Switches between Source and Formatted. Touch and hold for more modes.")
+                .accessibilityValue(viewMode.rawValue)
+                .accessibilityHint("Switches between Source and Formatted. Touch and hold to choose.")
             }
             // The last to overflow: outer-display landscape with the keyboard up has the least room (#65)
             .overflowPriority(.high)
