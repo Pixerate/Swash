@@ -33,7 +33,8 @@
         "docs/WYSIWYG_AUDIT.md",
         "docs/MARKDOWN_ENGINE.md",
         "docs/PERFORMANCE_AUDIT.md",
-        "docs/UNIVERSAL_PLAN.md"
+        "docs/UNIVERSAL_PLAN.md",
+        "docs/READING_AND_WRITING.md"
       ],
       "labels": ["editor", "markdown"]
     },
