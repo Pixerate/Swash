@@ -42,6 +42,10 @@ final class IOSEditorController {
         textView?.writingPartner?.setPaused(paused, in: textView?.writingPartnerHost)
     }
 
+    func prewarmWritingPartner() {
+        textView?.writingPartner?.prewarmBandleaderIfNeeded(in: textView?.writingPartnerHost)
+    }
+
     /// The partner's edits this session, on their Copyedit and Ghostwrite layers (#229).
     func partnerLayerEdits() -> [LayeredEdit] {
         guard let partner = textView?.writingPartner, let host = textView?.writingPartnerHost else { return [] }
@@ -210,6 +214,7 @@ class MarkdownEditingTextView: UITextView {
         }
     }
     private nonisolated(unsafe) var recentsObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var windowKeyObserver: NSObjectProtocol?
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)
@@ -223,9 +228,31 @@ class MarkdownEditingTextView: UITextView {
         installFind()
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if let windowKeyObserver {
+            NotificationCenter.default.removeObserver(windowKeyObserver)
+            self.windowKeyObserver = nil
+        }
+        guard let window else { return }
+        windowKeyObserver = NotificationCenter.default.addObserver(
+            forName: UIWindow.didBecomeKeyNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.writingPartner?.prewarmBandleaderIfNeeded(in: self?.writingPartnerHost)
+            }
+        }
+        writingPartner?.prewarmBandleaderIfNeeded(in: writingPartnerHost)
+    }
+
     nonisolated deinit {
         if let recentsObserver {
             NotificationCenter.default.removeObserver(recentsObserver)
+        }
+        if let windowKeyObserver {
+            NotificationCenter.default.removeObserver(windowKeyObserver)
         }
         if let storageObserver {
             NotificationCenter.default.removeObserver(storageObserver)

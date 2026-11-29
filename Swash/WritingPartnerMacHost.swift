@@ -260,6 +260,11 @@ extension WritingPartnerSession {
         host(textView, coordinator).map { revertEdits(ids, in: $0) } ?? 0
     }
 
+    func prewarmBandleaderIfNeeded(in textView: NSTextView?, coordinator: SwashTextView.Coordinator? = nil) {
+        guard let textView, let host = host(textView, coordinator) else { return }
+        prewarmBandleaderIfNeeded(in: host)
+    }
+
     @MainActor
     func triggerPauseCheckForTesting(in textView: NSTextView, coordinator: SwashTextView.Coordinator) {
         if let host = host(textView, coordinator) { triggerPauseCheckForTesting(in: host) }
