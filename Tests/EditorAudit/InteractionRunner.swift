@@ -914,7 +914,7 @@ struct InteractionRunner {
                  let slack = TextBox(""); let tvSlack = makeEditor(slack, styled: styled, flavor: .slack)
                  typeEach("ok lol <@U123> <#C456|dont> <!here> :thumbsup: <https://x.y|dont i> *dont* _i dont_ ~cant~ i tried but it failed\n", into: tvSlack)
                  log("writing-partner-slack-\(mode)", "", slack.text,
-                     expect: "ok lol <@U123> <#C456|dont> <!here> :thumbsup: <https://x.y|dont i> *dont* _i dont_ ~cant~ I tried but it failed\n")
+                     expect: "ok lol <@U123> <#C456|dont> <!here> :thumbsup: <https://x.y|dont i> *don't* _I don't_ ~can't~ I tried but it failed\n")
              }
              // Undoing capital I twice in Slack stops it in Chat without stopping it in prose documents
              defaults.removeObject(forKey: WritingPartnerDefaults.stats)
