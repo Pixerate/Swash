@@ -23,6 +23,9 @@ struct IOSContentView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @State private var editor = IOSEditorController()
+    /// Whether this document is being read or written. `@State`, not scene storage: reopening the
+    /// document, or the system restoring the scene, starts again (READING_AND_WRITING.md).
+    @State private var activity = DocumentActivityModel()
     @State private var showingSettings = false
     @State private var distractionFree = false
     @AppStorage(WritingDefaults.focusMode) private var focusMode = false
@@ -127,6 +130,7 @@ struct IOSContentView: View {
             editor.setPartnerPaused(paused)
         }
         .onAppear {
+            editor.activity = activity
             editor.onPartnerPauseChange = { partnerPaused = $0 }
             editor.onFindHintChange = { hint in
                 withAnimation(.easeInOut(duration: 0.2)) { findHint = hint }

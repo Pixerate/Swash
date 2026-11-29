@@ -118,6 +118,26 @@ final class SizeClassContinuityTests: XCTestCase {
         XCTAssertTrue(box?.document.text.contains("Typed. ") ?? false)
     }
 
+    /// The document's reading or writing state (docs/READING_AND_WRITING.md) lives in the document
+    /// screen, above the retained editors, so folding keeps it: a document being written stays
+    /// written, even with the keyboard down.
+    func testWritingStateSurvivesSizeClassChanges() throws {
+        let (host, original) = try hostDocument()
+        let activity = try XCTUnwrap(original.controller?.activity, "the editor has no reading/writing state")
+        XCTAssertTrue(activity.isWriting)
+        XCTAssertTrue(activity.enterWriting(.caret))
+
+        for sizeClass in sizeClasses {
+            host.traitOverrides.horizontalSizeClass = sizeClass
+            pump(0.6)
+            let label = "at size class \(sizeClass.rawValue)"
+            let current = try XCTUnwrap(EditorHarness.find(MarkdownEditingTextView.self, in: host.view), "no editor \(label)")
+            XCTAssertFalse(current.isFirstResponder, "the keyboard came up \(label)")
+            XCTAssertTrue(current.controller?.activity === activity, "the reading/writing state was replaced \(label)")
+            XCTAssertTrue(activity.isWriting, "the document left writing \(label)")
+        }
+    }
+
     /// An iPhone Duo folding with the Insert panel open: the same text view takes the keyboard
     /// back with the panel still in its place (not the keyboard), aimed at the same line, and the
     /// keyboard bar's + still highlighted. The format panel (Aa) comes through the same way.

@@ -19,6 +19,10 @@ import PixerateMarkdown
 @MainActor
 final class IOSEditorController {
     fileprivate(set) weak var textView: MarkdownEditingTextView?
+    /// Whether the document is being read or written, set by `IOSContentView`, which owns it (one
+    /// per document, above the retained editors, so it survives an iPhone Duo folding). The text
+    /// views ask it and move it into writing; nil only before the document screen first appears.
+    var activity: DocumentActivityModel?
     /// Called by the formatting bar, the edit menu and Tab handling; set by the hosting view.
     var onFormatCommand: ((FormatCommand) -> Void)?
     /// The document's flavour, so the edit menu checks commands against the right parse (Slack

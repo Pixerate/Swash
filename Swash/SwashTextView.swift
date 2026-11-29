@@ -73,6 +73,10 @@ final class BlockMenuTarget: NSObject {
 final class SwashEditorController {
     weak var textView: NSTextView?
     weak var coordinator: SwashTextView.Coordinator?
+    /// Whether the document is being read or written, set by `ContentView`, which owns it (one
+    /// per document). The text view asks it and moves it into writing; nil only before the
+    /// document screen first appears.
+    var activity: DocumentActivityModel?
     /// Called when the find bar's search has matches it can't show (inside tables and images in
     /// Formatted) or Replace All skipped some; nil when there's nothing to say (#271).
     var onFindHintChange: ((EditorFindHint?) -> Void)?

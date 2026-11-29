@@ -17,6 +17,7 @@
         "Swash/DocumentOutlineView.swift",
         "Swash/ViewMode.swift",
         "Swash/WritingModes.swift",
+        "Swash/DocumentActivity.swift",
         "Swash/MarkdownFlavor.swift",
         "Swash/SlackMarkdown.swift",
         "Swash/ContentView.swift",
@@ -34,7 +35,8 @@
         "docs/MARKDOWN_ENGINE.md",
         "docs/PERFORMANCE_AUDIT.md",
         "docs/UNIVERSAL_PLAN.md",
-        "docs/READING_AND_WRITING.md"
+        "docs/READING_AND_WRITING.md",
+        "docs/READING_AND_WRITING_PLAN.md"
       ],
       "labels": ["editor", "markdown"]
     },
