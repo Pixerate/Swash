@@ -278,8 +278,10 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
     with a confidence (0.0 to 1.0) for subject and verb agreement, tense that slips mid-sentence, \
     missing small words, and wrong word forms ("should of", "more better") — correct only a few words \
     and never rewrite for style, tone or length. Third, only if you are sure, suggest one simple \
-    structure change: these lines are a list, or this line is a heading. Return no suggestions when \
-    in doubt. Fourth, find spelling the system spell checker misses: a misspelt word whose fix \
+    structure change: these lines are a list, this broken or split list is one Markdown list (such as \
+    "(1)" or "1 -" markers, an unmarked item between list items, or stray blank lines splitting one \
+    list apart, while leaving deliberate loose lists and separate prose paragraphs alone), or this \
+    line is a heading. Return no suggestions when in doubt. Fourth, find spelling the system spell checker misses: a misspelt word whose fix \
     depends on the sentence, and a real word used wrongly (form for from, their or they're for \
     there, loose for lose, then for than). For each, give the word exactly as written in the \
     paragraph, the word it should be, any other word it could as well be, whether it is a \
