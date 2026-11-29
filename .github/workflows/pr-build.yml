@@ -6,6 +6,12 @@ on:
   pull_request:
     branches:
       - main
+    # Docs and changesets don't change the app: skip the macOS builds, which share a small
+    # concurrency limit with every other PR
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'site/**'
 
 concurrency:
   group: pr-build-${{ github.event.pull_request.number }}
