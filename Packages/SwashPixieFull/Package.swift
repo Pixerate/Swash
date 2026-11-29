@@ -11,7 +11,7 @@ let package = Package(
     products: [.library(name: "SwashPixie", targets: ["SwashPixie"])],
     dependencies: [
         .package(url: "https://github.com/Pixerate/editor", .upToNextMinor(from: "0.82.0")),
-        .package(url: "https://github.com/Pixerate/PixerateAccount", .upToNextMinor(from: "0.3.0")),
+        .package(url: "https://github.com/Pixerate/PixerateAccount", .upToNextMinor(from: "0.4.0")),
         .package(url: "https://github.com/Pixerate/pixie.git", .upToNextMinor(from: "0.9.0")),
     ],
     targets: [

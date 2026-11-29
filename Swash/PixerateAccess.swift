@@ -67,6 +67,14 @@ final class PixerateAccess {
         #endif
     }
 
+    nonisolated static var defaultTrustLocalTestTransactions: Bool {
+        #if DEBUG
+        return true
+        #else
+        return false
+        #endif
+    }
+
     static let shared = PixerateAccess.make()
 
     let account: PixerateAccountClient
@@ -105,6 +113,7 @@ final class PixerateAccess {
         store: PixerateStore? = nil,
         session: URLSession = .shared,
         distributionMode: PixerateDistributionMode = PixerateAccess.defaultDistributionMode,
+        trustLocalTestTransactions: Bool = PixerateAccess.defaultTrustLocalTestTransactions,
         storeKit: (any PixerateStoreKitClient)? = nil,
         sessionStore: (any PixerateCustomerSessionStore)? = nil,
         isPreview: Bool = false,
@@ -123,7 +132,8 @@ final class PixerateAccess {
                 productIds: Self.proProductIds,
                 appEntitlement: PixerateEntitlement.swashPro,
                 bundleIdentifier: Bundle.main.bundleIdentifier ?? "com.pixerate.swash",
-                distributionMode: distributionMode
+                distributionMode: distributionMode,
+                trustLocalTestTransactions: trustLocalTestTransactions
             )
             self.store = PixerateStore(
                 configuration: config,
@@ -241,9 +251,7 @@ final class PixerateAccess {
             await account.restoreSession()
         }
         resetRefusals()
-        let prior = store.lastError
         await store.start()
-        settleBackgroundError(prior)
         hasLoadedEntitlements = true
     }
 
@@ -278,9 +286,7 @@ final class PixerateAccess {
             await account.restoreSession()
         }
         resetRefusals()
-        let prior = store.lastError
         await store.refreshEntitlements()
-        settleBackgroundError(prior)
         hasLoadedEntitlements = true
     }
 
@@ -289,9 +295,7 @@ final class PixerateAccess {
         resetRefusals()
         guard !isPreview else { return }
         Task {
-            let prior = store.lastError
             await store.accountDidChange()
-            settleBackgroundError(prior)
         }
     }
 
@@ -300,9 +304,7 @@ final class PixerateAccess {
         resetRefusals()
         guard !isPreview else { return }
         Task {
-            let prior = store.lastError
             await store.accountDidChange()
-            settleBackgroundError(prior)
         }
     }
 
@@ -325,13 +327,6 @@ final class PixerateAccess {
     /// Clears any transient StoreKit / purchase error from the active store.
     func clearLastError() {
         store.lastError = nil
-    }
-
-    /// A background start or refresh never surfaces its own failure (an Xcode-environment
-    /// transaction is rejected with 404 on every launch). An error that was already showing, such
-    /// as one from the person's own Restore or purchase, stays unless it was only a cancellation.
-    private func settleBackgroundError(_ prior: PixerateStoreError?) {
-        store.lastError = prior?.isCancellation == true ? nil : prior
     }
 
     /// A cancelled request (`URLError.cancelled`, a cancelled task) reports just "cancelled". Only
@@ -561,7 +556,7 @@ private struct DemoStoreKitClient: PixerateStoreKitClient {
 }
 
 /// The fake server behind `--demo-auth` and `--demo-pro`.
-final class DemoPixerateURLProtocol: URLProtocol {
+private final class DemoPixerateURLProtocol: URLProtocol {
     override nonisolated class func canInit(with request: URLRequest) -> Bool { true }
     override nonisolated class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override nonisolated func stopLoading() {}
@@ -631,13 +626,3 @@ final class DemoPixerateURLProtocol: URLProtocol {
     }
 }
 #endif
-
-extension PixerateStoreError {
-    /// True for a request that was cancelled rather than one that failed.
-    var isCancellation: Bool {
-        if case .network(let message) = self {
-            return PixerateAccess.isCancellationMessage(message)
-        }
-        return false
-    }
-}

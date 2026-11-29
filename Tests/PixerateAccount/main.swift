@@ -4,6 +4,7 @@
 import Foundation
 import PixerateAccount
 import PixerateStore
+import StoreKitTest
 
 // MARK: - Fake server & StoreKit
 
@@ -97,6 +98,7 @@ final class FakeServer: URLProtocol {
 struct FakeStoreKitClient: PixerateStoreKitClient {
     var appTransaction: String? = nil
     var activeTransactions: [PixerateStoreTransaction] = []
+    var isXcodeTestEnvironment: Bool = false
 
     func appTransactionJWS() async -> String? { appTransaction }
     func products(for ids: [String]) async throws -> [PixerateStoreProduct] {
@@ -108,7 +110,8 @@ struct FakeStoreKitClient: PixerateStoreKitClient {
                 id: 100,
                 originalId: 100,
                 productId: productId,
-                jwsRepresentation: "jws_tx_\(productId)"
+                jwsRepresentation: "jws_tx_\(productId)",
+                isXcodeTestEnvironment: isXcodeTestEnvironment
             )
         )
     }
@@ -132,7 +135,8 @@ func makeAccess(
     token: String?,
     customerSession: PixerateCustomerSession? = nil,
     distributionMode: PixerateDistributionMode = .fixed(.direct),
-    storeKit: FakeStoreKitClient = FakeStoreKitClient(),
+    trustLocalTestTransactions: Bool = false,
+    storeKit: any PixerateStoreKitClient = FakeStoreKitClient(),
     featureOn: Bool,
     clock: Clock = Clock()
 ) -> PixerateAccess {
@@ -145,6 +149,7 @@ func makeAccess(
         account: account,
         session: session,
         distributionMode: distributionMode,
+        trustLocalTestTransactions: trustLocalTestTransactions,
         storeKit: storeKit,
         sessionStore: InMemoryCustomerSessionStore(customerSession),
         now: { clock.now }
@@ -456,6 +461,104 @@ do {
     access.store.lastError = .serverRejected(status: 404, code: nil, message: nil)
     await access.refresh()
     check(access.store.lastError == .serverRejected(status: 404, code: nil, message: nil), "refresh() keeps an earlier real error")
+}
+
+// Launch/refresh failures go to backgroundError (not lastError), and buy() without a customer
+// session sets .customerSessionUnavailable.
+do {
+    FakeServer.seen = []
+    FakeServer.reply = { request in
+        switch request.url!.path {
+        case "/api/auth/app-store":
+            return (404, [:], #"{"message":"Not Found"}"#)
+        case "/api/me/entitlements":
+            return (404, [:], #"{"message":"Not Found"}"#)
+        default:
+            return (404, [:], "{}")
+        }
+    }
+    let access = makeAccess(
+        token: nil,
+        distributionMode: .fixed(.appStore),
+        trustLocalTestTransactions: false,
+        storeKit: FakeStoreKitClient(appTransaction: "jws_app_tx"),
+        featureOn: true
+    )
+    await access.start()
+    check(access.store.lastError == nil, "launch 404 leaves lastError nil")
+    check(access.store.backgroundError == .serverRejected(status: 404, code: nil, message: "Not Found"), "launch 404 records backgroundError")
+
+    await access.refresh()
+    check(access.store.lastError == nil, "refresh 404 leaves lastError nil")
+
+    let bought = await access.store.buy("com.pixerate.swash.pro.monthly")
+    check(!bought, "buy without customer session fails")
+    check(access.store.lastError == .customerSessionUnavailable, "buy without customer session sets customerSessionUnavailable")
+    check(!(access.store.lastError?.errorDescription ?? "").isEmpty, "customerSessionUnavailable has an error description")
+}
+
+// Xcode .storekit test transactions unlock Pro locally when trustLocalTestTransactions is enabled.
+do {
+    FakeServer.seen = []
+    FakeServer.reply = { _ in (404, [:], #"{"message":"Not Found"}"#) }
+    let access = makeAccess(
+        token: nil,
+        distributionMode: .fixed(.appStore),
+        trustLocalTestTransactions: true,
+        storeKit: FakeStoreKitClient(appTransaction: "jws_app_tx", isXcodeTestEnvironment: true),
+        featureOn: true
+    )
+    await access.start()
+    let bought = await access.store.buy("com.pixerate.swash.pro.monthly")
+    check(bought, "Xcode test purchase succeeds locally")
+    check(access.store.hasLocalTestPro && access.isSubscribed, "Xcode test purchase sets hasLocalTestPro and isSubscribed")
+    check(access.store.proSource == .appStore(familyShared: false), "Xcode test purchase surfaces as appStore proSource")
+    check(access.store.lastError == nil, "Xcode test purchase sets no error")
+    check(!FakeServer.seen.map(\.path).contains("/api/billing/apple/verify"), "Xcode test purchase does not hit /api/billing/apple/verify")
+}
+
+// Live SKTestSession against Swash/Swash.storekit unlocks Pro locally on macOS.
+do {
+    let storeKitURL = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("Swash/Swash.storekit")
+    if FileManager.default.fileExists(atPath: storeKitURL.path) {
+        do {
+            let skSession = try SKTestSession(contentsOf: storeKitURL)
+            skSession.disableDialogs = true
+            skSession.clearTransactions()
+            defer { skSession.clearTransactions() }
+
+            FakeServer.seen = []
+            FakeServer.reply = { _ in (404, [:], #"{"message":"Not Found"}"#) }
+            let liveClient = LiveStoreKitClient()
+            let products = try await liveClient.products(for: PixerateAccess.proProductIds)
+            if products.isEmpty {
+                print("SKIP: StoreKit returned no products in this environment")
+            } else {
+                let access = makeAccess(
+                    token: nil,
+                    distributionMode: .fixed(.appStore),
+                    trustLocalTestTransactions: true,
+                    storeKit: liveClient,
+                    featureOn: true
+                )
+                await access.start()
+                let bought = await access.store.buy("com.pixerate.swash.pro.monthly")
+                check(bought, "SKTestSession purchase succeeds locally")
+                check(access.store.hasLocalTestPro && access.isSubscribed, "SKTestSession purchase unlocks Pro locally")
+                check(access.store.proSource == .appStore(familyShared: false), "SKTestSession proSource is appStore")
+                check(access.store.lastError == nil, "SKTestSession purchase sets no lastError")
+                check(!FakeServer.seen.map(\.path).contains("/api/billing/apple/verify"), "SKTestSession purchase skips server verify")
+            }
+        } catch {
+            print("SKIP: local StoreKit testing unavailable in this environment: \(error)")
+        }
+    } else {
+        check(false, "Swash.storekit missing at \(storeKitURL.path)")
+    }
 }
 
 print("\(passes) passed, \(failures) failed")
