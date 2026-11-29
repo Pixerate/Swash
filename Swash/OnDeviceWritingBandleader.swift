@@ -219,7 +219,7 @@ final class OnDeviceBandleaderAvailability: Sendable {
     }
 
     static var currentStatus: Status {
-        if #available(macOS 26.0, *) {
+        if #available(macOS 26.0, iOS 26.0, *) {
             let model = SystemLanguageModel.default
             switch model.availability {
             case .available:
@@ -263,11 +263,17 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
     var provider: WritingPartnerProvider { .onDevice }
 
     typealias Generator = @MainActor @Sendable (JazzTextLeadRequest) async throws -> JazzTextLeadResponse?
+    typealias PrewarmHandler = @Sendable () -> Void
+
+    static let prewarmCooldownSeconds: TimeInterval = 10
 
     private let customGenerator: Generator?
+    private let customPrewarm: PrewarmHandler?
     private let timeoutNanoseconds: UInt64
     private let sessionLock = NSLock()
     private var sessionBox: Any? = nil
+    private var lastPrewarmDate: Date? = nil
+    private var _prewarmCount = 0
 
     /// System instructions for bandleader guidance.
     static let instructions = """
@@ -291,10 +297,19 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
 
     init(
         customGenerator: Generator? = nil,
+        customPrewarm: PrewarmHandler? = nil,
         timeoutSeconds: TimeInterval = 3.0
     ) {
         self.customGenerator = customGenerator
+        self.customPrewarm = customPrewarm
         self.timeoutNanoseconds = UInt64(max(0.1, timeoutSeconds) * 1_000_000_000)
+    }
+
+    /// Number of times `prewarm()` has warmed a session (for tests).
+    var prewarmCount: Int {
+        sessionLock.lock()
+        defer { sessionLock.unlock() }
+        return _prewarmCount
     }
 
     /// Whether a cached session instance is currently stored.
@@ -310,6 +325,60 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
         defer { sessionLock.unlock() }
         sessionBox = nil
         sessionTurns = 0
+        lastPrewarmDate = nil
+    }
+
+    /// Pre-allocates and warms the per-document `LanguageModelSession` so the first editing pause
+    /// avoids cold-start latency. Deduplicates rapid repeat calls within `prewarmCooldownSeconds`.
+    func prewarm() {
+        let now = Date()
+        if let customPrewarm {
+            sessionLock.lock()
+            if let last = lastPrewarmDate, now.timeIntervalSince(last) < Self.prewarmCooldownSeconds {
+                sessionLock.unlock()
+                return
+            }
+            lastPrewarmDate = now
+            _prewarmCount += 1
+            sessionLock.unlock()
+            customPrewarm()
+            return
+        }
+
+        guard #available(macOS 26.0, iOS 26.0, *) else { return }
+        guard case .available = SystemLanguageModel.default.availability else { return }
+
+        sessionLock.lock()
+        let session: LanguageModelSession
+        if let existing = sessionBox as? LanguageModelSession {
+            if existing.isResponding {
+                sessionLock.unlock()
+                return
+            }
+            if sessionTurns >= Self.maxTurnsPerSession {
+                let fresh = Self.makeSession()
+                sessionBox = fresh
+                sessionTurns = 0
+                lastPrewarmDate = nil
+                session = fresh
+            } else {
+                if let last = lastPrewarmDate, now.timeIntervalSince(last) < Self.prewarmCooldownSeconds {
+                    sessionLock.unlock()
+                    return
+                }
+                session = existing
+            }
+        } else {
+            let fresh = Self.makeSession()
+            sessionBox = fresh
+            sessionTurns = 0
+            session = fresh
+        }
+        lastPrewarmDate = now
+        _prewarmCount += 1
+        sessionLock.unlock()
+
+        session.prewarm()
     }
 
     /// How many exchanges a shared session keeps before it starts again. The on-device model's
@@ -355,6 +424,7 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
         if let existing = sessionBox as? LanguageModelSession, existing === session {
             sessionBox = nil
             sessionTurns = 0
+            lastPrewarmDate = nil
         }
     }
 
@@ -364,14 +434,14 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
             return try await customGenerator(request)
         }
 
-        if #available(macOS 26.0, *) {
+        if #available(macOS 26.0, iOS 26.0, *) {
             return try await leadOnDevice(request: request)
         } else {
             return nil
         }
     }
 
-    @available(macOS 26.0, *)
+    @available(macOS 26.0, iOS 26.0, *)
     private func leadOnDevice(request: JazzTextLeadRequest) async throws -> JazzTextLeadResponse? {
         // Confirm model availability first
         guard case .available = SystemLanguageModel.default.availability else {
@@ -472,11 +542,14 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
     var provider: WritingPartnerProvider { .onDevice }
 
     typealias Generator = @MainActor @Sendable (JazzTextLeadRequest) async throws -> JazzTextLeadResponse?
+    typealias PrewarmHandler = @Sendable () -> Void
 
-    init(customGenerator: Generator? = nil, timeoutSeconds: TimeInterval = 3.0) {}
+    init(customGenerator: Generator? = nil, customPrewarm: PrewarmHandler? = nil, timeoutSeconds: TimeInterval = 3.0) {}
 
+    var prewarmCount: Int { 0 }
     var hasActiveSession: Bool { false }
     func resetSession() {}
+    func prewarm() {}
 
     func lead(request: JazzTextLeadRequest) async throws -> JazzTextLeadResponse? {
         return nil

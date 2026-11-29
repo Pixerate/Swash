@@ -839,12 +839,14 @@ nonisolated protocol WritingBandleader: Sendable {
     func lead(request: JazzTextLeadRequest) async throws -> JazzTextLeadResponse?
     func reportFeedback(_ request: JazzTextFeedbackRequest) async
     func resetSession()
+    func prewarm()
 }
 
 nonisolated extension WritingBandleader {
     var provider: WritingPartnerProvider { .none }
     func reportFeedback(_ request: JazzTextFeedbackRequest) async {}
     func resetSession() {}
+    func prewarm() {}
 }
 
 /// The default bandleader when signed out, offline or switched off: local voices only.
@@ -1559,11 +1561,14 @@ extension WritingBandleaderFactory {
 nonisolated final class StubWritingBandleader: WritingBandleader, @unchecked Sendable {
     typealias Handler = @Sendable (JazzTextLeadRequest) async throws -> JazzTextLeadResponse?
     typealias FeedbackHandler = @Sendable (JazzTextFeedbackRequest) async -> Void
+    typealias PrewarmHandler = @Sendable () -> Void
 
     private let handler: Handler
     private let feedbackHandler: FeedbackHandler?
+    private let prewarmHandler: PrewarmHandler?
     private(set) var requests: [JazzTextLeadRequest] = []
     private(set) var feedbackRequests: [JazzTextFeedbackRequest] = []
+    private(set) var prewarmCount = 0
 
     var feedbackItems: [JazzTextFeedbackItem] {
         feedbackRequests.flatMap(\.items)
@@ -1571,10 +1576,17 @@ nonisolated final class StubWritingBandleader: WritingBandleader, @unchecked Sen
 
     init(
         handler: @escaping Handler,
-        feedbackHandler: FeedbackHandler? = nil
+        feedbackHandler: FeedbackHandler? = nil,
+        prewarmHandler: PrewarmHandler? = nil
     ) {
         self.handler = handler
         self.feedbackHandler = feedbackHandler
+        self.prewarmHandler = prewarmHandler
+    }
+
+    func prewarm() {
+        prewarmCount += 1
+        prewarmHandler?()
     }
 
     func lead(request: JazzTextLeadRequest) async throws -> JazzTextLeadResponse? {

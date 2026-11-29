@@ -88,6 +88,9 @@ struct StyledTextView: UIViewRepresentable {
 
         if coordinator.lastBaseURL != nil, coordinator.lastBaseURL != baseURL {
             coordinator.writingPartner.documentDidChange()
+            if textView.window != nil {
+                coordinator.writingPartner.prewarmBandleaderIfNeeded(in: coordinator.partnerHost)
+            }
         }
         let current = swashRawMarkdown(from: textView.textStorage)
         if coordinator.lastStyledText != text, current != text {
@@ -236,6 +239,9 @@ struct StyledTextView: UIViewRepresentable {
             partnerHost = host
             textView.writingPartner = writingPartner
             textView.writingPartnerHost = host
+            if textView.window != nil {
+                writingPartner.prewarmBandleaderIfNeeded(in: host)
+            }
         }
 
         /// The person's change landed (not Swash's own edits, nor the partner's).
