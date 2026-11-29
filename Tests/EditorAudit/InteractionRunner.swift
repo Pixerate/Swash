@@ -1173,6 +1173,43 @@ struct InteractionRunner {
                  coord3.writingPartner.setBandleaderForTesting(nil)
              }
 
+             // Pre-warm LanguageModelSession on key-window attach & activation (SWA-43)
+             do {
+                 defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+                 WritingPartnerDefaults.setIntroShown(true, defaults)
+
+                 let prewarmStub = StubWritingBandleader { _ in nil }
+                 WritingBandleaderFactory.overrideBandleader = prewarmStub
+                 let box = TextBox("Hello world.")
+                 let tv = makeEditor(box, styled: true)
+                 let coord = tv.delegate as! SwashTextView.Coordinator
+                 coord.writingPartner.prewarmBandleaderIfNeeded(in: tv, coordinator: coord)
+                 let countOnAttach = prewarmStub.prewarmCount
+                 // Switching documents resets the session and pre-warms again
+                 coord.writingPartner.documentDidChange()
+                 coord.writingPartner.prewarmBandleaderIfNeeded(in: tv, coordinator: coord)
+                 let countAfterDocChange = prewarmStub.prewarmCount
+
+                 // When mode is .off or paused, prewarm stays silent
+                 defaults.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
+                 let offStub = StubWritingBandleader { _ in nil }
+                 WritingBandleaderFactory.overrideBandleader = offStub
+                 coord.writingPartner.resetBandleaderSession()
+                 coord.writingPartner.prewarmBandleaderIfNeeded(in: tv, coordinator: coord)
+                 let countWhenOff = offStub.prewarmCount
+
+                 defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+                 coord.writingPartner.setPaused(true)
+                 coord.writingPartner.prewarmBandleaderIfNeeded(in: tv, coordinator: coord)
+                 let countWhenPaused = offStub.prewarmCount
+
+                 WritingBandleaderFactory.overrideBandleader = nil
+                 coord.writingPartner.setPaused(false)
+                 log("writing-partner-prewarm", "attach + docChange + mode/.off/paused",
+                     "attach=\(countOnAttach) docChange=\(countAfterDocChange) off=\(countWhenOff) paused=\(countWhenPaused)",
+                     expect: "attach=1 docChange=2 off=0 paused=0")
+             }
+
              // Broken & split list items (SWA-83):
              // 1. Typing "1.First" or "1.\nFirst" waits while caret is in the block/pair, then tidies on leave
              //    as one "Formatting" undo step and reverts cleanly from the Copyedit edit layer.

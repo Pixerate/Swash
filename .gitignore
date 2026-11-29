@@ -17,3 +17,4 @@ site/.astro/
 
 # Local Claude Code agent worktrees
 .claude/worktrees/
+docs/previews/
