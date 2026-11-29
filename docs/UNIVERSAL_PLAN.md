@@ -33,7 +33,7 @@ Status: **in progress** on the `feat/universal-ios` branch. The phase checklists
 | Feature | macOS | iPadOS | iOS (iPhone) |
 |---|---|---|---|
 | Documents | `DocumentGroup`, window per document | `DocumentGroup` document browser, multiple windows | `DocumentGroup` document browser |
-| View modes | Source / Formatted / Split in the toolbar | All three. Split only at regular width; falls back to Source/Formatted when compact. | Source / Formatted toggle |
+| View modes | Source / Formatted from the View menu (the toolbar switch is optional) | Source / Formatted toggle | Source / Formatted toggle |
 | Formatting commands | Format menu and shortcuts | The same `.commands` in the iPadOS menu bar and with hardware keyboards, plus the keyboard formatting bar | Formatting bar above the keyboard |
 | Selection bubble menu | Floating bubble | Custom actions in the system edit menu (`UIEditMenuInteraction`) | Same |
 | "/" block menu | `NSMenu` popup | Popover anchored at the cursor | List above the keyboard |
@@ -72,7 +72,7 @@ Status: **in progress** on the `feat/universal-ios` branch. The phase checklists
 - [x] iOS app entry point: `DocumentGroup` with an iOS `ContentView`.
 - [x] Source mode: a monospaced `UITextView` editor that keeps the document binding and undo.
 - [x] Formatted mode: the shared `MarkdownPreviewView` in a `UIScrollView`-based container.
-- [x] Split mode at regular width (iPad), and a mode toggle in the toolbar that adapts to size class.
+- [x] A mode toggle in the toolbar that adapts to size class. (Split mode at regular width was added here and later removed: see `docs/READING_AND_WRITING.md`, principle 4.)
 - [x] Flavour picker, share sheet, settings sheet.
 - [x] iOS simulator build in `pr-build.yml`.
 
