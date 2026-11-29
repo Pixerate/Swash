@@ -666,11 +666,12 @@ struct ContentView: View {
         return NSMaxRange(range) <= (document.text as NSString).length
     }
     
-    // Bubble menu overlay positioned relatively in local coordinates
+    // Bubble menu overlay positioned relatively in local coordinates. Only while writing: selecting
+    // text to read or copy shows no menu (READING_AND_WRITING.md, principle 2).
     @ViewBuilder
     private var bubbleMenuOverlay: some View {
         GeometryReader { geometry in
-            if let rect = selectionRect ?? cellSelectionRect, selectionFitsText {
+            if activity.isWriting, let rect = selectionRect ?? cellSelectionRect, selectionFitsText {
                 let activeCodeFormat = determineActiveCodeFormat()
                 let activeHeadingLevel = determineActiveHeadingLevel()
                 let bubbleContext = determineBubbleMenuContext()

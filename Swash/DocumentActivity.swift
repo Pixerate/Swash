@@ -7,8 +7,9 @@
 //  `IOSContentView` on iOS) own one model per open document and hand it to the editor controllers,
 //  so the text views can ask `isWriting` and call `enterWriting` without new bindings.
 //
-//  Until existing documents open for reading (plan PR 6), every document starts in writing, so
-//  nothing reads this to change behaviour yet. Compiled into every target that compiles `Swash/`,
+//  While reading, the editors are read-only (no caret, keyboard, formatting bar or bubble menu)
+//  and the writing aids are off. Until existing documents open for reading (plan PR 6), every
+//  document starts in writing, except with the Debug-only `-startInReading YES`. Compiled into every target that compiles `Swash/`,
 //  the Quick Look extension included (GOTCHAS #119), so it uses Foundation and Observation only.
 //
 
@@ -68,9 +69,36 @@ final class DocumentActivityModel {
     @discardableResult
     func enterWriting(_ trigger: WritingTrigger) -> Bool {
         guard canWrite else { return false }
-        if activity != .writing { activity = .writing }
+        if activity != .writing {
+            activity = .writing
+            for handler in writingHandlers.values { handler() }
+        }
         return true
     }
+
+    /// Called right after the document enters writing, before `enterWriting` returns, so a trigger
+    /// can go on to edit through a text view that is already editable. SwiftUI only sees the change
+    /// on its next update, which is too late for AppKit and UIKit text views, which refuse edits
+    /// while they aren't editable. One handler per `owner` (an editor controller); setting another
+    /// replaces it.
+    @ObservationIgnored private var writingHandlers: [ObjectIdentifier: @MainActor () -> Void] = [:]
+
+    func onEnterWriting(for owner: AnyObject, _ handler: @escaping @MainActor () -> Void) {
+        writingHandlers[ObjectIdentifier(owner)] = handler
+    }
+
+    /// What a document opens in. Writing until existing documents open for reading (plan PR 6);
+    /// Debug builds start in reading with the launch argument `-startInReading YES` (or the user
+    /// default `startInReading`), to try reading by hand.
+    static var openingActivity: DocumentActivity {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: startInReadingKey) { return .reading }
+        #endif
+        return .writing
+    }
+
+    /// The Debug-only user default (and launch argument) behind `openingActivity`.
+    nonisolated static let startInReadingKey = "startInReading"
 
     /// Nonisolated: an isolated deinit crashes on the iOS Simulator (GOTCHAS #103).
     nonisolated deinit {}
@@ -86,7 +114,7 @@ final class DocumentActivityStore {
 
     func model(for key: URL?, canWrite: Bool) -> DocumentActivityModel {
         if let model, key == self.key, model.canWrite == canWrite { return model }
-        let model = DocumentActivityModel(canWrite: canWrite)
+        let model = DocumentActivityModel(canWrite: canWrite, startingIn: DocumentActivityModel.openingActivity)
         self.key = key
         self.model = model
         return model

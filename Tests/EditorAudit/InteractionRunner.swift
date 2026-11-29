@@ -38,6 +38,27 @@ func makeEditor(_ box: TextBox, styled: Bool = true, flavor: MarkdownFlavor = .g
     return tv
 }
 
+/// An editor whose document is being read (READING_AND_WRITING_PLAN.md, PR 3): `controller.activity`
+/// holds the model, as `ContentView` sets it.
+@MainActor func makeReadingEditor(_ box: TextBox, styled: Bool = true) -> (NSTextView, DocumentActivityModel, SwashEditorController) {
+    let binding = Binding<String>(get: { box.text }, set: { box.text = $0 })
+    let controller = SwashEditorController()
+    let model = DocumentActivityModel(startingIn: .reading)
+    controller.activity = model
+    let editor = SwashTextView(text: binding, selectedRange: .constant(nil), selectionRect: .constant(nil),
+                               isStyled: styled, flavor: .github, controller: controller)
+    let host = NSHostingView(rootView: editor.frame(width: 600, height: 600))
+    host.frame = NSRect(x: 0, y: 0, width: 600, height: 600)
+    let win = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    win.contentView = host
+    windows.append(win)
+    host.layoutSubtreeIfNeeded()
+    pump(0.3)
+    let tv = findTextView(in: host)!
+    win.makeFirstResponder(tv)
+    return (tv, model, controller)
+}
+
 func caretAfter(_ needle: String, in tv: NSTextView) {
     let r = (tv.string as NSString).range(of: needle)
     tv.setSelectedRange(NSRange(location: r.location + r.length, length: 0))
@@ -1457,6 +1478,64 @@ struct InteractionRunner {
              log("find-counts-attachment-matches", "", "tables=\(counts?.tables ?? -1) images=\(counts?.images ?? -1) visible=\(EditorFind.matches(of: "cat", in: tv.string as NSString).count)",
                  "matches inside the collapsed table and image are counted for the hint",
                  expect: "tables=1 images=2 visible=0") }
+
+        // Reading (READING_AND_WRITING_PLAN.md, PR 3): read-only but selectable, copies, ignores
+        // typing, and becomes editable without moving when the document enters writing
+        for styled in [true, false] {
+            let label = styled ? "formatted" : "source"
+            let md = "# Title\n\nSome **bold** words to copy.\n\n" + (1...60).map { "Paragraph \($0) of the document." }.joined(separator: "\n\n")
+            let b = TextBox(md); let (tv, model, _) = makeReadingEditor(b, styled: styled)
+            log("reading-\(label)-read-only", "", "editable=\(tv.isEditable) selectable=\(tv.isSelectable)",
+                "a document being read has a read-only, selectable editor", expect: "editable=false selectable=true")
+
+            let words = (tv.string as NSString).range(of: "words to copy")
+            tv.setSelectedRange(words)
+            NSPasteboard.general.clearContents()
+            tv.copy(nil); pump()
+            log("reading-\(label)-copies", "", NSPasteboard.general.string(forType: .string) ?? "-",
+                "selecting and copying work while reading", expect: "words to copy")
+
+            tv.insertText("typed", replacementRange: tv.selectedRange()); pump()
+            log("reading-\(label)-ignores-typing", md, b.text == md ? "unchanged" : b.text,
+                "typing doesn't edit a document being read (PR 4 makes it enter writing)", expect: "unchanged")
+
+            if let clip = tv.enclosingScrollView?.contentView {
+                tv.layoutManager?.ensureLayout(for: tv.textContainer!)
+                clip.scroll(to: NSPoint(x: 0, y: 400))
+                tv.enclosingScrollView?.reflectScrolledClipView(clip)
+            }
+            tv.setSelectedRange(words); pump()
+            let origin = tv.enclosingScrollView?.contentView.bounds.origin.y ?? -1
+            let entered = model.enterWriting(.caret)
+            let originAfter = tv.enclosingScrollView?.contentView.bounds.origin.y ?? -2
+            log("reading-\(label)-enters-writing", "", "entered=\(entered) editable=\(tv.isEditable) selection=\(tv.selectedRange() == words) scrolled=\(origin > 100) moved=\(abs(originAfter - origin) > 0.5)",
+                "entering writing makes the editor editable at once, keeping the selection and scroll position",
+                expect: "entered=true editable=true selection=true scrolled=true moved=false")
+            tv.insertText("!", replacementRange: NSRange(location: NSMaxRange(words), length: 0)); pump()
+            log("reading-\(label)-writes-after-entering", "", b.text.contains("words to copy!") ? "edited" : b.text,
+                "typing edits once the document is being written", expect: "edited")
+        }
+        do { let md = "Before\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\nAfter"
+             let b = TextBox(md); let (tv, model, _) = makeReadingEditor(b)
+             pump(0.3)
+             var cell: TableAttachmentCell?
+             tv.textStorage?.enumerateAttribute(.attachment, in: NSRange(location: 0, length: tv.textStorage?.length ?? 0)) { value, _, _ in
+                 if let table = value as? TableTextAttachment { cell = table.cell }
+             }
+             let afterIndex = (tv.string as NSString).range(of: "After").location
+             func afterY() -> CGFloat {
+                 guard let lm = tv.layoutManager, afterIndex != NSNotFound else { return -1 }
+                 return lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: afterIndex), effectiveRange: nil).minY
+             }
+             let readingY = afterY()
+             let readingEditable = cell?.isTableEditable ?? true
+             let readingRoot = cell?.hostingView?.rootView.isEditable ?? true
+             model.enterWriting(.tableCell); pump(0.3)
+             tv.layoutManager?.ensureLayout(for: tv.textContainer!)
+             log("reading-table-read-only-same-size", "",
+                 "reading=\(readingEditable)/\(readingRoot) writing=\(cell?.isTableEditable ?? false)/\(cell?.hostingView?.rootView.isEditable ?? false) moved=\(abs(afterY() - readingY) > 0.5)",
+                 "tables are read-only while reading and keep their size when writing starts",
+                 expect: "reading=false/false writing=true/true moved=false") }
 
         try? out.write(toFile: CommandLine.arguments[1], atomically: true, encoding: .utf8)
         print(out)
