@@ -325,6 +325,9 @@ final class WritingPartnerSession {
         WritingPartnerDefaults.setIntroShown(true, defaults)
         defaults.set(chosenMode.rawValue, forKey: WritingPartnerDefaults.mode)
         hideIntroduction(in: host)
+        if chosenMode != .off {
+            prewarmBandleaderIfNeeded(in: host)
+        }
     }
 
     /// Dismisses the first-run introduction ("Not now" / Escape), remembering `.off` in `UserDefaults`.
@@ -374,6 +377,8 @@ final class WritingPartnerSession {
             hideIntroduction(in: host)
             dismissUndoReminder(in: host)
             (host ?? currentHost)?.setSystemTextAssistsSuppressed(false)
+        } else {
+            prewarmBandleaderIfNeeded(in: host)
         }
         onPauseChange?(paused)
     }
@@ -410,6 +415,7 @@ final class WritingPartnerSession {
             bandleaderSuggestionId: suggestion.effectiveId,
             bandleaderSuggestionKind: suggestion.kind,
             bandleaderCheckId: suggestion.checkId,
+            playsInstantly: original.contains("\n") || suggestion.replacement.contains("\n") || suggestion.replacement.isEmpty,
             layer: layer
         )
         play(Fix(remaining: [edit], boundaries: [], isRetry: false), in: host)
@@ -1475,6 +1481,38 @@ final class WritingPartnerSession {
         }
     }
 
+    func prewarmBandleaderIfNeeded(in host: (any WritingPartnerHost)? = nil) {
+        guard let host = host ?? currentHost, host.partnerCanEdit else { return }
+        currentHost = host
+        guard WritingPartnerDefaults.mode(defaults) != .off, !isPaused, !hasActiveIntroduction else { return }
+
+        let factoryOverride = MainActor.assumeIsolated { WritingBandleaderFactory.overrideBandleader }
+        let override = testingBandleader ?? factoryOverride
+        if override == nil, !WritingPartnerDefaults.introShown(defaults) {
+            return
+        }
+
+        let rawText = host.partnerRawText
+        if !rawText.isEmpty {
+            let detectedLanguage = GrammarLanguageSupport.detectLanguage(in: rawText)
+            guard GrammarLanguageSupport.onDeviceSupportedLanguages.contains(detectedLanguage) else { return }
+        }
+
+        if let override {
+            if activeBandleader == nil {
+                activeBandleader = override
+            }
+            activeBandleader?.prewarm()
+            return
+        }
+
+        guard WritingPartnerDefaults.provider(defaults) == .onDevice else { return }
+        if activeBandleader?.provider != .onDevice {
+            activeBandleader = MainActor.assumeIsolated { WritingBandleaderFactory.makeBandleader(.onDevice) }
+        }
+        activeBandleader?.prewarm()
+    }
+
     @MainActor
     private func evaluatePause(in host: any WritingPartnerHost) {
         pauseTask = nil
@@ -1621,15 +1659,19 @@ final class WritingPartnerSession {
             let paragraphNS = paragraph as NSString
             if NSMaxRange(local) <= paragraphNS.length {
                 let raw = NSRange(location: paragraphRange.location + local.location, length: local.length)
-                let edit = PartnerEdit(range: raw, original: paragraphNS.substring(with: local), replacement: suggestion.replacement,
+                let originalText = paragraphNS.substring(with: local)
+                let edit = PartnerEdit(range: raw, original: originalText, replacement: suggestion.replacement,
                                        rules: [], spellingWords: [], actionName: WritingPartnerDefaults.suggestionActionName,
                                        bandleaderSuggestionId: suggestion.effectiveId, bandleaderSuggestionKind: suggestion.kind,
-                                       bandleaderCheckId: suggestion.checkId, confidence: confidence)
+                                       bandleaderCheckId: suggestion.checkId,
+                                       playsInstantly: originalText.contains("\n") || suggestion.replacement.contains("\n") || suggestion.replacement.isEmpty,
+                                       confidence: confidence)
                 addMarks([edit], in: host)
             }
             return
         }
 
+        self.currentHost = host
         self.activeSuggestion = (suggestion: suggestion, paragraph: paragraph, paragraphRange: paragraphRange)
 
         // Ghostwrite (#229) rewrites in place: a change it is sure of is made, on its own layer
@@ -1645,11 +1687,15 @@ final class WritingPartnerSession {
 
         let rawStart = paragraphRange.location + suggestion.range.start
         let rawEnd = paragraphRange.location + suggestion.range.end
-        let rects = host.partnerRects(forRaw: NSRange(location: rawStart, length: max(0, rawEnd - rawStart)))
+        let rawRange = NSRange(location: rawStart, length: max(0, rawEnd - rawStart))
+        let rawNS = rawText as NSString
+        let originalText = NSMaxRange(rawRange) <= rawNS.length ? rawNS.substring(with: rawRange) : nil
+        let rects = host.partnerRects(forRaw: rawRange)
         let targetRect = rects.last ?? host.partnerCaretRect(atRaw: rawStart) ?? CGRect(x: 20, y: 20, width: 100, height: 20)
 
         host.partnerCanvas?.showSuggestionPrompt(
             suggestion: suggestion,
+            original: originalText,
             at: targetRect,
             onAccept: { [weak self] in self?.acceptActiveSuggestion() },
             onDismiss: { [weak self] in self?.dismissActiveSuggestion() }

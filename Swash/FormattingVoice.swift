@@ -64,14 +64,20 @@ nonisolated enum FormattingVoice {
             if case .frontMatter = block.kind { continue }
             if case .htmlBlock = block.kind { continue }
             if isActive(.formatHeadings) { found += headingEdits(block, ns: ns) }
-            if isActive(.formatLists) { found += listEdits(block, ns: ns, siblings: blocks, index: index, caretBlock: caretBlock) }
-            if isActive(.formatTasks) { found += taskEdits(block, ns: ns, siblings: blocks, index: index) }
+            if isActive(.formatLists) { found += listEdits(block, ns: ns, siblings: blocks, index: index, caretBlock: caretBlock, caret: caret) }
+            if isActive(.formatTasks) { found += taskEdits(block, ns: ns, siblings: blocks, index: index, caret: caret) }
             if isActive(.formatSpacing) { found += spacingEdits(block, ns: ns) }
             if isActive(.formatSpans) { found += spanEdits(block, ns: ns) }
             if isActive(.formatEmphasis), let emphasisMarker { found += emphasisEdits(block, ns: ns, marker: emphasisMarker) }
             if isActive(.formatTables) { found += tableEdits(block, ns: ns) }
             if isActive(.formatLinks) { found += linkEdits(block, ns: ns, flavor: flavor) }
             if isActive(.formatTitleLines), let edit = titleLineEdit(blocks, index: index, ns: ns) { found.append(edit) }
+        }
+        if isActive(.formatLists) {
+            for index in 0..<(blocks.count - 1) {
+                guard index != caretBlock, index + 1 != caretBlock, touched(index) || touched(index + 1) else { continue }
+                found += crossBlockListEdits(between: blocks[index], and: blocks[index + 1], ns: ns, caret: caret)
+            }
         }
         if isActive(.formatSpacing) {
             for index in 0..<(blocks.count - 1) {
@@ -347,29 +353,142 @@ nonisolated enum FormattingVoice {
         return !ns.substring(with: span).contains("\n")
     }
 
-    private static func listEdits(_ block: MarkdownNode, ns: NSString, siblings: [MarkdownNode], index: Int, caretBlock: Int?) -> [PunctuationEdit] {
+    private static func listEdits(_ block: MarkdownNode, ns: NSString, siblings: [MarkdownNode], index: Int, caretBlock: Int?, caret: Int?) -> [PunctuationEdit] {
         var edits: [PunctuationEdit] = []
         let lists = ([block] + descendants(of: block)).filter { if case .list = $0.kind { return true }; return false }
         for list in lists {
-            guard case .list(let ordered, let start, _, let bullet, _) = list.kind else { continue }
+            guard case .list(let ordered, let start, let delimiter, _, _) = list.kind else { continue }
             let markers = itemMarkers(list, ns: ns)
-            guard markers.count == list.children.count, let first = markers.first else { continue }
+            guard markers.count == list.children.count, !markers.isEmpty else { continue }
+
+            // Remove empty stub list items ("- ", "2. "), keeping a trailing empty item while it
+            // immediately precedes the caret's block or a paragraph that crossBlockListEdits will join.
+            let protectTrailingStub: Bool = {
+                guard list === block, index + 1 < siblings.count,
+                      !hasBlankLine(between: block, and: siblings[index + 1], ns: ns) else { return false }
+                return index + 1 == caretBlock || isDanglingJoinTarget(siblings[index + 1], after: block, ns: ns)
+            }()
+            var liveMarkers: [ItemMarker] = []
+            var stubIndices: [Int] = []
+            for (markerIndex, marker) in markers.enumerated() {
+                let isLastMarker = markerIndex == markers.count - 1
+                if isEmptyStub(marker.item), !(protectTrailingStub && isLastMarker) {
+                    stubIndices.append(markerIndex)
+                } else {
+                    liveMarkers.append(marker)
+                }
+            }
+
+            if liveMarkers.isEmpty {
+                // Every item in this top-level list is an empty stub left behind after exiting a list
+                if list === block {
+                    let listSpan = lineSpan(of: list.range, in: ns)
+                    if let caret, caret >= listSpan.location, caret <= NSMaxRange(listSpan) { continue }
+                    if index > 0 {
+                        let prevEnd = NSMaxRange(lineSpan(of: siblings[index - 1].range, in: ns))
+                        edits.append(PunctuationEdit(range: NSRange(location: prevEnd, length: NSMaxRange(listSpan) - prevEnd),
+                                                     replacement: "", rules: [.formatLists]))
+                    } else {
+                        var end = NSMaxRange(listSpan)
+                        let limit = siblings.count > 1 ? lineSpan(of: siblings[1].range, in: ns).location : ns.length
+                        while end < limit, ns.character(at: end) == newline { end += 1 }
+                        edits.append(PunctuationEdit(range: NSRange(location: 0, length: end),
+                                                     replacement: "", rules: [.formatLists]))
+                    }
+                }
+                continue
+            }
+
+            if !stubIndices.isEmpty {
+                var runStart = stubIndices[0]
+                var runEnd = stubIndices[0]
+                let emitStubRun: (Int, Int) -> Void = { startIdx, endIdx in
+                    if endIdx + 1 < markers.count {
+                        let startLoc = markers[startIdx].line.location
+                        let endLoc = markers[endIdx + 1].line.location
+                        edits.append(PunctuationEdit(range: NSRange(location: startLoc, length: endLoc - startLoc),
+                                                     replacement: "", rules: [.formatLists]))
+                    } else if startIdx > 0 {
+                        let prevEnd = NSMaxRange(lineSpan(of: markers[startIdx - 1].item.range, in: ns))
+                        let stubEnd = NSMaxRange(markers[endIdx].line)
+                        edits.append(PunctuationEdit(range: NSRange(location: prevEnd, length: stubEnd - prevEnd),
+                                                     replacement: "", rules: [.formatLists]))
+                    }
+                }
+                for idx in stubIndices.dropFirst() {
+                    if idx == runEnd + 1 {
+                        runEnd = idx
+                    } else {
+                        emitStubRun(runStart, runEnd)
+                        runStart = idx
+                        runEnd = idx
+                    }
+                }
+                emitStubRun(runStart, runEnd)
+            }
+
+            guard let first = liveMarkers.first else { continue }
 
             // Consistent indentation: an item a space or two out of line with the first, on a line of its own
-            for marker in markers.dropFirst() where marker.indent != first.indent && marker.indent <= 3 && first.indent <= 3
+            for marker in liveMarkers.dropFirst() where marker.indent != first.indent && marker.indent <= 3 && first.indent <= 3
                 && isSingleLine(marker.item, ns: ns) {
                 edits.append(PunctuationEdit(range: NSRange(location: marker.line.location, length: marker.indent),
                                              replacement: String(repeating: " ", count: first.indent), rules: [.formatLists]))
             }
 
-            if ordered {
+            // Extra or stray blank lines inside the list
+            var gaps: [(range: NSRange, blankLines: Int)] = []
+            if liveMarkers.count >= 2 {
+                for k in 0..<(liveMarkers.count - 1) {
+                    let gapStart = NSMaxRange(lineSpan(of: liveMarkers[k].item.range, in: ns))
+                    let gapEnd = liveMarkers[k + 1].line.location
+                    guard gapEnd >= gapStart else { continue }
+                    let gap = NSRange(location: gapStart, length: gapEnd - gapStart)
+                    let gapText = ns.substring(with: gap)
+                    let blankLines = gapText.allSatisfy({ $0 == "\n" || $0 == " " || $0 == "\t" })
+                        ? gapText.filter({ $0 == "\n" }).count - 1
+                        : -1
+                    gaps.append((gap, blankLines))
+                }
+            }
+
+            let numbers = ordered
+                ? liveMarkers.map { Int(ns.substring(with: NSRange(location: $0.marker.location, length: $0.marker.length - 1))) ?? -1 }
+                : []
+            let allSingleLine = liveMarkers.allSatisfy { isSingleLine($0.item, ns: ns) }
+            let isDoubleEnterOrderedRestart = ordered && allSingleLine && liveMarkers.count == 2
+                && numbers == [1, 1] && gaps.first?.blankLines ?? 0 >= 1
+            let hasStrayBlankInTightList = allSingleLine && liveMarkers.count >= 3
+                && gaps.contains(where: { $0.blankLines == 0 })
+                && gaps.contains(where: { $0.blankLines >= 1 })
+            let shouldTighten = isDoubleEnterOrderedRestart || hasStrayBlankInTightList
+
+            for (gap, blankLines) in gaps where blankLines >= 1 {
+                if let caret, caret >= gap.location, caret <= NSMaxRange(gap) { continue }
+                if shouldTighten {
+                    edits.append(PunctuationEdit(range: gap, replacement: "\n", rules: [.formatLists]))
+                } else if blankLines >= 2 {
+                    edits.append(PunctuationEdit(range: gap, replacement: "\n\n", rules: [.formatLists]))
+                }
+            }
+
+            // If this top-level ordered list immediately follows another ordered list with a different
+            // delimiter ("1. First\n2) Second"), crossBlockListEdits rewrites its markers in full.
+            let hasAdjacentOrderedDelimiterMismatch: Bool = {
+                guard ordered, list === block, index > 0,
+                      !hasBlankLine(between: siblings[index - 1], and: block, ns: ns),
+                      case .list(true, _, let prevDelim, _, true) = siblings[index - 1].kind else { return false }
+                return prevDelim != delimiter
+            }()
+
+            if ordered, !hasAdjacentOrderedDelimiterMismatch {
                 // Renumber after an insert or a delete; "1. 1. 1." is deliberate and stays
-                let numbers = markers.map { Int(ns.substring(with: NSRange(location: $0.marker.location, length: $0.marker.length - 1))) ?? -1 }
-                let allSame = Set(numbers).count == 1
-                let sequential = numbers.enumerated().allSatisfy { $0.element == start + $0.offset }
+                let effectiveStart = isDoubleEnterOrderedRestart ? 1 : start
+                let allSame = Set(numbers).count == 1 && !isDoubleEnterOrderedRestart
+                let sequential = numbers.enumerated().allSatisfy { $0.element == effectiveStart + $0.offset }
                 if !allSame, !sequential {
-                    for (offset, marker) in markers.enumerated() {
-                        let wanted = start + offset
+                    for (offset, marker) in liveMarkers.enumerated() {
+                        let wanted = effectiveStart + offset
                         guard numbers[offset] != wanted else { continue }
                         let digits = String(wanted)
                         let old = marker.marker.length - 1
@@ -378,17 +497,278 @@ nonisolated enum FormattingVoice {
                                                      replacement: digits, rules: [.formatLists]))
                     }
                 }
-            } else if list === block {
-                // A bullet list right after one with another bullet, with no blank line between, is
-                // the same list to the person: give it the first list's bullet
-                guard let previous = list.previousSibling, case .list(false, _, _, let previousBullet, true) = previous.kind,
-                      previousBullet != bullet, case .list(false, _, _, _, true) = list.kind else { continue }
-                if let caretBlock, caretBlock == index - 1 { continue }
-                let gapStart = NSMaxRange(lineSpan(of: previous.range, in: ns))
-                let gapEnd = lineSpan(of: NSRange(location: list.range.location, length: 0), in: ns).location
-                guard gapEnd - gapStart <= 1 else { continue }
-                for marker in markers {
-                    edits.append(PunctuationEdit(range: marker.marker, replacement: String(previousBullet), rules: [.formatLists]))
+            }
+        }
+
+        edits += brokenListMarkerEdits(in: block, ns: ns, siblings: siblings, index: index)
+        return edits
+    }
+
+    private static func isEmptyStub(_ item: MarkdownNode) -> Bool {
+        if case .listItem(task: nil) = item.kind {
+            return item.children.isEmpty
+        }
+        return false
+    }
+
+    private static func isDanglingJoinTarget(_ b: MarkdownNode, after a: MarkdownNode, ns: NSString) -> Bool {
+        guard case .paragraph = b.kind else { return false }
+        let aEnd = NSMaxRange(lineSpan(of: a.range, in: ns))
+        let bStart = lineSpan(of: NSRange(location: b.range.location, length: 0), in: ns).location
+        guard bStart == aEnd + 1, bStart == b.range.location else { return false }
+        let firstLine = lineSpan(of: NSRange(location: b.range.location, length: 0), in: ns)
+        return !isBrokenListOrTaskLine(firstLine, in: ns, under: b)
+    }
+
+    private static func crossBlockListEdits(between a: MarkdownNode, and b: MarkdownNode, ns: NSString, caret: Int?) -> [PunctuationEdit] {
+        let aEnd = NSMaxRange(lineSpan(of: a.range, in: ns))
+        let bStart = lineSpan(of: NSRange(location: b.range.location, length: 0), in: ns).location
+        guard aEnd < bStart else { return [] }
+        if let caret, caret >= aEnd, caret <= bStart { return [] }
+        guard bStart == aEnd + 1 else { return [] }
+
+        // Dangling empty marker followed immediately by an unindented paragraph ("1.\nFirst item")
+        if case .list = a.kind, case .paragraph = b.kind, bStart == b.range.location {
+            let markers = itemMarkers(a, ns: ns)
+            if let lastMarker = markers.last, lastMarker.item === a.lastChild,
+               isEmptyStub(lastMarker.item), isDanglingJoinTarget(b, after: a, ns: ns) {
+                let markerEnd = NSMaxRange(lastMarker.marker)
+                if b.range.location > markerEnd {
+                    return [PunctuationEdit(range: NSRange(location: markerEnd, length: b.range.location - markerEnd),
+                                            replacement: " ", rules: [.formatLists])]
+                }
+            }
+        }
+
+        // A bullet list right after one with another bullet, with no blank line between, is
+        // the same list to the person: give it the first list's bullet
+        if case .list(false, _, _, let previousBullet, true) = a.kind,
+           case .list(false, _, _, let bullet, true) = b.kind,
+           previousBullet != bullet {
+            let prevLive = itemMarkers(a, ns: ns).filter { !isEmptyStub($0.item) }
+            guard !prevLive.isEmpty else { return [] }
+            return itemMarkers(b, ns: ns).filter { !isEmptyStub($0.item) }.map { marker in
+                PunctuationEdit(range: marker.marker, replacement: String(previousBullet), rules: [.formatLists])
+            }
+        }
+
+        // Adjacent ordered lists with mismatched delimiters ("1. First\n2) Second")
+        if case .list(true, let prevStart, let prevDelim, _, true) = a.kind,
+           case .list(true, _, let nextDelim, _, true) = b.kind,
+           prevDelim != nextDelim {
+            let prevLiveCount = itemMarkers(a, ns: ns).filter { !isEmptyStub($0.item) }.count
+            guard prevLiveCount > 0 else { return [] }
+            let nextMarkers = itemMarkers(b, ns: ns).filter { !isEmptyStub($0.item) }
+            return nextMarkers.enumerated().map { offset, marker in
+                PunctuationEdit(range: marker.marker, replacement: "\(prevStart + prevLiveCount + offset)\(prevDelim)",
+                                rules: [.formatLists])
+            }
+        }
+
+        return []
+    }
+
+    private static let missingOrderedSpacePattern = try! NSRegularExpression(
+        pattern: "^( {0,3})(\\d{1,3})([.)])(?=\\p{L}|\\[[ xX]?\\]|[`*_~]\\p{L})")
+    private static let missingBulletSpacePattern = try! NSRegularExpression(
+        pattern: "^( {0,3})([-*+])(?=\\p{L})")
+    private static let unicodeBulletPattern = try! NSRegularExpression(
+        pattern: "^( {0,3})([•◦▪‣])[ \\t]*(?=\\S)")
+    private static let orderedNonInterruptPattern = try! NSRegularExpression(
+        pattern: "^( {0,3})(\\d{1,2})([.)])[ \\t]+(?=\\S)")
+    private static let unspacedBulletTaskPattern = try! NSRegularExpression(
+        pattern: "^( {0,3})([-*+])\\[([ xX]?)\\][ \\t]*(?=[\\p{L}\\p{N}`*_~\"'])")
+    private static let bareTaskPattern = try! NSRegularExpression(
+        pattern: "^( {0,3})\\[([ xX]?)\\][ \\t]+(?=[\\p{L}\\p{N}`*_~\"'])")
+
+    private static func isPlainTextStart(_ location: Int, under prose: MarkdownNode) -> Bool {
+        let hit = node(at: location, under: prose)
+        guard isPlainText(hit) else { return false }
+        return !hit.ancestors.contains { ancestor in
+            switch ancestor.kind {
+            case .emphasis, .strong, .strikethrough: return true
+            default: return false
+            }
+        }
+    }
+
+    private static func isBrokenListOrTaskLine(_ line: NSRange, in ns: NSString, under prose: MarkdownNode) -> Bool {
+        let str = ns as String
+        if let m = missingOrderedSpacePattern.firstMatch(in: str, range: line),
+           isPlainTextStart(line.location + m.range(at: 1).length, under: prose) { return true }
+        if let m = missingBulletSpacePattern.firstMatch(in: str, range: line),
+           isPlainTextStart(line.location + m.range(at: 1).length, under: prose) {
+            let marker = ns.substring(with: m.range(at: 2))
+            if marker != "*" || !ns.substring(with: NSRange(location: NSMaxRange(m.range(at: 2)),
+                                                            length: NSMaxRange(line) - NSMaxRange(m.range(at: 2)))).contains("*") {
+                return true
+            }
+        }
+        if let m = unicodeBulletPattern.firstMatch(in: str, range: line),
+           isPlainTextStart(line.location + m.range(at: 1).length, under: prose) {
+            let tail = ns.substring(with: NSRange(location: NSMaxRange(m.range), length: NSMaxRange(line) - NSMaxRange(m.range)))
+            if tail.rangeOfCharacter(from: .alphanumerics) != nil { return true }
+        }
+        if let m = unspacedBulletTaskPattern.firstMatch(in: str, range: line),
+           isPlainTextStart(line.location + m.range(at: 1).length, under: prose) { return true }
+        if let m = bareTaskPattern.firstMatch(in: str, range: line),
+           isPlainTextStart(line.location + m.range(at: 1).length, under: prose) { return true }
+        return false
+    }
+
+    private static func ancestorItemLineStarts(for prose: MarkdownNode, in ns: NSString) -> Set<Int> {
+        var starts = Set<Int>()
+        for ancestor in prose.ancestors {
+            if case .listItem = ancestor.kind {
+                starts.insert(lineSpan(of: NSRange(location: ancestor.range.location, length: 0), in: ns).location)
+            }
+        }
+        return starts
+    }
+
+    private static func adjacentListContext(for block: MarkdownNode, siblings: [MarkdownNode], index: Int, ns: NSString) -> MarkdownNode? {
+        if index > 0, !hasBlankLine(between: siblings[index - 1], and: block, ns: ns), case .list = siblings[index - 1].kind {
+            return siblings[index - 1]
+        }
+        if index + 1 < siblings.count, !hasBlankLine(between: block, and: siblings[index + 1], ns: ns), case .list = siblings[index + 1].kind {
+            return siblings[index + 1]
+        }
+        return nil
+    }
+
+    private static func brokenListMarkerEdits(in block: MarkdownNode, ns: NSString, siblings: [MarkdownNode], index: Int) -> [PunctuationEdit] {
+        var edits: [PunctuationEdit] = []
+        let str = ns as String
+        for prose in proseBlocks(in: block) {
+            guard case .paragraph = prose.kind else { continue }
+            let span = lineSpan(of: prose.range, in: ns)
+            let proseLines = lines(in: span, of: ns)
+            let itemStarts = ancestorItemLineStarts(for: prose, in: ns)
+            let enclosingList = prose.ancestors.first(where: { if case .list = $0.kind { return true }; return false })
+            let adjacentList = (prose === block) ? adjacentListContext(for: block, siblings: siblings, index: index, ns: ns) : nil
+            let contextList = enclosingList ?? adjacentList
+
+            var contextOrderedDelim: Character?
+            var contextBulletChar: Character?
+            if let contextList, case .list(let isOrd, _, let delim, let bullet, _) = contextList.kind {
+                if isOrd { contextOrderedDelim = delim } else { contextBulletChar = bullet }
+            }
+
+            struct OrderedCandidate {
+                var line: NSRange
+                var digitsRange: NSRange
+                var delimRange: NSRange
+                var number: Int
+                var delim: String
+                var firstAfter: Character?
+            }
+            struct BulletCandidate {
+                var markerRange: NSRange
+            }
+            struct UnicodeCandidate {
+                var replaceRange: NSRange
+            }
+
+            var orderedCandidates: [OrderedCandidate] = []
+            var bulletCandidates: [BulletCandidate] = []
+            var unicodeCandidates: [UnicodeCandidate] = []
+
+            for line in proseLines where !itemStarts.contains(line.location) {
+                if let m = missingOrderedSpacePattern.firstMatch(in: str, range: line),
+                   isPlainTextStart(line.location + m.range(at: 1).length, under: prose) {
+                    let digitsRange = m.range(at: 2)
+                    let delimRange = m.range(at: 3)
+                    let number = Int(ns.substring(with: digitsRange)) ?? -1
+                    let delim = ns.substring(with: delimRange)
+                    let afterLoc = NSMaxRange(delimRange)
+                    let firstAfter = afterLoc < NSMaxRange(line)
+                        ? ns.substring(with: NSRange(location: afterLoc, length: 1)).first
+                        : nil
+                    orderedCandidates.append(OrderedCandidate(
+                        line: line, digitsRange: digitsRange, delimRange: delimRange,
+                        number: number, delim: delim, firstAfter: firstAfter
+                    ))
+                    continue
+                }
+                if let m = missingBulletSpacePattern.firstMatch(in: str, range: line),
+                   isPlainTextStart(line.location + m.range(at: 1).length, under: prose) {
+                    let markerRange = m.range(at: 2)
+                    let marker = ns.substring(with: markerRange)
+                    let tail = ns.substring(with: NSRange(location: NSMaxRange(markerRange),
+                                                          length: NSMaxRange(line) - NSMaxRange(markerRange)))
+                    if marker == "*" && tail.contains("*") { continue }
+                    bulletCandidates.append(BulletCandidate(markerRange: markerRange))
+                    continue
+                }
+                if let m = unicodeBulletPattern.firstMatch(in: str, range: line),
+                   isPlainTextStart(line.location + m.range(at: 1).length, under: prose) {
+                    let tail = ns.substring(with: NSRange(location: NSMaxRange(m.range), length: NSMaxRange(line) - NSMaxRange(m.range)))
+                    if tail.rangeOfCharacter(from: .alphanumerics) != nil {
+                        let startLoc = m.range(at: 2).location
+                        unicodeCandidates.append(UnicodeCandidate(replaceRange: NSRange(location: startLoc, length: NSMaxRange(m.range) - startLoc)))
+                    }
+                }
+            }
+
+            var addedMissingSpaceEdit = false
+            for candidate in orderedCandidates {
+                let qualifies = candidate.number == 1
+                    || candidate.firstAfter?.isUppercase == true
+                    || candidate.firstAfter == "["
+                    || orderedCandidates.count >= 2
+                    || contextOrderedDelim != nil
+                guard qualifies else { continue }
+                addedMissingSpaceEdit = true
+                if let enclosingList, case .list(true, _, let listDelim, _, _) = enclosingList.kind,
+                   String(listDelim) != candidate.delim {
+                    let fullMarker = NSUnionRange(candidate.digitsRange, candidate.delimRange)
+                    edits.append(PunctuationEdit(range: fullMarker,
+                                                 replacement: "\(ns.substring(with: candidate.digitsRange))\(listDelim) ",
+                                                 rules: [.formatLists]))
+                } else {
+                    edits.append(PunctuationEdit(range: NSRange(location: NSMaxRange(candidate.delimRange), length: 0),
+                                                 replacement: " ", rules: [.formatLists]))
+                }
+            }
+
+            let bulletOrUnicodeCount = bulletCandidates.count + unicodeCandidates.count
+            if bulletOrUnicodeCount >= 2 || contextBulletChar != nil {
+                for candidate in bulletCandidates {
+                    if let targetBullet = contextBulletChar {
+                        edits.append(PunctuationEdit(range: candidate.markerRange,
+                                                     replacement: "\(targetBullet) ", rules: [.formatLists]))
+                    } else {
+                        edits.append(PunctuationEdit(range: NSRange(location: NSMaxRange(candidate.markerRange), length: 0),
+                                                     replacement: " ", rules: [.formatLists]))
+                    }
+                    addedMissingSpaceEdit = true
+                }
+                let targetBullet = String(contextBulletChar ?? "-")
+                for candidate in unicodeCandidates {
+                    edits.append(PunctuationEdit(range: candidate.replaceRange,
+                                                 replacement: "\(targetBullet) ", rules: [.formatLists]))
+                    addedMissingSpaceEdit = true
+                }
+            }
+
+            // Ordered marker > 1 immediately after a paragraph line ("Intro:\n2. Second")
+            if prose === block, proseLines.count >= 2, !addedMissingSpaceEdit {
+                for k in 1..<proseLines.count {
+                    let line = proseLines[k]
+                    guard !itemStarts.contains(line.location),
+                          let m = orderedNonInterruptPattern.firstMatch(in: str, range: line),
+                          isPlainTextStart(line.location + m.range(at: 1).length, under: prose) else { continue }
+                    let number = Int(ns.substring(with: m.range(at: 2))) ?? -1
+                    guard number > 1 else { continue }
+                    let delim = ns.substring(with: m.range(at: 3))
+                    let prevTrimmed = ns.substring(with: proseLines[k - 1]).trimmingCharacters(in: .whitespaces)
+                    let nextContinues = k + 1 < proseLines.count
+                        && ns.substring(with: proseLines[k + 1]).range(of: "^ {0,3}\(number + 1)\\\(delim)[ \\t]+", options: .regularExpression) != nil
+                    if prevTrimmed.hasSuffix(":") || nextContinues {
+                        edits.append(PunctuationEdit(range: NSRange(location: line.location, length: 0),
+                                                     replacement: "\n", rules: [.formatLists]))
+                        break
+                    }
                 }
             }
         }
@@ -397,7 +777,7 @@ nonisolated enum FormattingVoice {
 
     // MARK: - Tasks
 
-    private static func taskEdits(_ block: MarkdownNode, ns: NSString, siblings: [MarkdownNode], index: Int) -> [PunctuationEdit] {
+    private static func taskEdits(_ block: MarkdownNode, ns: NSString, siblings: [MarkdownNode], index: Int, caret: Int?) -> [PunctuationEdit] {
         var edits: [PunctuationEdit] = []
         let lists = ([block] + descendants(of: block)).filter { if case .list(false, _, _, _, _) = $0.kind { return true }; return false }
         for list in lists {
@@ -406,20 +786,52 @@ nonisolated enum FormattingVoice {
             guard markers.count == list.children.count else { continue }
             var allTasks = true
             for marker in markers {
-                // "[]", "[ ]", "[x]" or "[X]" just after the bullet
+                // "[]", "[ ]", "[x]" or "[X]" just after the bullet (with or without space after "]")
                 let after = NSMaxRange(marker.marker)
                 let rest = ns.substring(with: NSRange(location: after, length: NSMaxRange(marker.line) - after))
-                guard let match = rest.range(of: "^ +\\[( ?|x|X)\\](?= |$)", options: .regularExpression) else {
+                guard let match = rest.range(of: "^ +\\[( *|x|X)\\](?= |$|\\p{L}|\\p{N}|[`*_~\"'])", options: .regularExpression) else {
                     allTasks = false
                     continue
                 }
-                let box = String(rest[match]).trimmingCharacters(in: .whitespaces)
-                let wanted = box == "[X]" || box == "[x]" ? "[x]" : "[ ]"
-                if box != wanted {
-                    let offset = (String(rest[rest.startIndex..<match.lowerBound]) as NSString).length
-                        + (String(rest[match]) as NSString).length - (box as NSString).length
-                    edits.append(PunctuationEdit(range: NSRange(location: after + offset, length: (box as NSString).length),
-                                                 replacement: wanted, rules: [.formatTasks]))
+                let matchedStr = String(rest[match])
+                let box = matchedStr.trimmingCharacters(in: .whitespaces)
+                let wantedBox = box == "[X]" || box == "[x]" ? "[x]" : "[ ]"
+                let boxStartOffset = (String(rest[rest.startIndex..<match.lowerBound]) as NSString).length
+                    + (matchedStr as NSString).length - (box as NSString).length
+                let boxRange = NSRange(location: after + boxStartOffset, length: (box as NSString).length)
+                let afterMatchEnd = match.upperBound
+                let hasSpaceAfter = afterMatchEnd < rest.endIndex && (rest[afterMatchEnd] == " " || rest[afterMatchEnd] == "\t")
+                let atEndOfLine = afterMatchEnd == rest.endIndex
+
+                // Dangling empty task marker before an unindented line ("- [ ]\nFirst item" or "- []\nFirst item")
+                if atEndOfLine, marker.item.children.count == 1,
+                   let child = marker.item.firstChild, case .paragraph = child.kind {
+                    let lineEnd = NSMaxRange(marker.line)
+                    var joined = false
+                    if case .listItem(task: .some) = marker.item.kind, child.range.location == lineEnd + 1 {
+                        if caret == nil || caret! < lineEnd || caret! > child.range.location {
+                            edits.append(PunctuationEdit(range: NSRange(location: after, length: child.range.location - after),
+                                                         replacement: " \(wantedBox) ", rules: [.formatTasks]))
+                            joined = true
+                        }
+                    } else if case .listItem(task: nil) = marker.item.kind {
+                        let pLines = lines(in: lineSpan(of: child.range, in: ns), of: ns)
+                        if pLines.count >= 2, pLines[1].location == lineEnd + 1,
+                           ns.character(at: pLines[1].location) != space,
+                           !isBrokenListOrTaskLine(pLines[1], in: ns, under: child),
+                           (caret == nil || caret! < lineEnd || caret! > pLines[1].location) {
+                            edits.append(PunctuationEdit(range: NSRange(location: after, length: pLines[1].location - after),
+                                                         replacement: " \(wantedBox) ", rules: [.formatTasks]))
+                            joined = true
+                        }
+                    }
+                    if joined { continue }
+                }
+
+                if !hasSpaceAfter && !atEndOfLine {
+                    edits.append(PunctuationEdit(range: boxRange, replacement: wantedBox + " ", rules: [.formatTasks]))
+                } else if box != wantedBox {
+                    edits.append(PunctuationEdit(range: boxRange, replacement: wantedBox, rules: [.formatTasks]))
                 }
             }
             // A task list takes "-" bullets, unless that would join it to a neighbouring list
@@ -428,6 +840,51 @@ nonisolated enum FormattingVoice {
             if neighbours.contains(where: { if case .list(false, _, _, _, _) = $0.kind { return true }; return false }) { continue }
             for marker in markers {
                 edits.append(PunctuationEdit(range: marker.marker, replacement: "-", rules: [.formatTasks]))
+            }
+        }
+
+        // Unspaced bullet-task prefixes ("-[ ] milk", "-[] milk", "-[x]milk") and bare "[ ] milk" lines
+        let str = ns as String
+        for prose in proseBlocks(in: block) {
+            guard case .paragraph = prose.kind else { continue }
+            let span = lineSpan(of: prose.range, in: ns)
+            let proseLines = lines(in: span, of: ns)
+            let itemStarts = ancestorItemLineStarts(for: prose, in: ns)
+            let enclosingTaskList: Bool = prose.ancestors.contains {
+                if case .list(false, _, _, _, _) = $0.kind {
+                    return $0.children.contains { if case .listItem(task: .some) = $0.kind { return true }; return false }
+                }
+                return false
+            }
+            let adjacentTaskList: Bool = {
+                guard prose === block, let neighbour = adjacentListContext(for: block, siblings: siblings, index: index, ns: ns) else { return false }
+                return neighbour.children.contains { if case .listItem(task: .some) = $0.kind { return true }; return false }
+            }()
+
+            var bareTaskMatches: [(replaceRange: NSRange, wantedBox: String)] = []
+            for line in proseLines where !itemStarts.contains(line.location) {
+                if let m = unspacedBulletTaskPattern.firstMatch(in: str, range: line),
+                   isPlainTextStart(line.location + m.range(at: 1).length, under: prose) {
+                    let state = ns.substring(with: m.range(at: 3))
+                    let wantedBox = (state == "x" || state == "X") ? "[x]" : "[ ]"
+                    let startLoc = m.range(at: 2).location
+                    edits.append(PunctuationEdit(range: NSRange(location: startLoc, length: NSMaxRange(m.range) - startLoc),
+                                                 replacement: "- \(wantedBox) ", rules: [.formatTasks]))
+                    continue
+                }
+                if let m = bareTaskPattern.firstMatch(in: str, range: line),
+                   isPlainTextStart(line.location + m.range(at: 1).length, under: prose) {
+                    let state = ns.substring(with: m.range(at: 2))
+                    let wantedBox = (state == "x" || state == "X") ? "[x]" : "[ ]"
+                    let startLoc = m.range(at: 1).location + m.range(at: 1).length
+                    bareTaskMatches.append((NSRange(location: startLoc, length: NSMaxRange(m.range) - startLoc), wantedBox))
+                }
+            }
+
+            if bareTaskMatches.count >= 2 || (!bareTaskMatches.isEmpty && (enclosingTaskList || adjacentTaskList)) {
+                for match in bareTaskMatches {
+                    edits.append(PunctuationEdit(range: match.replaceRange, replacement: "- \(match.wantedBox) ", rules: [.formatTasks]))
+                }
             }
         }
         return edits
@@ -457,6 +914,12 @@ nonisolated enum FormattingVoice {
         }
         // Two lists side by side are one list in waiting (see listEdits), not a gap to open
         if case .list = a.kind, case .list = b.kind, blankLines == 0 { return nil }
+        // A dangling empty list marker followed by a paragraph ("1.\nFirst item") is joined by
+        // crossBlockListEdits rather than widened into a loose break
+        if blankLines == 0, case .list = a.kind, case .paragraph = b.kind,
+           let last = a.lastChild, isEmptyStub(last) {
+            return nil
+        }
         if blankLines == 0, wantsBlank {
             return PunctuationEdit(range: gap, replacement: "\n\n", rules: [.formatSpacing])
         }

@@ -2,6 +2,7 @@ import Foundation
 import MacAppKitExtras
 import SwiftUI
 import AppKit
+import FlairEffects
 import PixerateCore
 import PixerateMarkdown
 
@@ -1272,6 +1273,147 @@ struct InteractionRunner {
                  coord3.writingPartner.setBandleaderForTesting(nil)
              }
 
+             // Pre-warm LanguageModelSession on key-window attach & activation (SWA-43)
+             do {
+                 defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+                 WritingPartnerDefaults.setIntroShown(true, defaults)
+
+                 let prewarmStub = StubWritingBandleader { _ in nil }
+                 WritingBandleaderFactory.overrideBandleader = prewarmStub
+                 let box = TextBox("Hello world.")
+                 let tv = makeEditor(box, styled: true)
+                 let coord = tv.delegate as! SwashTextView.Coordinator
+                 coord.writingPartner.prewarmBandleaderIfNeeded(in: tv, coordinator: coord)
+                 let countOnAttach = prewarmStub.prewarmCount
+                 // Switching documents resets the session and pre-warms again
+                 coord.writingPartner.documentDidChange()
+                 coord.writingPartner.prewarmBandleaderIfNeeded(in: tv, coordinator: coord)
+                 let countAfterDocChange = prewarmStub.prewarmCount
+
+                 // When mode is .off or paused, prewarm stays silent
+                 defaults.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
+                 let offStub = StubWritingBandleader { _ in nil }
+                 WritingBandleaderFactory.overrideBandleader = offStub
+                 coord.writingPartner.resetBandleaderSession()
+                 coord.writingPartner.prewarmBandleaderIfNeeded(in: tv, coordinator: coord)
+                 let countWhenOff = offStub.prewarmCount
+
+                 defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+                 coord.writingPartner.setPaused(true)
+                 coord.writingPartner.prewarmBandleaderIfNeeded(in: tv, coordinator: coord)
+                 let countWhenPaused = offStub.prewarmCount
+
+                 WritingBandleaderFactory.overrideBandleader = nil
+                 coord.writingPartner.setPaused(false)
+                 log("writing-partner-prewarm", "attach + docChange + mode/.off/paused",
+                     "attach=\(countOnAttach) docChange=\(countAfterDocChange) off=\(countWhenOff) paused=\(countWhenPaused)",
+                     expect: "attach=1 docChange=2 off=0 paused=0")
+             }
+
+             // Broken & split list items (SWA-83):
+             // 1. Typing "1.First" or "1.\nFirst" waits while caret is in the block/pair, then tidies on leave
+             //    as one "Formatting" undo step and reverts cleanly from the Copyedit edit layer.
+             for styled in [true, false] {
+                 let mode = styled ? "styled" : "source"
+                 defaults.removeObject(forKey: WritingPartnerDefaults.stats)
+                 defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+                 let bMissing = TextBox(""); let tvMissing = makeEditor(bMissing, styled: styled)
+                 typeEach("1.First", into: tvMissing)
+                 log("writing-partner-broken-list-waits-\(mode)", "type 1.First", bMissing.text, expect: "1.First")
+                 typeEach("\n\n", into: tvMissing)
+                 waitForPartner(tvMissing)
+                 log("writing-partner-broken-list-tidies-\(mode)", "leave 1.First",
+                     "text=\(bMissing.text) undo=\(tvMissing.undoManager?.undoActionName ?? "")",
+                     expect: "text=1. First\n\n undo=Formatting")
+                 tvMissing.undoManager?.undo(); pump(0.3)
+                 log("writing-partner-broken-list-undo-\(mode)", "⌘Z", bMissing.text, expect: "1.First\n\n")
+
+                 defaults.removeObject(forKey: WritingPartnerDefaults.stats)
+                 let bDangling = TextBox(""); let tvDangling = makeEditor(bDangling, styled: styled)
+                 let coordDangling = tvDangling.delegate as! SwashTextView.Coordinator
+                 typeEach("1.\nFirst\n\nNext", into: tvDangling)
+                 let danglingLayer = coordDangling.writingPartner.layerEdits(in: tvDangling, coordinator: coordDangling)
+                 log("writing-partner-dangling-list-\(mode)", "1.\\nFirst\\n\\nNext",
+                     "text=\(bDangling.text) layers=\(danglingLayer.count)",
+                     expect: "text=1. First\n\nNext layers=1")
+                 if let firstId = danglingLayer.first?.id {
+                     _ = coordDangling.writingPartner.revertEdits(Set([firstId]), in: tvDangling, coordinator: coordDangling)
+                     pump(0.1)
+                     log("writing-partner-dangling-list-revert-\(mode)", "revert layer", bDangling.text, expect: "1.\nFirst\n\nNext")
+                 }
+             }
+
+             // 2. Pause-tier split-list suggestion shows "Fix list", accepts via Tab onto Copyedit layer,
+             //    and applies onto Ghostwrite layer in Ghostwrite mode.
+             do {
+                 let split = "1. First\n\nSecond\n\n3. Third"
+                 let fixed = "1. First\n2. Second\n3. Third"
+                 let makeSplitStub = {
+                     StubWritingBandleader { req in
+                         let suggestion = JazzTextSuggestion(
+                             id: "sug-split-list",
+                             kind: .list,
+                             range: JazzTextRange(start: 0, end: (req.paragraph as NSString).length),
+                             replacement: fixed,
+                             why: "Merge split list items"
+                         )
+                         return JazzTextLeadResponse(
+                             genre: .list,
+                             palette: [JazzTextVoice(voice: .punctuate, strength: 1.0)],
+                             suggestions: [suggestion],
+                             why: "Split ordered list"
+                         )
+                     }
+                 }
+
+                 defaults.removeObject(forKey: WritingPartnerDefaults.stats)
+                 defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+                 let boxCopy = TextBox(split)
+                 let tvCopy = makeEditor(boxCopy, styled: false)
+                 let coordCopy = tvCopy.delegate as! SwashTextView.Coordinator
+                 caretAfter("Third", in: tvCopy)
+                 let detCopy = WritingPauseDetector(pauseDelay: 0)
+                 detCopy.noteTyping(character: 0x0A, paragraph: split, range: NSRange(location: 0, length: (split as NSString).length),
+                                    caret: (split as NSString).length, enterEndedSentence: true)
+                 coordCopy.writingPartner.setBandleaderForTesting(makeSplitStub())
+                 coordCopy.writingPartner.setPauseDetectorForTesting(detCopy)
+                 coordCopy.writingPartner.triggerPauseCheckForTesting(in: tvCopy, coordinator: coordCopy)
+                 waitForPartner(tvCopy)
+                 let promptTitle = WritingPartnerOverlay.existing(in: tvCopy)?.suggestionPrompt?.currentTitle ?? ""
+                 tvCopy.doCommand(by: #selector(NSResponder.insertTab(_:)))
+                 waitForPartner(tvCopy)
+                 let copyLayer = coordCopy.writingPartner.layerEdits(in: tvCopy, coordinator: coordCopy).map(\.layer.rawValue).joined(separator: ",")
+                 log("writing-partner-split-list-copyedit", "Fix list + Tab",
+                     "title=\(promptTitle) text=\(boxCopy.text) layer=\(copyLayer)",
+                     expect: "title=Fix list text=\(fixed) layer=copyedit")
+                 tvCopy.undoManager?.undo(); pump(0.3)
+                 log("writing-partner-split-list-copyedit-undo", "⌘Z", boxCopy.text, expect: split)
+                 coordCopy.writingPartner.setBandleaderForTesting(nil)
+
+                 defaults.set(WritingPartnerMode.ghostwrite.rawValue, forKey: WritingPartnerDefaults.mode)
+                 let boxGhost = TextBox(split)
+                 let tvGhost = makeEditor(boxGhost, styled: false)
+                 let coordGhost = tvGhost.delegate as! SwashTextView.Coordinator
+                 caretAfter("Third", in: tvGhost)
+                 let detGhost = WritingPauseDetector(pauseDelay: 0)
+                 detGhost.noteTyping(character: 0x0A, paragraph: split, range: NSRange(location: 0, length: (split as NSString).length),
+                                     caret: (split as NSString).length, enterEndedSentence: true)
+                 coordGhost.writingPartner.setBandleaderForTesting(makeSplitStub())
+                 coordGhost.writingPartner.setPauseDetectorForTesting(detGhost)
+                 coordGhost.writingPartner.triggerPauseCheckForTesting(in: tvGhost, coordinator: coordGhost)
+                 waitForPartner(tvGhost)
+                 let ghostLayer = coordGhost.writingPartner.layerEdits(in: tvGhost, coordinator: coordGhost).map(\.layer.rawValue).joined(separator: ",")
+                 log("writing-partner-split-list-ghostwrite", "Ghostwrite auto-fix",
+                     "text=\(boxGhost.text) layer=\(ghostLayer)",
+                     expect: "text=\(fixed) layer=ghostwrite")
+                 if let hostGhost = MacWritingPartnerHost.host(for: tvGhost, coordinator: coordGhost) {
+                     _ = coordGhost.writingPartner.revertLayer(.ghostwrite, in: hostGhost)
+                 }
+                 pump(0.1)
+                 log("writing-partner-split-list-ghostwrite-revert", "revert Ghostwrite", boxGhost.text, expect: split)
+                 coordGhost.writingPartner.setBandleaderForTesting(nil)
+             }
+
              // Inline MCP Agent Presence & Bidirectional Cursor Remapping (#151)
              do {
                  defaults.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
@@ -1552,11 +1694,38 @@ struct InteractionRunner {
              log("find-replace-all-one-undo", original, "\(afterReplace == "One dog.\n\n| cat | B |\n|---|---|\n| 1 | 2 |\n\nTwo dog.\n\n![cat](cat.png)\n\nLast dog.") \(actionName) \(b.text == original)",
                  "Replace All leaves tables and images alone and one undo puts every match back",
                  expect: "true Replace All true") }
-        do { let b = TextBox("Intro.\n\n| cat | B |\n|---|---|\n| 1 | 2 |\n\n![cat photo](cat.png)\n\nEnd."); let tv = makeEditor(b)
+        do { let original = "Intro.\n\n| cat | B |\n|---|---|\n| 1 | 2 |\n\n![cat photo](cat.png)\n\nEnd."; let tv = makeEditor(TextBox(original))
              let counts = tv.textStorage.map { EditorFind.attachmentMatches(of: "cat", in: $0) }
              log("find-counts-attachment-matches", "", "tables=\(counts?.tables ?? -1) images=\(counts?.images ?? -1) visible=\(EditorFind.matches(of: "cat", in: tv.string as NSString).count)",
                  "matches inside the collapsed table and image are counted for the hint",
                  expect: "tables=1 images=2 visible=0") }
+
+        // SWA-82: Partner style settings section should not render the redundant treatment description footer
+        do {
+            let sectionHost = NSHostingView(rootView: Form { WritingPartnerStyleSection(level: .copyedit) }
+                .formStyle(.grouped)
+                .frame(width: 480))
+            sectionHost.layoutSubtreeIfNeeded()
+            let sectionHeight = sectionHost.fittingSize.height
+
+            let referenceHost = NSHostingView(rootView: Form {
+                Section {
+                    Picker("Partner style", selection: .constant(WritingPartnerDefaults.defaultStyle)) {
+                        Text("Default").tag(WritingPartnerDefaults.defaultStyle)
+                    }
+                    Color.clear.frame(height: 64)
+                }
+            }
+            .formStyle(.grouped)
+            .frame(width: 480))
+            referenceHost.layoutSubtreeIfNeeded()
+            let referenceHeight = referenceHost.fittingSize.height
+
+            let hasExtraFooterHeight = sectionHeight > referenceHeight + 8
+            log("partner-style-no-redundant-footer", "", "extraFooter=\(hasExtraFooterHeight)",
+                "Partner style section height (\(Int(sectionHeight))pt) matches footerless reference (\(Int(referenceHeight))pt)",
+                expect: "extraFooter=false")
+        }
 
         try? out.write(toFile: CommandLine.arguments[1], atomically: true, encoding: .utf8)
         print(out)
