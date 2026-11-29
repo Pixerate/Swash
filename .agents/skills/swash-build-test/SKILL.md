@@ -29,6 +29,7 @@ Check iOS changes on an iPhone, an iPad and an iPhone Duo (AGENTS.md). The Duo n
 - Closed, the toolbar is a vertical bar on the trailing edge; with the keyboard up it holds only Back and the overflow menu. Open is regular width: the outline split view, with Share in the title menu.
 - `SizeClassContinuityTests` and the iPhone 18 Pro Max (which changes size class when rotated) cover most fold behaviour without the Duo; the fold position, the Flair fold transition and the vertical bars still need the Duo.
 - A blank document screen at about 75% CPU is an update loop, not a slow start: check `top -pid` and `sample` (GOTCHAS #116). Focus Mode also hides the bar, so check `focusMode` in the app's preferences plist before calling a screen broken.
+- On a freshly booted simulator, Create Document can spin for 5–25 s and Browse can show "Folder is Empty" because of the system document browser, not Swash (GOTCHAS #127).
 
 The iOS build also compiles the `SwashStickers` iMessage extension, but embeds it only when `Packages/PixerateStickers` is the real Pixerate/stickers package; with the committed open-source stub, `Swash.app/PlugIns` must not contain `SwashStickers.appex` (GOTCHAS #73).
 
