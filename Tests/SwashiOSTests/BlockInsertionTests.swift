@@ -1,0 +1,195 @@
+//
+//  BlockInsertionTests.swift
+//  SwashiOSTests
+//
+//  Tests for Insert panel block templates, callout sub-options, image picker fallback,
+//  newline boundary padding, smart dash suppression, and atomic undo in Formatted and Source modes.
+//
+
+import SwiftUI
+import UIKit
+import XCTest
+import PixerateMarkdown
+@testable import Swash
+
+@MainActor
+final class BlockInsertionTests: XCTestCase {
+    private var harnesses: [EditorHarness] = []
+
+    override func tearDown() {
+        for harness in harnesses { harness.tearDown() }
+        harnesses.removeAll()
+        super.tearDown()
+    }
+
+    private func formattedEditor(_ markdown: String = "") throws -> EditorHarness {
+        let h = try EditorHarness(markdown)
+        harnesses.append(h)
+        return h
+    }
+
+    // MARK: - Template Engine
+
+    func testAllBlockTemplatesAndCaretPositions() {
+        let table = MarkdownEditingCommands.insertBlock(.table, text: "", at: 0)
+        XCTAssertEqual(table.text, "| Column 1 | Column 2 |\n| --- | --- |\n|  |  |")
+        XCTAssertEqual(table.selection.location, ("| Column 1 | Column 2 |\n| --- | --- |\n| " as NSString).length)
+        XCTAssertFalse(table.text.contains("\u{2014}"), "Table separator must use ASCII hyphens, never em dashes")
+
+        let code = MarkdownEditingCommands.insertBlock(.codeBlock, text: "", at: 0)
+        XCTAssertEqual(code.text, "```\n\n```")
+        XCTAssertEqual(code.selection.location, 4)
+
+        let math = MarkdownEditingCommands.insertBlock(.math, text: "", at: 0)
+        XCTAssertEqual(math.text, "$$\n\n$$")
+        XCTAssertEqual(math.selection.location, 3)
+
+        let mermaid = MarkdownEditingCommands.insertBlock(.mermaid, text: "", at: 0)
+        XCTAssertEqual(mermaid.text, "```mermaid\ngraph TD\n    \n```")
+        XCTAssertEqual(mermaid.selection.location, ("```mermaid\ngraph TD\n    " as NSString).length)
+
+        let imageTemplate = MarkdownEditingCommands.insertBlock(.image, text: "", at: 0)
+        XCTAssertEqual(imageTemplate.text, "![Image]()")
+        XCTAssertEqual(imageTemplate.selection.location, ("![Image](" as NSString).length)
+
+        let resolvedImage = MarkdownEditingCommands.insertBlock(.image, imageAlt: "Photo", imageURL: "assets/photo.png", text: "", at: 0)
+        XCTAssertEqual(resolvedImage.text, "![Photo](assets/photo.png)")
+        XCTAssertEqual(resolvedImage.selection.location, (resolvedImage.text as NSString).length)
+    }
+
+    func testCalloutAlertTypeTemplates() {
+        let expectedMarkers: [(AlertType, String)] = [
+            (.note, "NOTE"),
+            (.tip, "TIP"),
+            (.important, "IMPORTANT"),
+            (.warning, "WARNING"),
+            (.caution, "CAUTION"),
+        ]
+        for (alertType, marker) in expectedMarkers {
+            let edit = MarkdownEditingCommands.insertBlock(.callout, calloutType: alertType, text: "Intro\n\nOutro", at: 6)
+            XCTAssertEqual(edit.text, "Intro\n\n> [!\(marker)]\n> \n\nOutro")
+            XCTAssertEqual(edit.selection.location, ("Intro\n\n> [!\(marker)]\n> " as NSString).length)
+        }
+    }
+
+    func testNewlineBoundaryPaddingAndQuotePrefix() {
+        // Middle of a non-empty line: inserts blank line before and after
+        let mid = MarkdownEditingCommands.insertBlock(.math, text: "Alpha\nBeta", at: 2)
+        XCTAssertEqual(mid.text, "Alpha\n\n$$\n\n$$\n\nBeta")
+
+        // Existing blank line before and after: does not double blank lines
+        let padded = MarkdownEditingCommands.insertBlock(.codeBlock, text: "Alpha\n\n\n\nBeta", at: 7)
+        XCTAssertEqual(padded.text, "Alpha\n\n```\n\n```\n\nBeta")
+
+        // Inside a blockquote: preserves "> " prefix on every inserted line
+        let quoted = MarkdownEditingCommands.insertBlock(.callout, calloutType: .tip, text: "> ", at: 2)
+        XCTAssertEqual(quoted.text, "> > [!TIP]\n> > ")
+    }
+
+    // MARK: - Formatted Mode (StyledTextView)
+
+    func testFormattedModeInsertAndAtomicUndo() throws {
+        let e = try formattedEditor("Intro\n\nOutro")
+        _ = e.textView.becomeFirstResponder()
+        e.pump(0.05)
+
+        e.textView.targetedInsertLocation = 6
+        e.textView.handleInsertBlock(.table)
+        e.pumpForStyling()
+
+        XCTAssertEqual(e.text, "Intro\n\n| Column 1 | Column 2 |\n| --- | --- |\n|  |  |\n\nOutro")
+        XCTAssertFalse(e.text.contains("\u{2014}"))
+        XCTAssertTrue(e.textView.undoManager?.canUndo ?? false)
+
+        e.textView.undoManager?.undo()
+        e.pumpForStyling()
+        XCTAssertEqual(e.text, "Intro\n\nOutro")
+    }
+
+    func testFormattedModeCalloutSubOptionAndImageFallback() throws {
+        let e = try formattedEditor("")
+        _ = e.textView.becomeFirstResponder()
+        e.pump(0.05)
+
+        e.textView.handleInsertCallout(.warning)
+        e.pumpForStyling()
+        XCTAssertEqual(e.text, "> [!WARNING]\n> ")
+        XCTAssertEqual(e.textView.markdownSelection.location, ("> [!WARNING]\n> " as NSString).length)
+
+        e.textView.undoManager?.undo()
+        e.pumpForStyling()
+        XCTAssertEqual(e.text, "")
+
+        e.textView.presentsImagePickerOnInsert = false
+        e.textView.handleInsertBlock(.image)
+        e.pumpForStyling()
+        XCTAssertEqual(e.text, "![Image]()")
+        XCTAssertEqual(e.textView.markdownSelection.location, ("![Image](" as NSString).length)
+    }
+
+    // MARK: - Source Mode (SourceTextView / MarkdownEditingTextView)
+
+    func testSourceModeInsertSmartDashSuppressionAndAtomicUndo() throws {
+        var boxText = "Intro\n\nOutro"
+        let controller = IOSEditorController()
+        let binding = Binding(get: { boxText }, set: { boxText = $0 })
+        let host = UIHostingController(rootView: SourceTextView(text: binding, controller: controller))
+
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            throw XCTSkip("no window scene")
+        }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.rootViewController = host
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let textView = try XCTUnwrap(EditorHarness.find(MarkdownEditingTextView.self, in: host.view))
+        _ = textView.becomeFirstResponder()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        textView.selectedRange = NSRange(location: 6, length: 0)
+        textView.handleInsertBlock(.table)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        XCTAssertEqual(boxText, "Intro\n\n| Column 1 | Column 2 |\n| --- | --- |\n|  |  |\n\nOutro")
+        XCTAssertFalse(boxText.contains("\u{2014}"), "Source mode table insertion must not convert dashes to em dashes")
+
+        // Single atomic undo reverts the entire block
+        XCTAssertTrue(textView.undoManager?.canUndo ?? false)
+        textView.undoManager?.undo()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(boxText, "Intro\n\nOutro")
+
+        // Callout sub-option and image template in Source mode
+        textView.selectedRange = NSRange(location: 6, length: 0)
+        textView.handleInsertCallout(.caution)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(boxText, "Intro\n\n> [!CAUTION]\n> \n\nOutro")
+        textView.undoManager?.undo()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(boxText, "Intro\n\nOutro")
+    }
+
+    // MARK: - Image Asset Storage Helper
+
+    func testWriteImageDataCreatesUniqueAssetBesideDocument() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let docURL = tempDir.appendingPathComponent("Note.md")
+        let data = Data([0x89, 0x50, 0x4E, 0x47])
+
+        let first = try IOSImagePickerCoordinator.writeImageData(data, besides: docURL, name: "diagram", extension: "png")
+        let second = try IOSImagePickerCoordinator.writeImageData(data, besides: docURL, name: "diagram", extension: "png")
+
+        XCTAssertEqual(first.lastPathComponent, "diagram.png")
+        XCTAssertEqual(second.lastPathComponent, "diagram-2.png")
+        XCTAssertEqual(MarkdownImageSource.source(for: first, relativeTo: docURL), "assets/diagram.png")
+    }
+}
