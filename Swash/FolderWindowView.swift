@@ -168,7 +168,7 @@ private struct FolderBrowserView: View {
             ContentView(document: $workspace.document, fileURL: file, documentID: file, hostedOutline: outline)
                 .environment(\.noteLinkHandler, { [weak workspace] url in workspace?.openLink(url) ?? false })
                 .environment(\.textRevealRequest, workspace.revealRequest)
-                // Links in the split view's preview
+                // Links opened through SwiftUI's `openURL`
                 .environment(\.openURL, OpenURLAction { [weak workspace] url in
                     workspace?.openLink(url) == true ? .handled : .systemAction
                 })

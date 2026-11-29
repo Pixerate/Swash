@@ -118,6 +118,54 @@ final class SizeClassContinuityTests: XCTestCase {
         XCTAssertTrue(box?.document.text.contains("Typed. ") ?? false)
     }
 
+    /// An iPhone Duo folding with the Insert panel open: the same text view takes the keyboard
+    /// back with the panel still in its place (not the keyboard), aimed at the same line, and the
+    /// keyboard bar's + still highlighted. The format panel (Aa) comes through the same way.
+    func testKeyboardPanelsSurviveSizeClassChanges() throws {
+        let (host, original) = try hostDocument()
+        XCTAssertTrue(original.becomeFirstResponder())
+        original.selectedRange = NSRange(location: 40, length: 0)
+        pump()
+        original.toggleInsertPanel()
+        pump()
+        XCTAssertTrue(original.isShowingInsertPanel, "the Insert panel didn't open")
+        let target = original.targetedInsertLocation
+
+        for sizeClass in sizeClasses {
+            host.traitOverrides.horizontalSizeClass = sizeClass
+            pump(0.6)
+            let label = "at size class \(sizeClass.rawValue)"
+            let current = try XCTUnwrap(EditorHarness.find(MarkdownEditingTextView.self, in: host.view), "no editor \(label)")
+            XCTAssertTrue(current === original, "the editor's text view was rebuilt \(label)")
+            wait(until: { current.isFirstResponder && current.isShowingInsertPanel }, timeout: 3)
+            XCTAssertTrue(current.isFirstResponder, "focus lost \(label)")
+            XCTAssertTrue(current.isShowingInsertPanel, "the Insert panel closed \(label)")
+            XCTAssertEqual(current.targetedInsertLocation, target, "the Insert panel's target moved \(label)")
+            if let insertButton = current.insertButton {
+                XCTAssertTrue(insertButton.isSelected, "the + lost its highlight \(label)")
+            }
+        }
+
+        original.toggleFormatPanel()
+        pump()
+        XCTAssertTrue(original.isShowingFormatPanel, "the format panel didn't open")
+        for sizeClass in sizeClasses.reversed().map({ $0 == .regular ? UIUserInterfaceSizeClass.compact : .regular }) {
+            host.traitOverrides.horizontalSizeClass = sizeClass
+            pump(0.6)
+            let label = "at size class \(sizeClass.rawValue)"
+            wait(until: { original.isFirstResponder && original.isShowingFormatPanel }, timeout: 3)
+            XCTAssertTrue(original.isFirstResponder, "focus lost \(label)")
+            XCTAssertTrue(original.isShowingFormatPanel, "the format panel closed \(label)")
+            XCTAssertFalse(original.isShowingInsertPanel, "the Insert panel came back \(label)")
+        }
+
+        // Closing the keyboard on purpose still closes the panel: it doesn't come back next time
+        XCTAssertTrue(original.resignFirstResponder())
+        XCTAssertFalse(original.isShowingFormatPanel)
+        XCTAssertTrue(original.becomeFirstResponder())
+        XCTAssertFalse(original.isShowingFormatPanel, "the panel came back when editing started again")
+    }
+
     /// The character at the top of the visible text.
     private func topCharacter(of textView: UITextView) -> Int {
         let top = textView.contentOffset.y + textView.adjustedContentInset.top - textView.textContainerInset.top
