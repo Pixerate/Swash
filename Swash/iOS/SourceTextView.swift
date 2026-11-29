@@ -64,6 +64,9 @@ struct SourceTextView: UIViewRepresentable {
         controller.attach(textView)
         if context.coordinator.lastBaseURL != nil, context.coordinator.lastBaseURL != baseURL {
             context.coordinator.writingPartner.documentDidChange()
+            if textView.window != nil {
+                context.coordinator.writingPartner.prewarmBandleaderIfNeeded(in: context.coordinator.partnerHost)
+            }
         }
         context.coordinator.lastBaseURL = baseURL
         if textView.text != text {
@@ -148,6 +151,9 @@ struct SourceTextView: UIViewRepresentable {
             partnerHost = host
             textView.writingPartner = writingPartner
             textView.writingPartnerHost = host
+            if textView.window != nil {
+                writingPartner.prewarmBandleaderIfNeeded(in: host)
+            }
         }
 
         func textViewDidChange(_ textView: UITextView) {

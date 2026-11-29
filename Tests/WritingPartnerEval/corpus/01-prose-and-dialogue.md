@@ -12,4 +12,4 @@ I'd like to keep the local rules fast and predictable. I'll check the timing aga
 
 He said "done." Then he closed the laptop and walked out into the rain. See e.g. the earlier benchmark notes for the numbers, where the latency was 3.50 ms per keystroke. Wait... and then try typing a longer paragraph to see the sweep in action.
 
-Can we keep the rules simple while still catching everyday slips? I think we can, but we shouldn't pretend a tiny rule table will catch every nuance. It won't replace careful editing, and it has nothing but the best intentions when it stays conservative.
+Can we keep the rules simple while still catching everyday slips? I think we can, but we shouldn't pretend a tiny rule table will catch every nuance. It won't replace careful editing, and it has nothing but the best intentions when it stays conservative. Let's keep that balance in mind as the rule set grows.

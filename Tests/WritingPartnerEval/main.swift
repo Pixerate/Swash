@@ -215,6 +215,7 @@ enum Stripper {
             "i'd": "id",
             "i'll": "ill",
             "won't": "wont",
+            "let's": "lets",
         ]
         for (stripped, fixed) in TextMechanics.contractions {
             map[fixed.lowercased()] = stripped

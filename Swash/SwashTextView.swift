@@ -1176,7 +1176,11 @@ class SwashNSTextView: NSTextView {
         NotificationCenter.default.addObserver(self, selector: #selector(handleWindowUpdated), name: NSWindow.didBecomeKeyNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(handleFolderAccessGranted), name: FolderAccessManager.accessGrantedNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleFolderAccessGranted), name: WidgetTrustManager.trustDidChangeNotification, object: nil)
-        
+
+        if window.isKeyWindow, let coordinator = self.delegate as? SwashTextView.Coordinator {
+            coordinator.writingPartner.prewarmBandleaderIfNeeded(in: self, coordinator: coordinator)
+        }
+
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
             self?.handleWindowUpdated()
         }
@@ -1201,6 +1205,9 @@ class SwashNSTextView: NSTextView {
             MainActor.assumeIsolated { WritingPartnerActiveVoice.shared.documentFlavor = flavor }
         }
         guard let coordinator = self.delegate as? SwashTextView.Coordinator else { return }
+        if self.window?.isKeyWindow == true {
+            coordinator.writingPartner.prewarmBandleaderIfNeeded(in: self, coordinator: coordinator)
+        }
         let winURL = self.window?.representedURL ?? (self.window.flatMap { NSDocumentController.shared.document(for: $0)?.fileURL })
         if let docURL = winURL, coordinator.lastBaseURL != docURL {
             coordinator.lastBaseURL = docURL
@@ -1521,6 +1528,9 @@ struct SwashTextView: NSViewRepresentable {
         // (nil -> URL) is the same document and keeps it.
         if baseChanged && context.coordinator.lastBaseURL != nil {
             context.coordinator.writingPartner.documentDidChange()
+            if textView.window?.isKeyWindow == true {
+                context.coordinator.writingPartner.prewarmBandleaderIfNeeded(in: textView, coordinator: context.coordinator)
+            }
         }
         
         // Highlight if the text was updated, if style parameters changed, if baseURL updated, or on first run.
