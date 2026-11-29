@@ -386,8 +386,8 @@ struct InteractionRunner {
              tv.doCommand(by: #selector(NSResponder.insertNewline(_:))); pump(); tv.undoManager?.undo(); pump()
              log("enter-continuation-undo", "- a", b.text, expect: "- a") }
 
-        // 22. Split view: scrolling one pane scrolls the other directly, and a pane created later
-        //     (a view-mode switch) starts at the shared position
+        // 22. Scroll sync: registered scroll views follow each other directly, and one created later
+        //     (a view-mode switch between Formatted and Source) starts at the shared position
         do { let sync = ScrollSync()
              func pane() -> NSScrollView {
                  let sv = NSScrollView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
@@ -398,12 +398,12 @@ struct InteractionRunner {
                  }
                  sync.register(sv); return sv
              }
-             let editorPane = pane(), previewPane = pane(); pump()
+             let editorPane = pane(), otherPane = pane(); pump()
              editorPane.contentView.scroll(to: NSPoint(x: 0, y: 420)); editorPane.reflectScrolledClipView(editorPane.contentView)
-             let followed = previewPane.contentView.bounds.origin.y
+             let followed = otherPane.contentView.bounds.origin.y
              let laterPane = pane(); pump()
-             log("split-scroll-sync", "scroll editor to 420", "preview=\(Int(followed)) newPane=\(Int(laterPane.contentView.bounds.origin.y))",
-                 expect: "preview=420 newPane=420") }
+             log("scroll-sync", "scroll editor to 420", "other=\(Int(followed)) newPane=\(Int(laterPane.contentView.bounds.origin.y))",
+                 expect: "other=420 newPane=420") }
 
         // 23. Preview: a vertical gesture that starts over a table or code block scrolls the preview,
         //     a horizontal one stays with the nested view, and mouse wheels are routed per event
