@@ -21,6 +21,10 @@ import PixerateMarkdown
 @MainActor
 final class IOSEditorController {
     fileprivate(set) weak var textView: MarkdownEditingTextView?
+    /// Whether the document is being read or written, set by `IOSContentView`, which owns it (one
+    /// per document, above the retained editors, so it survives an iPhone Duo folding). The text
+    /// views ask it and move it into writing; nil only before the document screen first appears.
+    var activity: DocumentActivityModel?
     /// Called by the formatting bar, the edit menu and Tab handling; set by the hosting view.
     var onFormatCommand: ((FormatCommand) -> Void)?
     /// The document's flavour, so the edit menu checks commands against the right parse (Slack
@@ -449,6 +453,36 @@ class MarkdownEditingTextView: UITextView {
         replace(textRange, withText: replacement)
         undoManager?.setActionName(actionName)
         undoManager?.endUndoGrouping()
+    }
+
+    // MARK: Paste
+
+    override func paste(_ sender: Any?) {
+        performTrackedPaste { super.paste(sender) }
+    }
+
+    override func pasteAndMatchStyle(_ sender: Any?) {
+        performTrackedPaste { super.pasteAndMatchStyle(sender) }
+    }
+
+    /// UITextView's own paste reaches the delegate later, after `isPasting` would be reset, so
+    /// plain text is pasted here as one undo step; anything else goes to UIKit untracked. A
+    /// programmatic replace skips the delegate (GOTCHAS #68), so it's asked first, as the keyboard
+    /// does (GOTCHAS #131).
+    private func performTrackedPaste(_ body: () -> Void) {
+        guard let partner = writingPartner, writingPartnerHost != nil,
+              let text = UIPasteboard.general.string, !text.isEmpty, let range = selectedTextRange else {
+            body()
+            return
+        }
+        partner.isPasting = true
+        defer { partner.isPasting = false }
+        guard delegate?.textView?(self, shouldChangeTextIn: selectedRange, replacementText: text) ?? true else { return }
+        undoManager?.beginUndoGrouping()
+        replace(range, withText: text)
+        undoManager?.setActionName("Paste")
+        undoManager?.endUndoGrouping()
+        scrollRangeToVisible(selectedRange)
     }
 
     // MARK: Hardware keyboard
@@ -1011,16 +1045,12 @@ class MarkdownEditingTextView: UITextView {
         case insert(target: Int?)
     }
 
-    /// The panel that was showing when the text view last lost the keyboard, and when. Moving the
-    /// kept text view into a new host (an iPhone Duo folding or unfolding, GOTCHAS #115) takes the
-    /// keyboard away; `restoreFocusAfterMove` gives it back with this panel rather than the keyboard.
-    private var panelAtResign: (panel: KeyboardPanel?, time: Date)?
-
-    /// Whether a panel was showing at a resign under two seconds ago.
-    private var hasRecentPanelAtResign: Bool {
-        guard let saved = panelAtResign, saved.panel != nil else { return false }
-        return Date().timeIntervalSince(saved.time) < 2
-    }
+    /// The panel that was showing when the text view last lost the keyboard. Moving the kept text
+    /// view into a new host (an iPhone Duo folding or unfolding, GOTCHAS #115) takes the keyboard
+    /// away; `restoreFocusAfterMove` gives it back with this panel rather than the keyboard. It's
+    /// remembered until then or until editing starts anew (`becomeFirstResponder`), not for a fixed
+    /// time: on a busy device the restore can run seconds after the move (GOTCHAS #128).
+    private var panelAtResign: KeyboardPanel?
 
     /// The panel showing in place of the keyboard, if any.
     var shownKeyboardPanel: KeyboardPanel? {
@@ -1035,7 +1065,7 @@ class MarkdownEditingTextView: UITextView {
     @discardableResult
     func restoreFocusAfterMove() -> Bool {
         let saved = panelAtResign
-        let kept = hasRecentPanelAtResign ? saved?.panel : nil
+        let kept = saved
         panelAtResign = nil
         // The panel goes in before the keyboard comes up, so the keyboard doesn't flash in between
         switch kept {
@@ -1074,7 +1104,7 @@ class MarkdownEditingTextView: UITextView {
         if resigned {
             // A fold can resign twice (the move, then SwiftUI's viewWillDisappear on the old
             // host): the second finds the panel already gone and mustn't forget it
-            if panel != nil || !hasRecentPanelAtResign { panelAtResign = (panel, Date()) }
+            if let panel { panelAtResign = panel }
             if isShowingFormatPanel {
                 inputView = nil
                 formatPanelButton?.isSelected = false
