@@ -7,8 +7,7 @@
 //  unlocks the writing partner's server features (#61) with no Pixerate account required; signing
 //  in to a Pixerate account is optional and also unlocks Pro for people with Pixerate Pro or a
 //  complimentary grant (including in the direct-download Mac build). Every request to the server
-//  goes through `PixerateAccess.post`, which refuses before anything is sent unless Pro is
-//  unlocked (or being verified) and the feature that asks has been turned on.
+//  goes through `PixerateAccess.post`, which delegates gating (`401`/`402`/`429`) to `PixerateStore`.
 //
 
 import Foundation
@@ -22,23 +21,12 @@ import UIKit
 nonisolated enum PixerateDefaults {
     /// Overrides the server address (for a local Pixerate server). `PIXERATE_URL` in the
     /// environment wins over it.
-    static let baseURL = "pixerateBaseURL"
-    static let defaultBaseURL = URL(string: "https://pixerate.com")!
+    static let baseURL = PixerateServerDefaults.baseURLDefaultsKey
+    static let defaultBaseURL = PixerateServerDefaults.defaultBaseURL
 }
 
 /// Why `PixerateAccess.post` sent nothing, or what the server refused.
-nonisolated enum PixerateRefusal: Error, Equatable {
-    /// Neither an App Store customer session nor a signed-in Pixerate account is available.
-    case signedOut
-    /// The feature that asked is off.
-    case featureOff
-    /// Swash Pro is not unlocked. Nothing is sent until entitlements are refreshed or Pro is bought.
-    case subscriptionRequired
-    /// The server asked Swash to wait. Nothing is sent before this time.
-    case rateLimited(until: Date)
-    /// Any other failure, with the server's message when it gave one.
-    case failed(status: Int, message: String?)
-}
+typealias PixerateRefusal = PixerateRequestRefusal
 
 extension PixerateStore {
     static var shared: PixerateStore { PixerateAccess.shared.store }
@@ -55,7 +43,6 @@ final class PixerateAccess {
     ]
     nonisolated static let termsURL = URL(string: "https://pixerate.com/terms")!
     nonisolated static let privacyURL = URL(string: "https://pixerate.com/privacy")!
-    nonisolated static let manageSubscriptionsURL = URL(string: "https://apps.apple.com/account/subscriptions")!
     nonisolated static let manageAccountURL = URL(string: "https://pixerate.com/settings/account")!
     nonisolated static let deleteAccountURL = URL(string: "https://pixerate.com/settings/account/delete")!
 
@@ -87,26 +74,23 @@ final class PixerateAccess {
 
     /// Set after the server reports the customer or account needs Pro. Cleared by `refresh()` or a
     /// request that succeeds.
-    private(set) var needsSubscription = false
+    var needsSubscription: Bool { store.needsSubscription }
     /// Set after the server asks Swash to wait (HTTP 429).
-    private(set) var pausedUntil: Date?
+    var pausedUntil: Date? { store.pausedUntil }
 
     var isSignedOut: Bool {
         account.token == nil || !account.isAuthenticated
     }
 
     var isRateLimited: Bool {
-        guard let pausedUntil else { return false }
-        return now() < pausedUntil
+        store.isRateLimited
     }
 
     var fuelBalance: Int {
         account.fuelBalance
     }
 
-    @ObservationIgnored private let session: URLSession
     @ObservationIgnored private let now: @Sendable () -> Date
-    @ObservationIgnored private var hasLoadedEntitlements = false
 
     init(
         account: PixerateAccountClient,
@@ -120,12 +104,10 @@ final class PixerateAccess {
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.account = account
-        self.session = session
         self.isPreview = isPreview
         self.now = now
         if let store {
             self.store = store
-            self.hasLoadedEntitlements = isPreview || store.hasPro || !store.grants.isEmpty
         } else {
             let config = PixerateStoreConfiguration(
                 baseURL: account.baseURL,
@@ -153,13 +135,12 @@ final class PixerateAccess {
         environment: [String: String] = ProcessInfo.processInfo.environment,
         defaults: UserDefaults = .standard
     ) -> URL {
-        for candidate in [environment["PIXERATE_URL"], defaults.string(forKey: PixerateDefaults.baseURL)] {
-            if let candidate, let url = URL(string: candidate.trimmingCharacters(in: .whitespaces)),
-               let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http", url.host != nil {
-                return url
-            }
-        }
-        return PixerateDefaults.defaultBaseURL
+        PixerateStoreConfiguration.resolveBaseURL(
+            environment: environment,
+            defaults: defaults,
+            defaultsKey: PixerateDefaults.baseURL,
+            fallback: PixerateDefaults.defaultBaseURL
+        )
     }
 
     /// The app's instance. Debug builds accept `--demo-auth` (signed in to a fake server),
@@ -167,74 +148,30 @@ final class PixerateAccess {
     /// (signed out, no Pro).
     static func make(arguments: [String] = ProcessInfo.processInfo.arguments) -> PixerateAccess {
         #if DEBUG
-        if arguments.contains("--demo-auth") {
-            let config = URLSessionConfiguration.ephemeral
-            config.protocolClasses = [DemoPixerateURLProtocol.self]
-            let session = URLSession(configuration: config)
-            let account = PixerateAccountClient(
-                baseURL: PixerateDefaults.defaultBaseURL,
-                tokenStore: InMemoryTokenStore(token: "pix_live_demo_swash", selectedTeamId: "team_demo"),
-                session: session
-            )
-            let customerSession = PixerateCustomerSession(
-                token: "appstore_demo_auth",
-                expiresAt: nil,
-                customer: PixerateAppStoreCustomer(id: "cust_demo", supportId: "DEMO-SWSH", linkedUserId: "user_demo")
-            )
-            return PixerateAccess(
-                account: account,
-                session: session,
-                distributionMode: .fixed(.appStore),
-                storeKit: DemoStoreKitClient(),
-                sessionStore: InMemoryCustomerSessionStore(customerSession)
-            )
-        } else if arguments.contains("--demo-pro") {
-            let config = URLSessionConfiguration.ephemeral
-            config.protocolClasses = [DemoPixerateURLProtocol.self]
-            let session = URLSession(configuration: config)
-            let account = PixerateAccountClient(
-                baseURL: PixerateDefaults.defaultBaseURL,
-                tokenStore: InMemoryTokenStore(),
-                session: session
-            )
-            let customerSession = PixerateCustomerSession(
-                token: "appstore_demo_pro",
-                expiresAt: nil,
-                customer: PixerateAppStoreCustomer(id: "cust_demo_pro", supportId: "DEMO-SWSH")
-            )
-            let storeConfig = PixerateStoreConfiguration(
+        if let mode = PixerateDemoMode.parse(arguments: arguments) {
+            let config = PixerateStoreConfiguration(
                 baseURL: PixerateDefaults.defaultBaseURL,
                 productIds: proProductIds,
                 appEntitlement: PixerateEntitlement.swashPro,
-                bundleIdentifier: "com.pixerate.swash.demo-pro",
+                bundleIdentifier: mode == .pro ? "com.pixerate.swash.demo-pro" : "com.pixerate.swash.demo",
                 distributionMode: .fixed(.appStore)
             )
-            let store = PixerateStore(
-                configuration: storeConfig,
-                account: account,
-                storeKit: DemoStoreKitClient(hasActiveSubscription: true),
-                transport: URLSessionTransport(session: session),
-                sessionStore: InMemoryCustomerSessionStore(customerSession)
+            let demo = PixerateStore.demo(
+                mode,
+                configuration: config,
+                products: previewProducts,
+                supportId: "DEMO-SWSH"
             )
             let access = PixerateAccess(
-                account: account,
-                store: store,
-                session: session,
+                account: demo.account,
+                store: demo.store,
+                session: demo.session,
                 distributionMode: .fixed(.appStore)
             )
-            Task { await access.refresh() }
+            if mode == .pro {
+                Task { await access.refresh() }
+            }
             return access
-        } else if arguments.contains("--demo-unauth") {
-            let account = PixerateAccountClient(
-                baseURL: PixerateDefaults.defaultBaseURL,
-                tokenStore: InMemoryTokenStore()
-            )
-            return PixerateAccess(
-                account: account,
-                distributionMode: .fixed(.appStore),
-                storeKit: DemoStoreKitClient(),
-                sessionStore: InMemoryCustomerSessionStore()
-            )
         }
         #endif
         let url = baseURL()
@@ -250,9 +187,8 @@ final class PixerateAccess {
         if account.token != nil {
             await account.restoreSession()
         }
-        resetRefusals()
+        store.resetRefusals()
         await store.start()
-        hasLoadedEntitlements = true
     }
 
     /// Starts the shared store and refreshes entitlements at app launch.
@@ -272,9 +208,7 @@ final class PixerateAccess {
             presenter: presenter
         )
         if account.isAuthenticated {
-            resetRefusals()
             await store.accountDidChange()
-            hasLoadedEntitlements = true
         }
     }
 
@@ -285,14 +219,13 @@ final class PixerateAccess {
         if account.token != nil {
             await account.restoreSession()
         }
-        resetRefusals()
+        store.resetRefusals()
         await store.refreshEntitlements()
-        hasLoadedEntitlements = true
     }
 
     func signOut() {
         account.signOut()
-        resetRefusals()
+        store.resetRefusals()
         guard !isPreview else { return }
         Task {
             await store.accountDidChange()
@@ -301,7 +234,7 @@ final class PixerateAccess {
 
     func selectTeam(_ teamId: String) {
         account.selectTeam(teamId)
-        resetRefusals()
+        store.resetRefusals()
         guard !isPreview else { return }
         Task {
             await store.accountDidChange()
@@ -317,23 +250,11 @@ final class PixerateAccess {
         #endif
     }
 
-    private func resetRefusals() {
-        needsSubscription = false
-        pausedUntil = nil
-    }
-
     // MARK: Plan & Entitlements
 
     /// Clears any transient StoreKit / purchase error from the active store.
     func clearLastError() {
         store.lastError = nil
-    }
-
-    /// A cancelled request (`URLError.cancelled`, a cancelled task) reports just "cancelled". Only
-    /// that is hidden: a real message that mentions a cancelled subscription is still shown.
-    nonisolated static func isCancellationMessage(_ message: String) -> Bool {
-        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).lowercased()
-        return trimmed == "cancelled" || trimmed == "canceled"
     }
 
     /// Plans that never count as Pixerate Pro.
@@ -352,28 +273,10 @@ final class PixerateAccess {
         return nil
     }
 
-    private var hasActiveStoreGrant: Bool {
-        guard store.hasPro else { return false }
-        let current = now()
-        let relevant = store.grants.filter {
-            $0.entitlement == PixerateEntitlement.swashPro || $0.entitlement == PixerateEntitlement.pixeratePro
-        }
-        if !relevant.isEmpty, relevant.allSatisfy({ $0.expiresAt != nil && $0.expiresAt! <= current }) {
-            return false
-        }
-        if let team = account.activeTeam,
-           store.grants.isEmpty,
-           team.complimentary != nil,
-           Self.planSource(of: team, at: current) == nil {
-            return false
-        }
-        return true
-    }
-
     /// Whether Swash Pro is unlocked (via the App Store, Family Sharing, Pixerate Pro, or a
     /// complimentary grant).
     var isSubscribed: Bool {
-        hasActiveStoreGrant && !needsSubscription
+        store.hasActivePro
     }
 
     /// "Pro", "Pro (complimentary)" or "Basic".
@@ -397,60 +300,12 @@ final class PixerateAccess {
     /// pause tier passes a short one so a dropped connection falls back to the on-device partner
     /// at once rather than after a minute (#109).
     func post(path: String, body: Data, timeout: TimeInterval? = nil) async throws -> Data {
-        guard isFeatureEnabled() else { throw PixerateRefusal.featureOff }
-        guard (try? store.authorizedRequest(path: path, method: "POST", body: body)) != nil else {
-            throw PixerateRefusal.signedOut
-        }
-        if account.token != nil && !account.isAuthenticated {
-            await account.restoreSession()
-            if !account.isAuthenticated && store.customer == nil {
-                throw PixerateRefusal.signedOut
-            }
-        }
-        if !hasLoadedEntitlements {
-            await store.refreshEntitlements()
-            hasLoadedEntitlements = true
-        }
-        if !isSubscribed { throw PixerateRefusal.subscriptionRequired }
-        if let pausedUntil {
-            if now() < pausedUntil { throw PixerateRefusal.rateLimited(until: pausedUntil) }
-            self.pausedUntil = nil
-        }
-
-        var request: URLRequest
-        do {
-            request = try store.authorizedRequest(path: path, method: "POST", body: body)
-        } catch {
-            throw PixerateRefusal.signedOut
-        }
-        if let timeout { request.timeoutInterval = timeout }
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw PixerateRefusal.failed(status: 0, message: nil)
-        }
-        switch http.statusCode {
-        case 200..<300:
-            needsSubscription = false
-            return data
-        case 401:
-            // The key or customer session was rejected: sign out any stored account key.
-            account.signOut()
-            hasLoadedEntitlements = false
-            await store.accountDidChange()
-            throw PixerateRefusal.signedOut
-        case 402:
-            // `subscription_required`: the server's view of the entitlement wins until the next refresh.
-            needsSubscription = true
-            throw PixerateRefusal.subscriptionRequired
-        case 429:
-            let seconds = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init) ?? 30
-            let until = now().addingTimeInterval(max(1, seconds))
-            pausedUntil = until
-            throw PixerateRefusal.rateLimited(until: until)
-        default:
-            let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
-            throw PixerateRefusal.failed(status: http.statusCode, message: message)
-        }
+        try await store.post(
+            path: path,
+            body: body,
+            timeout: timeout,
+            isFeatureEnabled: isFeatureEnabled
+        )
     }
 
     // MARK: Previews
@@ -511,118 +366,3 @@ final class PixerateAccess {
         )
     ]
 }
-
-#if DEBUG
-/// Stubbed StoreKit client used by `--demo-auth`, `--demo-pro`, and `--demo-unauth`.
-private struct DemoStoreKitClient: PixerateStoreKitClient {
-    var hasActiveSubscription = false
-
-    func appTransactionJWS() async -> String? { "jws_demo_app_transaction" }
-
-    func products(for ids: [String]) async throws -> [PixerateStoreProduct] {
-        PixerateAccess.previewProducts.filter { ids.contains($0.id) }
-    }
-
-    func purchase(productId: String) async throws -> PixeratePurchaseOutcome {
-        .purchased(
-            PixerateStoreTransaction(
-                id: 1,
-                originalId: 1,
-                productId: productId,
-                jwsRepresentation: "jws_demo_purchase_\(productId)"
-            )
-        )
-    }
-
-    func sync() async throws {}
-
-    func currentEntitlements() async -> [PixerateStoreTransaction] {
-        guard hasActiveSubscription else { return [] }
-        return [
-            PixerateStoreTransaction(
-                id: 1,
-                originalId: 1,
-                productId: "com.pixerate.swash.pro.monthly",
-                jwsRepresentation: "jws_demo_active"
-            )
-        ]
-    }
-
-    func unfinishedTransactions() async -> [PixerateStoreTransaction] { [] }
-
-    func transactionUpdates() -> AsyncStream<PixerateStoreTransaction> {
-        AsyncStream { $0.finish() }
-    }
-}
-
-/// The fake server behind `--demo-auth` and `--demo-pro`.
-private final class DemoPixerateURLProtocol: URLProtocol {
-    override nonisolated class func canInit(with request: URLRequest) -> Bool { true }
-    override nonisolated class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override nonisolated func stopLoading() {}
-
-    override nonisolated func startLoading() {
-        let url = request.url ?? PixerateDefaults.defaultBaseURL
-        let authHeader = request.value(forHTTPHeaderField: "Authorization")
-        let customerHeader = request.value(forHTTPHeaderField: "X-Pixerate-App-Store-Customer")
-        let (status, body): (Int, String)
-        switch url.path {
-        case "/api/teams":
-            status = 200
-            body = """
-            {"user":{"id":"user_demo","email":"writer@example.com","displayName":"Demo Writer"},
-             "defaultTeamId":"team_demo",
-             "teams":[{"id":"team_demo","name":"Personal","ownerId":"user_demo","planId":"pro"},
-                      {"id":"team_studio","name":"Studio","ownerId":"user_other","planId":"free"}]}
-            """
-        case "/api/auth/app-store":
-            status = 200
-            body = """
-            {"token":"appstore_demo_pro","customer":{"id":"cust_demo_pro","supportId":"DEMO-SWSH"}}
-            """
-        case "/api/me/entitlements":
-            status = 200
-            if authHeader != nil {
-                body = """
-                {"entitlements":["pixerate_pro","swash_pro"],
-                 "grants":[{"entitlement":"pixerate_pro","source":"plan","via":"team","teamId":"team_demo"}],
-                 "supportId":"DEMO-SWSH",
-                 "customer":{"id":"cust_demo","supportId":"DEMO-SWSH","linkedUserId":"user_demo"},
-                 "user":{"id":"user_demo","email":"writer@example.com"}}
-                """
-            } else if customerHeader == "appstore_demo_pro" {
-                body = """
-                {"entitlements":["swash_pro"],
-                 "grants":[{"entitlement":"swash_pro","source":"app_store","via":"customer","productId":"com.pixerate.swash.pro.monthly","ownership":"PURCHASED"}],
-                 "supportId":"DEMO-SWSH",
-                 "customer":{"id":"cust_demo_pro","supportId":"DEMO-SWSH"}}
-                """
-            } else {
-                body = """
-                {"entitlements":[],"grants":[],"supportId":"DEMO-SWSH","customer":{"id":"cust_demo","supportId":"DEMO-SWSH"}}
-                """
-            }
-        case "/api/billing/apple/verify":
-            status = 200
-            body = """
-            {"entitlements":["swash_pro"],
-             "grants":[{"entitlement":"swash_pro","source":"app_store","via":"customer","productId":"com.pixerate.swash.pro.monthly","ownership":"PURCHASED"}],
-             "supportId":"DEMO-SWSH",
-             "customer":{"id":"cust_demo_pro","supportId":"DEMO-SWSH"}}
-            """
-        case "/api/app-store/link":
-            status = 200
-            body = """
-            {"customer":{"id":"cust_demo_pro","supportId":"DEMO-SWSH","linkedUserId":"user_demo"}}
-            """
-        default:
-            status = 404
-            body = #"{"error":"Not in the demo server."}"#
-        }
-        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(body.utf8))
-        client?.urlProtocolDidFinishLoading(self)
-    }
-}
-#endif
