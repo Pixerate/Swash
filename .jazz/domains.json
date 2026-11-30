@@ -21,6 +21,7 @@
         "Swash/MarkdownFlavor.swift",
         "Swash/SlackMarkdown.swift",
         "Swash/ContentView.swift",
+        "Swash/DocumentToolbar.swift",
         "Swash/iOS/MarkdownEditingTextView.swift",
         "Swash/iOS/StyledTextView.swift",
         "Swash/iOS/StyledLayoutManager.swift",

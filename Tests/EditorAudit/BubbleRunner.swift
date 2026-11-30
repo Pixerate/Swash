@@ -170,6 +170,61 @@ struct BubbleRunner {
             out += "\n"
             win.orderOut(nil)
         }
+        // Toolbar customization and reading-mode Find verification
+        do {
+            let box = DocBox(SwashDocument(text: "# Title\n\nFind this target word in reading mode.\n"))
+            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
+                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+            win.contentView = NSHostingView(rootView: Root(box: box))
+            win.makeKeyAndOrderFront(nil)
+            pump(0.6)
+            if let toolbar = win.toolbar {
+                let defaultIDs = Set(toolbar.items.map(\.itemIdentifier.rawValue))
+                let allowedIDs = Set((toolbar.delegate?.toolbarAllowedItemIdentifiers?(toolbar) ?? []).map(\.rawValue))
+                let expectedOptInIDs = [
+                    "viewMode", "focusMode", "typewriterScrolling", "distractionFree", "writingPartnerEdits",
+                    "find", "findAndReplace", "bold", "italic", "link", "heading",
+                    "insertTable", "insertImage", "insertCallout", "insertCodeBlock", "insertFootnote", "insertTableOfContents",
+                    "exportPDF", "exportHTML", "print", "copyRichText", "copyHTML",
+                    "statistics", "markdownFlavor"
+                ]
+                for id in expectedOptInIDs {
+                    if !allowedIDs.contains(id) {
+                        failures.append("toolbar: missing allowedItemIdentifier '\(id)'")
+                    }
+                    if defaultIDs.contains(id) {
+                        failures.append("toolbar: opt-in item '\(id)' should not be in default toolbar items")
+                    }
+                }
+                if !defaultIDs.contains("outline") || !defaultIDs.contains("share") {
+                    failures.append("toolbar: default items missing outline or share (\(defaultIDs))")
+                }
+            } else {
+                failures.append("toolbar: win.toolbar is nil")
+            }
+
+            // Verify Find opens from a read-only text view when window is first responder
+            func findAnyTextView(in v: NSView) -> SwashNSTextView? {
+                if let tv = v as? SwashNSTextView { return tv }
+                for s in v.subviews { if let f = findAnyTextView(in: s) { return f } }
+                return nil
+            }
+            if let tv = findAnyTextView(in: win.contentView!) {
+                tv.isEditable = false
+                win.makeFirstResponder(win)
+                pump(0.1)
+                let controller = SwashEditorController()
+                controller.textView = tv
+                controller.presentFind(showingReplace: false)
+                pump(0.2)
+                if tv.enclosingScrollView?.isFindBarVisible != true {
+                    failures.append("toolbar-find: expected find bar visible in reading mode")
+                }
+            } else {
+                failures.append("toolbar-find: SwashNSTextView not found")
+            }
+            win.orderOut(nil)
+        }
         try? out.write(to: outDir.appendingPathComponent("bubble.md"), atomically: true, encoding: .utf8)
         print(out)
         print(failures.isEmpty ? "BUBBLE: all expectations passed" : "BUBBLE FAILURES:\n" + failures.joined(separator: "\n"))

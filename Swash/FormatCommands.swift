@@ -83,6 +83,9 @@ extension FocusedValues {
 /// The Format menu; shortcuts mirror the editor's key handling (both come from FormatManifest).
 struct FormatMenuCommands: Commands {
     @FocusedValue(\.formatCommandHandler) private var handler
+    #if os(macOS)
+    @FocusedValue(\.documentCommandHandler) private var documentHandler
+    #endif
     @FocusedValue(\.markdownFlavorSelection) private var flavorSelection
     
     var body: some Commands {
@@ -105,6 +108,8 @@ struct FormatMenuCommands: Commands {
             }
             .disabled(handler == nil)
             Divider()
+            Button("Insert Image…") { documentHandler?(.insertImage) }
+                .disabled(handler == nil || flavorSelection?.current == .slack)
             Button("Insert Footnote") { handler?(.footnote) }
                 .disabled(handler == nil)
             Picker("Markdown Flavor", selection: Binding(

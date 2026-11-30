@@ -304,6 +304,20 @@ enum FolderRunner {
         // Top-level rows: the Projects folder (collapsed) and the three top-level notes
         let rows = folderWindow.contentView.flatMap(findTable(in:))?.numberOfRows ?? 0
         check("the sidebar lists the tree", rows >= 4, "\(rows) rows")
+        if let toolbar = folderWindow.toolbar {
+            let allowed = Set((toolbar.delegate?.toolbarAllowedItemIdentifiers?(toolbar) ?? []).map(\.rawValue))
+            check("folder toolbar allows statistics and find", allowed.contains("statistics") && allowed.contains("find"))
+            toolbar.insertItem(withItemIdentifier: NSToolbarItem.Identifier("statistics"), at: 0)
+            toolbar.insertItem(withItemIdentifier: NSToolbarItem.Identifier("find"), at: 0)
+            pump(0.2)
+            // Switch selection in the sidebar to verify documentID change doesn't break customized toolbar
+            if let table = folderWindow.contentView.flatMap(findTable(in:)), table.numberOfRows > 1 {
+                let nextRow = table.selectedRow == 0 ? 1 : 0
+                table.selectRowIndexes(IndexSet(integer: nextRow), byExtendingSelection: false)
+                pump(0.5)
+            }
+            check("customized toolbar survives switching files", folderWindow.toolbar?.items.contains { $0.itemIdentifier.rawValue == "statistics" } == true)
+        }
         try? fm.createDirectory(at: outDir, withIntermediateDirectories: true)
         snapshot(folderWindow, outDir.appendingPathComponent("folder-window.png"))
         print("Folder window snapshot: \(outDir.appendingPathComponent("folder-window.png").path)")

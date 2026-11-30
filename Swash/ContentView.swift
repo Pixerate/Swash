@@ -230,7 +230,8 @@ struct ContentView: View {
 
     /// The outline and document layout with the toolbar.
     private var layoutWithToolbar: some View {
-        Group {
+        let canWriteInToolbar = isEditable && activity.isWriting && !distractionFree
+        return Group {
             if hostedOutline != nil {
                 documentPane
             } else {
@@ -296,6 +297,33 @@ struct ContentView: View {
                 }
                 .help("Share raw Markdown text with other apps")
             }
+
+            DocumentCustomizableToolbarContent(
+                focusMode: $focusMode,
+                typewriterScrolling: $typewriterScrolling,
+                isEditable: isEditable,
+                canEdit: canWriteInToolbar,
+                distractionFree: distractionFree,
+                flavor: document.flavor,
+                statistics: statistics,
+                selectionStatistics: selectionStatistics,
+                onToggleDistractionFree: { toggleDistractionFree() },
+                onShowPartnerEdits: { showPartnerEdits = true },
+                onFind: { showingReplace in
+                    if showingReplace {
+                        guard activity.enterWriting(.command) else { return }
+                    }
+                    editor.presentFind(showingReplace: showingReplace)
+                },
+                onFormat: { handleFormatCommand($0) },
+                onInsertImage: { chooseImageToInsert() },
+                onExportPDF: { exportAction(.pdf) },
+                onExportHTML: { exportAction(.html) },
+                onPrint: { exportAction(.print) },
+                onCopyRichText: { exportAction(.richText) },
+                onCopyHTML: { exportAction(.htmlText) },
+                onSelectFlavor: { requestFlavorChange(to: $0) }
+            )
         }
     }
 
@@ -348,14 +376,14 @@ struct ContentView: View {
         actions.onToggleDistractionFree = { toggleDistractionFree() }
         actions.onExport = { exportAction($0) }
         return withSelectionTracking
-        .focusedSceneValue(\.formatCommandHandler, actions.formatCommand)
+        .focusedSceneValue(\.formatCommandHandler, isEditable ? actions.formatCommand : nil)
         .modifier(exportAndWritingCommands)
         .focusedSceneValue(\.documentCommandHandler, actions.documentCommand)
         .focusedSceneValue(\.documentFileURL, effectiveBaseURL)
         .focusedSceneValue(\.outlineVisibility, hostedOutline == nil ? $showOutline : nil)
         .focusedSceneValue(\.pixieVisibility, Self.pixieInspector == nil ? nil : $showPixie)
         .focusedSceneValue(\.viewModeSelection, ViewModeSelection(current: viewMode, select: actions.selectViewMode))
-        .focusedSceneValue(\.markdownFlavorSelection, MarkdownFlavorSelection(current: document.flavor, select: actions.selectFlavor))
+        .focusedSceneValue(\.markdownFlavorSelection, isEditable ? MarkdownFlavorSelection(current: document.flavor, select: actions.selectFlavor) : nil)
         .focusedSceneValue(\.documentActivity, activity.activity)
     }
 
@@ -1141,6 +1169,7 @@ struct ContentView: View {
     
     /// Handles shortcuts and Format menu items using the live editor selection (carets included).
     private func handleFormatCommand(_ command: FormatCommand) {
+        guard activity.enterWriting(.command) else { return }
         if command == .tableOfContents {
             insertTableOfContents()
             return
@@ -1280,6 +1309,40 @@ struct ContentView: View {
         }
     }
 
+    /// Presents an open panel to choose image file(s) and inserts them at the live selection.
+    private func chooseImageToInsert() {
+        guard isEditable, document.flavor != .slack else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.prompt = "Insert"
+        panel.message = "Choose an image to insert"
+        panel.directoryURL = effectiveBaseURL?.deletingLastPathComponent()
+        let respond: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, !panel.urls.isEmpty else { return }
+            guard activity.enterWriting(.command) else { return }
+            let items = panel.urls.map(ImageInsertion.Item.file)
+            if let textView = editor.textView, let coordinator = editor.coordinator {
+                ImageInsertion.insert(items, documentURL: effectiveBaseURL, in: textView) { markdown in
+                    coordinator.insertMarkdown(markdown, in: textView, actionName: items.count == 1 ? "Add Image" : "Add Images")
+                }
+            } else if let markdown = try? ImageInsertion.markdown(for: items, documentURL: effectiveBaseURL) {
+                let ns = document.text as NSString
+                let selection = editor.currentRawSelection ?? selectedRange ?? NSRange(location: ns.length, length: 0)
+                let safeRange = NSMaxRange(selection) <= ns.length ? selection : NSRange(location: ns.length, length: 0)
+                let updated = ns.replacingCharacters(in: safeRange, with: markdown)
+                let caret = NSRange(location: safeRange.location + (markdown as NSString).length, length: 0)
+                commitEdit(updated, selection: caret, actionName: items.count == 1 ? "Add Image" : "Add Images")
+            }
+        }
+        if let window {
+            panel.beginSheetModal(for: window, completionHandler: respond)
+        } else {
+            respond(panel.runModal())
+        }
+    }
+
     
     /// Format ▸ Markdown Flavor: asks whether to rewrite the text so its formatting carries over,
     /// or keep the raw text and read it with the new flavor's rules.
@@ -1317,6 +1380,9 @@ struct ContentView: View {
     /// Switches the flavor (and optionally rewrites the text) as a single undoable step. The text edit
     /// goes through the live text view's undo; the flavor is restored by an action in the same group.
     private func changeFlavor(to newFlavor: MarkdownFlavor, convertedText: String?) {
+        if convertedText != nil {
+            guard activity.enterWriting(.command) else { return }
+        }
         let undoManager = editor.textView?.undoManager ?? window?.undoManager
         let actionName = convertedText == nil ? "Change Markdown Flavor" : "Convert to \(newFlavor.displayName)"
         undoManager?.beginUndoGrouping()
@@ -1947,6 +2013,8 @@ struct ContentView: View {
             if !editor.stepPartnerMarks(by: -1) { NSSound.beep() }
         case .showPartnerEdits:
             showPartnerEdits = true
+        case .insertImage:
+            chooseImageToInsert()
         }
     }
     

@@ -16,6 +16,7 @@ enum DocumentCommand {
     case acceptSuggestion, dismissSuggestion, togglePartnerPause
     case reviewPartnerMarks, nextPartnerMark, previousPartnerMark
     case showPartnerEdits
+    case insertImage
 }
 
 /// The focused document's handler for its menu commands; a struct for the same reason as
@@ -99,6 +100,7 @@ struct DocumentMenuCommands: Commands {
     @FocusedValue(\.outlineVisibility) private var showOutline
     @FocusedValue(\.pixieVisibility) private var showPixie
     @FocusedValue(\.partnerPaused) private var partnerPaused
+    @AppStorage("statusStatistic") private var statistic: StatusStatistic = .words
 
     var body: some Commands {
         CommandGroup(after: .undoRedo) {
@@ -198,6 +200,11 @@ struct DocumentMenuCommands: Commands {
             Button(showPixie?.wrappedValue == true ? "Hide Pixie" : "Show Pixie") { showPixie?.wrappedValue.toggle() }
                 .keyboardShortcut("i", modifiers: [.command, .option])
                 .disabled(showPixie == nil)
+            Picker("Statistic", selection: $statistic) {
+                ForEach(StatusStatistic.allCases) { item in
+                    Text(item.menuTitle).tag(item)
+                }
+            }
             Divider()
         }
     }
