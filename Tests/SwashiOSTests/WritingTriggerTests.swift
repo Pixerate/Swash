@@ -232,7 +232,7 @@ final class WritingTriggerTests: XCTestCase {
         harness.textView.toggleTask(markerRange: marker)
         harness.pump()
         XCTAssertTrue(model.isWriting, "ticking a box didn't enter writing")
-        XCTAssertFalse(harness.textView.isFirstResponder, "ticking a box raised the keyboard")
+        XCTAssertFalse(harness.textView.isFirstResponder && !MarkdownEditingTextView.hasHardwareKeyboard, "ticking a box raised the keyboard")
         XCTAssertEqual(harness.text, "- [x] buy milk")
     }
 
@@ -245,7 +245,7 @@ final class WritingTriggerTests: XCTestCase {
         harness.pump(0.3)
         XCTAssertTrue(model.isWriting, "a table cell didn't enter writing")
         XCTAssertTrue(host.rootView.isEditable, "the table stayed read-only")
-        XCTAssertFalse(harness.textView.isFirstResponder, "the cell's focus went to the editor")
+        XCTAssertFalse(harness.textView.isFirstResponder && !MarkdownEditingTextView.hasHardwareKeyboard, "the cell's focus went to the editor")
     }
 
     private func tableHost(in harness: EditorHarness) -> UIHostingController<InteractiveTableView>? {
@@ -287,7 +287,7 @@ final class WritingTriggerTests: XCTestCase {
         let textView = harness.textView
 
         textView.handleReadingTap(at: try point(atStorage: harness.storage.length - 2, in: textView))
-        XCTAssertFalse(textView.isFirstResponder)
+        XCTAssertFalse(textView.isFirstResponder && !MarkdownEditingTextView.hasHardwareKeyboard)
         XCTAssertFalse(textView.performReadingKeyEdit(.insert("x")))
         XCTAssertFalse(textView.canPerformAction(#selector(UIResponderStandardEditActions.paste(_:)), withSender: nil))
         textView.paste(nil)

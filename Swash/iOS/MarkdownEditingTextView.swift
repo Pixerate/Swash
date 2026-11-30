@@ -1047,10 +1047,13 @@ class MarkdownEditingTextView: UITextView {
     /// While reading with a hardware keyboard, the read-only editor is first responder (it shows
     /// no caret or keyboard: GOTCHAS #132), so its keys reach `pressesBegan`. Without a hardware
     /// keyboard there are no keys to take, and it isn't.
+    /// Whether a hardware keyboard is connected (in the simulator, when the Mac's keyboard is).
+    static var hasHardwareKeyboard: Bool { GCKeyboard.coalesced != nil }
+
     func claimHardwareKeysWhileReading() {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.isReading, let window = self.window, !self.isFirstResponder,
-                  GCKeyboard.coalesced != nil, window.firstResponderView == nil else { return }
+                  Self.hasHardwareKeyboard, window.firstResponderView == nil else { return }
             self.becomeFirstResponder()
         }
     }
