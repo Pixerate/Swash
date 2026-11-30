@@ -295,11 +295,46 @@ enum FolderRunner {
         // Wait for the recreated file to be rescanned into workspace.files
         wait(4) { workspace.files.contains(externallyRenamedURL) }
         check("recreated file appears in file list", workspace.files.contains(externallyRenamedURL))
+        check("recreatedFile is set after external removal with unsaved edits", workspace.recreatedFile == externallyRenamedURL)
 
-        // External removal without unsaved edits cleanly clears selection and transitions to another file
+        // Subsequent edits and normal save on the same file preserve recreatedFile
+        workspace.document.text = "# Preserved Edits\nContinued typing.\n"
+        check("subsequent save on recreated file succeeds", workspace.save())
+        check("recreatedFile persists across subsequent saves", workspace.recreatedFile == externallyRenamedURL)
+
+        // Dismissing the banner clears recreatedFile
+        workspace.dismissRecreatedFileBanner()
+        check("dismissRecreatedFileBanner clears recreatedFile", workspace.recreatedFile == nil)
+
+        // Switching files clears recreatedFile
+        workspace.document.text = "# Preserved Edits\nSecond recreation.\n"
         try! fm.removeItem(at: externallyRenamedURL)
-        wait(4) { workspace.selectedFile != externallyRenamedURL }
-        check("external removal without unsaved edits transitions selection", workspace.selectedFile != nil && workspace.selectedFile != externallyRenamedURL)
+        wait(4) { fm.fileExists(atPath: externallyRenamedURL.path) }
+        wait(4) { workspace.files.contains(externallyRenamedURL) }
+        check("recreatedFile is set on second recreation", workspace.recreatedFile == externallyRenamedURL)
+        workspace.select(welcome)
+        check("switching files clears recreatedFile", workspace.recreatedFile == nil)
+
+        // External rename with unsaved edits does not set recreatedFile
+        workspace.select(externallyRenamedURL)
+        wait { workspace.selectedFile == externallyRenamedURL }
+        workspace.document.text = "# Renamed with unsaved edits\n"
+        let renamedAgainURL = root.appendingPathComponent("RenamedAgain.md")
+        try! fm.moveItem(at: externallyRenamedURL, to: renamedAgainURL)
+        wait(4) { workspace.selectedFile == renamedAgainURL }
+        wait(4) { !workspace.hasUnsavedChanges }
+        check("external rename with unsaved edits does not set recreatedFile", workspace.recreatedFile == nil)
+
+        // External removal without unsaved edits clears recreatedFile and transitions selection
+        workspace.document.text = "# Recreated before clean delete\n"
+        try! fm.removeItem(at: renamedAgainURL)
+        wait(4) { fm.fileExists(atPath: renamedAgainURL.path) }
+        wait(4) { workspace.files.contains(renamedAgainURL) }
+        check("recreatedFile is set before clean external delete", workspace.recreatedFile == renamedAgainURL)
+        try! fm.removeItem(at: renamedAgainURL)
+        wait(4) { workspace.selectedFile != renamedAgainURL }
+        check("external removal without unsaved edits clears recreatedFile", workspace.recreatedFile == nil)
+        check("external removal without unsaved edits transitions selection", workspace.selectedFile != nil && workspace.selectedFile != renamedAgainURL)
 
         // Restore Added.md so subsequent sidebar test finds 3 top-level notes + Projects folder
         write("Added.md", "# Added elsewhere\n")
@@ -359,6 +394,39 @@ enum FolderRunner {
         snapshot(folderWindow, outDir.appendingPathComponent("folder-window.png"))
         print("Folder window snapshot: \(outDir.appendingPathComponent("folder-window.png").path)")
         folderWindow.orderOut(nil)
+
+        // MARK: RecreatedFileBanner inline presentation (non-modal)
+        let bannerBox = DocBox(SwashDocument(text: welcomeText))
+        let plainWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 500), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        plainWindow.contentView = NSHostingView(
+            rootView: ContentView(
+                document: Binding(get: { bannerBox.doc }, set: { bannerBox.doc = $0 }),
+                fileURL: welcome,
+                documentID: welcome
+            )
+        )
+        plainWindow.makeKeyAndOrderFront(nil)
+        pump(0.6)
+        let plainEditorHeight = findTextView(in: plainWindow.contentView!)?.enclosingScrollView?.frame.height ?? 0
+        plainWindow.orderOut(nil)
+
+        let bannerWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 500), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        bannerWindow.contentView = NSHostingView(
+            rootView: ContentView(
+                document: Binding(get: { bannerBox.doc }, set: { bannerBox.doc = $0 }),
+                fileURL: welcome,
+                documentID: welcome,
+                recreatedFileURL: welcome,
+                onDismissRecreatedFile: {}
+            )
+        )
+        bannerWindow.makeKeyAndOrderFront(nil)
+        pump(0.6)
+        let bannerEditorHeight = findTextView(in: bannerWindow.contentView!)?.enclosingScrollView?.frame.height ?? 0
+        check("RecreatedFileBanner mounts inline without a modal alert",
+              bannerWindow.attachedSheet == nil && NSApp.modalWindow == nil && bannerEditorHeight > 0 && plainEditorHeight > bannerEditorHeight,
+              "plain=\(plainEditorHeight) banner=\(bannerEditorHeight)")
+        bannerWindow.orderOut(nil)
 
         try? fm.removeItem(at: root)
         print(failures == 0 ? "FOLDER: all checks passed" : "FOLDER: \(failures) failure(s)")

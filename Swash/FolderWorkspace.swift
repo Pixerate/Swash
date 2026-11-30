@@ -67,6 +67,8 @@ final class FolderWorkspace: ObservableObject {
     @Published var shouldPresentSaveFailureAlert = false
     /// Active file conflict when the file on disk changed while unsaved edits exist in memory.
     @Published private(set) var activeConflict: FileConflict?
+    /// Set when an open file with unsaved edits was deleted externally and recreated on disk.
+    @Published private(set) var recreatedFile: URL?
 
     /// Full-text search results for `searchQuery`.
     @Published private(set) var searchResults: [FolderSearchMatch] = []
@@ -146,6 +148,7 @@ final class FolderWorkspace: ObservableObject {
             revealRequest = range.map { TextRevealRequest(fileURL: url, range: $0) }
             selectedFile = url
             selectedResourceIdentifier = Self.resourceIdentifier(for: url)
+            recreatedFile = nil
             document = SwashDocument(text: text)
             return true
         } catch {
@@ -207,6 +210,7 @@ final class FolderWorkspace: ObservableObject {
         if let selected = selectedFile, let moved = FolderScanner.relocate(selected, from: url, to: destination) {
             selectedFile = moved
             selectedResourceIdentifier = Self.resourceIdentifier(for: moved)
+            recreatedFile = nil
         }
         reloadFiles()
         return destination
@@ -256,6 +260,7 @@ final class FolderWorkspace: ObservableObject {
         }
 
         let text = document.text
+        let existedOnDisk = FileManager.default.fileExists(atPath: url.path)
         do {
             try text.write(to: url, atomically: true, encoding: .utf8)
             savedText = text
@@ -264,6 +269,9 @@ final class FolderWorkspace: ObservableObject {
             selectedResourceIdentifier = Self.resourceIdentifier(for: url)
             saveFailure = nil
             shouldPresentSaveFailureAlert = false
+            if !existedOnDisk {
+                recreatedFile = url
+            }
             return true
         } catch {
             recordSaveFailure(error, for: url, prompting: prompting)
@@ -327,6 +335,10 @@ final class FolderWorkspace: ObservableObject {
         return url
     }
 
+    func dismissRecreatedFileBanner() {
+        recreatedFile = nil
+    }
+
     private func scheduleSave() {
         pendingSave?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.save(prompting: false) }
@@ -345,6 +357,7 @@ final class FolderWorkspace: ObservableObject {
         shouldPresentSaveFailureAlert = false
         dismissedConflictDiskText = nil
         activeConflict = nil
+        recreatedFile = nil
         revealRequest = nil
         document = SwashDocument()
     }
@@ -392,6 +405,9 @@ final class FolderWorkspace: ObservableObject {
         if let renamed {
             selectedFile = renamed
             selectedResourceIdentifier = Self.resourceIdentifier(for: renamed)
+            if recreatedFile == selected {
+                recreatedFile = renamed
+            }
             if !hasUnsavedChanges {
                 if let text = try? Self.read(renamed), text != savedText {
                     savedText = text

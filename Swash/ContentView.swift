@@ -69,6 +69,9 @@ struct ContentView: View {
     /// False for documents SwiftUI opened read-only (a locked file, a version being browsed).
     /// Agent tools then only read (#49).
     var isEditable: Bool = true
+    /// Set by `FolderWorkspace` when an open file was deleted externally and recreated on disk.
+    var recreatedFileURL: URL? = nil
+    var onDismissRecreatedFile: (() -> Void)? = nil
     
     @State private var viewMode: ViewMode = .preview
     /// Matches the find bar can't show in Formatted (in tables and images), or that Replace All
@@ -464,6 +467,11 @@ struct ContentView: View {
             }
             if conflictCount > 0 {
                 ConflictBanner(count: conflictCount) { showConflictSheet = true }
+            }
+            if let recreatedFileURL, !distractionFree {
+                RecreatedFileBanner(fileName: recreatedFileURL.lastPathComponent) {
+                    onDismissRecreatedFile?()
+                }
             }
             if let folderURL = unreadableFolderURL, !distractionFree {
                 folderAccessBanner(for: folderURL)
