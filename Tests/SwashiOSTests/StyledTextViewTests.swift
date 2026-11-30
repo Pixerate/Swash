@@ -439,6 +439,196 @@ final class StyledTextViewTests: XCTestCase {
         XCTAssertEqual(panel.groups.last?.map(\.command), [.bulletList, .numberedList, .taskList, .quote, .codeBlock])
     }
 
+    func testListIndentationStateEvaluate() {
+        func state(in text: String, after anchor: String) -> ListIndentationState {
+            let ns = text as NSString
+            let range = ns.range(of: anchor)
+            precondition(range.location != NSNotFound, "missing anchor: \(anchor)")
+            return ListIndentationState.evaluate(text: text, selection: NSRange(location: NSMaxRange(range), length: 0))
+        }
+
+        XCTAssertEqual(state(in: "Plain paragraph", after: "Plain"), .none, "plain paragraph")
+        XCTAssertEqual(state(in: "# Heading", after: "Heading"), .none, "heading")
+        XCTAssertEqual(state(in: "```\n- item\n```", after: "- it"), .none, "fenced code block")
+        XCTAssertEqual(
+            state(in: "- First", after: "- First"),
+            ListIndentationState(isInListItem: true, canIndent: false, canOutdent: false),
+            "first top-level item"
+        )
+        XCTAssertEqual(
+            state(in: "- First\n- Second", after: "- Second"),
+            ListIndentationState(isInListItem: true, canIndent: true, canOutdent: false),
+            "sibling bullet item"
+        )
+        XCTAssertEqual(
+            state(in: "- First\n  - Nested", after: "- Nested"),
+            ListIndentationState(isInListItem: true, canIndent: false, canOutdent: true),
+            "nested bullet item"
+        )
+        XCTAssertEqual(
+            state(in: "- First\n  - Child\n  - Sibling", after: "- Sibling"),
+            ListIndentationState(isInListItem: true, canIndent: true, canOutdent: true),
+            "nested sibling bullet item"
+        )
+        XCTAssertEqual(
+            state(in: "- First\n- ", after: "\n- "),
+            ListIndentationState(isInListItem: true, canIndent: true, canOutdent: false),
+            "empty bullet item"
+        )
+        XCTAssertEqual(
+            state(in: "1. First\n2. ", after: "2. "),
+            ListIndentationState(isInListItem: true, canIndent: true, canOutdent: false),
+            "empty numbered item"
+        )
+        XCTAssertEqual(
+            state(in: "- [ ] First\n- [ ] ", after: "\n- [ ] "),
+            ListIndentationState(isInListItem: true, canIndent: true, canOutdent: false),
+            "empty task item"
+        )
+        XCTAssertEqual(
+            state(in: "> - First\n> - Second", after: "> - Second"),
+            ListIndentationState(isInListItem: true, canIndent: true, canOutdent: false),
+            "quoted list item"
+        )
+    }
+
+    func testFormatPanelListIndentationInStyledTextView() throws {
+        let suiteName = "SwashFormatPanelIndentStyledTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let initial = "| A | B |\n|---|---|\n| 1 | 2 |\n\nParagraph\n\n1. First\n2. Second"
+        let e = try editor(initial)
+        e.textView.recentFormats = RecentFormatCommands(defaults: defaults)
+        let initialRecents = e.textView.recentFormats.commands
+
+        // Open FormatPanel on a plain paragraph
+        e.caret(after: "Paragraph")
+        e.textView.toggleFormatPanel()
+        let panel = try XCTUnwrap(e.textView.inputView as? FormatPanelInputView)
+        XCTAssertEqual(panel.rootView.listIndentation, .none)
+
+        // Move caret into the second numbered list item (after the collapsed table attachment)
+        e.caret(after: "2. Second")
+        e.textView.delegate?.textViewDidChangeSelection?(e.textView)
+        XCTAssertEqual(
+            panel.rootView.listIndentation,
+            ListIndentationState(isInListItem: true, canIndent: true, canOutdent: false)
+        )
+
+        // Indent via FormatPanel keeps panel open, renumbers nested item, and registers "Indent" undo
+        panel.rootView.indent()
+        e.pumpUntilStyled()
+        XCTAssertTrue(e.textView.isShowingFormatPanel)
+        XCTAssertTrue(e.text.contains("1. First\n   1. Second"))
+        XCTAssertEqual(
+            panel.rootView.listIndentation,
+            ListIndentationState(isInListItem: true, canIndent: false, canOutdent: true)
+        )
+        XCTAssertEqual(e.textView.recentFormats.commands, initialRecents, "indenting does not pollute RecentFormatCommands")
+
+        let undoManager = try XCTUnwrap(e.textView.undoManager)
+        XCTAssertEqual(undoManager.undoActionName, "Indent")
+
+        // Outdent via FormatPanel restores sibling item and registers "Outdent" undo
+        panel.rootView.outdent()
+        e.pumpUntilStyled()
+        XCTAssertTrue(e.textView.isShowingFormatPanel)
+        XCTAssertEqual(e.text, initial)
+        XCTAssertEqual(
+            panel.rootView.listIndentation,
+            ListIndentationState(isInListItem: true, canIndent: true, canOutdent: false)
+        )
+        XCTAssertEqual(undoManager.undoActionName, "Outdent")
+
+        undoManager.undo()
+        e.pumpUntilStyled()
+        XCTAssertTrue(e.text.contains("1. First\n   1. Second"))
+        undoManager.undo()
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, initial)
+
+        // Toggling a paragraph into a Bullet List from FormatPanel enables list indentation row immediately
+        e.caret(after: "Paragraph")
+        e.textView.delegate?.textViewDidChangeSelection?(e.textView)
+        XCTAssertEqual(panel.rootView.listIndentation, .none)
+        panel.rootView.apply(.bulletList)
+        e.pumpUntilStyled()
+        XCTAssertTrue(panel.rootView.listIndentation.isInListItem)
+    }
+
+    func testFormatPanelListIndentationInSourceTextView() throws {
+        let initial = "- First\n- Second"
+        let box = EditorHarness.TextBox(initial)
+        let controller = IOSEditorController()
+        let binding = Binding(get: { box.text }, set: { box.text = $0 })
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let host = UIHostingController(rootView: SourceTextView(text: binding, controller: controller))
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.rootViewController = host
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+
+        let sourceTextView = try XCTUnwrap(EditorHarness.find(MarkdownEditingTextView.self, in: host.view))
+        _ = sourceTextView.becomeFirstResponder()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        // Caret on first item: indent/outdent disabled; hardware Tab does not push an empty undo group
+        let firstEnd = (initial as NSString).range(of: "- First")
+        sourceTextView.selectedRange = NSRange(location: NSMaxRange(firstEnd), length: 0)
+        sourceTextView.toggleFormatPanel()
+        let panel = try XCTUnwrap(sourceTextView.inputView as? FormatPanelInputView)
+        XCTAssertEqual(
+            panel.rootView.listIndentation,
+            ListIndentationState(isInListItem: true, canIndent: false, canOutdent: false)
+        )
+
+        let undoManager = try XCTUnwrap(sourceTextView.undoManager)
+        XCTAssertFalse(undoManager.canUndo)
+        sourceTextView.perform(NSSelectorFromString("indentLine"))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertFalse(undoManager.canUndo, "Tab on un-indentable first item must not push a no-op undo group")
+
+        // Move caret to second item: live update enables Indent
+        let secondEnd = (initial as NSString).range(of: "- Second")
+        sourceTextView.selectedRange = NSRange(location: NSMaxRange(secondEnd), length: 0)
+        sourceTextView.delegate?.textViewDidChangeSelection?(sourceTextView)
+        XCTAssertEqual(
+            panel.rootView.listIndentation,
+            ListIndentationState(isInListItem: true, canIndent: true, canOutdent: false)
+        )
+
+        panel.rootView.indent()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(sourceTextView.isShowingFormatPanel)
+        XCTAssertEqual(box.text, "- First\n  - Second")
+        XCTAssertEqual(
+            panel.rootView.listIndentation,
+            ListIndentationState(isInListItem: true, canIndent: false, canOutdent: true)
+        )
+        XCTAssertEqual(undoManager.undoActionName, "Indent")
+
+        panel.rootView.outdent()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(sourceTextView.isShowingFormatPanel)
+        XCTAssertEqual(box.text, initial)
+        XCTAssertEqual(
+            panel.rootView.listIndentation,
+            ListIndentationState(isInListItem: true, canIndent: true, canOutdent: false)
+        )
+        XCTAssertEqual(undoManager.undoActionName, "Outdent")
+
+        undoManager.undo()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(box.text, "- First\n  - Second")
+    }
+
     // MARK: "/" block menu
 
     private func blockMenuButtons(in e: EditorHarness) -> [String: UIButton] {
