@@ -112,9 +112,10 @@ final class DocumentActivityStore {
     private var key: URL?
     private var model: DocumentActivityModel?
 
-    func model(for key: URL?, canWrite: Bool) -> DocumentActivityModel {
+    /// `startingIn` is what a new model starts in; nil for `DocumentActivityModel.openingActivity`.
+    func model(for key: URL?, canWrite: Bool, startingIn activity: DocumentActivity? = nil) -> DocumentActivityModel {
         if let model, key == self.key, model.canWrite == canWrite { return model }
-        let model = DocumentActivityModel(canWrite: canWrite, startingIn: DocumentActivityModel.openingActivity)
+        let model = DocumentActivityModel(canWrite: canWrite, startingIn: activity ?? DocumentActivityModel.openingActivity)
         self.key = key
         self.model = model
         return model
