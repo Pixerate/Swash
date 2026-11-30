@@ -15,6 +15,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     let servicesProvider = ServicesProvider()
     
     func applicationDidFinishLaunching(_ notification: Notification) {
+        ApplicationIcon.install()
         WritingPartnerDefaults.migrateExistingInstall()
         NSApp.servicesProvider = servicesProvider
         // `-appearance light|dark` on the command line fixes the app's appearance for one launch
@@ -99,6 +100,7 @@ struct SwashApp: App {
     @AppStorage("showMenuBarExtra") private var showMenuBarExtra = false
 
     init() {
+        ApplicationIcon.install(updateDockIcon: false)
         // Pixie's chat in document windows (View › Show Pixie), in builds that have her: the
         // open-source build's `SwashPixie` is a stub (docs/RELEASING.md).
         if SwashPixie.isAvailable {
