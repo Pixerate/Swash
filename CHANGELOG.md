@@ -1,5 +1,12 @@
 # swash
 
+## 1.57.5
+
+### Patch Changes
+
+- e16acfb: Docs: reading shows no spelling or grammar underlines, from the system or the writing partner; they appear when a document enters writing (docs/READING_AND_WRITING.md, principle 2, and the plan's section 2, built in PR 9).
+- cba2ca7: Marketing site: describe the writing partner as it works today (Off, Copyedit and Ghostwrite modes, suggestions to review, grammar and curly quotes shipped, what Swash Pro sends), and list folder windows, find and replace, the menu bar Quick Note, copy as rich text, the original Markdown flavour and the `list_genui_blocks` agent tool.
+
 ## 1.57.4
 
 ### Patch Changes
