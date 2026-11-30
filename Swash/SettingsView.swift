@@ -7,6 +7,7 @@
 import SwiftUI
 import MacAppKitExtras
 import PixerateCore
+import PixerateCoreUI
 import PixerateStore
 
 struct SettingsView: View {
@@ -477,88 +478,12 @@ private struct WritingPartnerSettingsView: View {
 
 /// Hosts a local Streamable HTTP MCP server so AI agents can read and edit open documents.
 private struct AgentSettingsView: View {
-    @AppStorage(AgentBridgeDefaults.enabled) private var enabled = false
-    @AppStorage(AgentBridgeDefaults.port) private var port = Int(AgentBridgeDefaults.defaultPort)
-    @AppStorage(AgentBridgeDefaults.token) private var token = ""
-    @State private var copiedConfig = false
-    private let bridge = AgentBridge.shared
-
-    private var statusText: String {
-        guard enabled else { return "Off" }
-        switch bridge.status {
-        case .stopped:
-            return "Stopped"
-        case .starting:
-            return "Starting…"
-        case .listening(let port):
-            let docs = bridge.documentCount
-            if docs == 0 {
-                return "Listening on \(MCPHTTP.endpointURL(port: port))"
-            }
-            return "Listening on \(MCPHTTP.endpointURL(port: port)) (\(docs) \(docs == 1 ? "document" : "documents"))"
-        case .failed(let message):
-            return "Failed: \(message)"
-        }
-    }
-
-    private var statusColor: Color {
-        guard enabled else { return .secondary }
-        switch bridge.status {
-        case .listening: return .green
-        case .starting: return .orange
-        case .failed: return .red
-        case .stopped: return .secondary
-        }
-    }
-
     var body: some View {
         Form {
-            Section {
-                Toggle("Let agents connect to Swash", isOn: $enabled)
-                    .onChange(of: enabled) { bridge.settingsChanged() }
-                LabeledContent("Status") {
-                    Label(statusText, systemImage: "circle.fill")
-                        .labelStyle(.titleAndIcon)
-                        .foregroundStyle(statusColor)
-                        .textSelection(.enabled)
-                }
-            } header: {
-                Text("MCP Server")
-            } footer: {
-                Text("Swash runs a local Streamable HTTP MCP server on this Mac. Agents such as Antigravity, Claude Code, and Cursor connect directly to read and edit open documents. Every change can be undone.")
-                    .settingsFooterStyle()
-            }
-
-            Section {
-                TextField("Port", value: $port, format: .number.grouping(.never))
-                    .onSubmit { bridge.settingsChanged() }
-                if !MCPHTTP.validPorts.contains(port) {
-                    // String(…) so the numbers aren't localised with grouping separators ("4,477").
-                    Text("Use a port from \(String(MCPHTTP.validPorts.lowerBound)) to \(String(MCPHTTP.validPorts.upperBound)). Swash listens on \(String(bridge.port)) until then.")
-                        .foregroundStyle(.red)
-                        .settingsFooterStyle()
-                }
-                SecureField("Token (optional)", text: $token)
-                    .onSubmit { bridge.settingsChanged() }
-                LabeledContent("Client Setup") {
-                    HStack {
-                        Button(copiedConfig ? "Copied" : "Copy MCP Config") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(bridge.mcpConfigSnippet(), forType: .string)
-                            copiedConfig = true
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                                copiedConfig = false
-                            }
-                        }
-                        if enabled {
-                            Button("Restart") { bridge.restartServer() }
-                        }
-                    }
-                }
-            } footer: {
-                Text("Add the copied mcpServers entry to your MCP client's configuration. Leave Token blank for local-only access without a bearer token.")
-                    .settingsFooterStyle()
-            }
+            MCPAgentServerSettingsSections(
+                bridge: AgentBridge.shared.mcp,
+                serverFooter: "Swash runs a local Streamable HTTP MCP server on this Mac. Agents such as Antigravity, Claude Code, and Cursor connect directly to read and edit open documents. Every change can be undone."
+            )
         }
         .formStyle(.grouped)
         .scrollDisabled(true)
