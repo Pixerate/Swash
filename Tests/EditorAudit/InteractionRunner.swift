@@ -1294,6 +1294,47 @@ struct InteractionRunner {
                  coord3.writingPartner.setBandleaderForTesting(nil)
              }
 
+             // Proper capitals (#266): typing tier + ⌘Z learning, pause-tier proper noun marks & repeated-lowercase suppression
+             do {
+                 defaults.removeObject(forKey: WritingPartnerDefaults.stats)
+                 defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+                 WritingPartnerDefaults.setIntroShown(true, defaults)
+
+                 let box = TextBox("")
+                 let tv = makeEditor(box, styled: true)
+                 typeEach("meet on monday ", into: tv)
+                 log("writing-partner-proper-capitals-typing", "type 'meet on monday '", box.text, expect: "Meet on Monday ")
+                 tv.undoManager?.undo(); pump(0.3); waitForPartner(tv)
+                 let statsAfterUndo = WritingPartnerStats.load(defaults)
+                 log("writing-partner-proper-capitals-undo", "⌘Z", "text=\(box.text) weight=\(statsAfterUndo.weight(.properCapitals))",
+                     expect: "text=Meet on monday  weight=0.5")
+
+                 let boxPause = TextBox("I visited paris yesterday.")
+                 let tvPause = makeEditor(boxPause, styled: true)
+                 let coordPause = tvPause.delegate as! SwashTextView.Coordinator
+                 coordPause.writingPartner.properCapitalsNameTaggerForTesting = { text in
+                     let ns = text as NSString
+                     let r = ns.range(of: "paris")
+                     return r.location == NSNotFound ? [] : [(r, .placeName)]
+                 }
+                 caretAfter("I visited paris yesterday.", in: tvPause)
+                 let detPause = WritingPauseDetector(pauseDelay: 0)
+                 detPause.noteTyping(character: 0x2E, paragraph: boxPause.text, range: NSRange(location: 0, length: (boxPause.text as NSString).length), caret: (boxPause.text as NSString).length, enterEndedSentence: false)
+                 coordPause.writingPartner.setPauseDetectorForTesting(detPause)
+                 coordPause.writingPartner.triggerPauseCheckForTesting(in: tvPause, coordinator: coordPause)
+                 pump(0.1)
+                 log("writing-partner-proper-capitals-pause-mark", "pause on 'paris'",
+                     coordPause.writingPartner.marks.map(\.original).joined(separator: ","),
+                     expect: "paris")
+
+                 // Typing 'paris' lowercase a second time clears its mark automatically
+                 typeEach(" Love paris ", into: tvPause)
+                 log("writing-partner-proper-capitals-repeated-clears-mark", "type second 'paris'",
+                     "marks=\(coordPause.writingPartner.marks.map(\.original).joined(separator: ","))",
+                     expect: "marks=")
+                 defaults.removeObject(forKey: WritingPartnerDefaults.stats)
+             }
+
              // Pre-warm LanguageModelSession on key-window attach & activation (SWA-43)
              do {
                  defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)

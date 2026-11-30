@@ -2324,6 +2324,151 @@ do {
     check(titleCaseResults.automatic.isEmpty && titleCaseResults.suggestions.isEmpty,
           "Title-cased 'Check Results' is excluded as a title")
 }
+// MARK: - Proper Capitals: Days, Months, Languages and Names (#266)
+do {
+    // Unambiguous days, months, languages/nationalities, plurals and possessives
+    expect("meet on monday ", "Meet on Monday ")
+    expect("on mondays we sync ", "On Mondays we sync ")
+    expect("monday's notes ", "Monday's notes ")
+    expect("monday's notes ", "Monday’s notes ", isActive: { $0 == .properCapitals || $0 == .curlyQuotes || $0 == .sentenceCase })
+    expect("in january and december ", "In January and December ")
+    expect("she speaks english, french and japanese ", "She speaks English, French and Japanese ")
+    expect("put some english on it ", "Put some english on it ")
+
+    // Ambiguous words: calendar/language/country vs common words
+    expect("see you in may ", "See you in May ")
+    expect("born on 15th of may ", "Born on 15th of May ")
+    expect("scheduled for may 2026 ", "Scheduled for May 2026 ")
+    expect("from april and may ", "From April and May ")
+    expect("between may and june ", "Between May and June ")
+    expect("logging in may fail ", "Logging in may fail ")
+    expect("we may go later ", "We may go later ")
+    expect("come what may ", "Come what may ")
+
+    expect("starting in march ", "Starting in March ")
+    expect("due march 15 ", "Due March 15 ")
+    expect("from february and march ", "From February and March ")
+    expect("a long march ", "A long march ")
+    expect("they march on ", "They march on ")
+    expect("we will march ", "We will march ")
+
+    expect("back in august ", "Back in August ")
+    expect("on august 12 ", "On August 12 ")
+    expect("an august gathering ", "An august gathering ")
+    expect("his august presence ", "His august presence ")
+
+    expect("they speak polish ", "They speak Polish ")
+    expect("written in polish ", "Written in Polish ")
+    expect("the polish language ", "The Polish language ")
+    expect("bought nail polish ", "Bought nail polish ")
+    expect("polish the table ", "Polish the table ")
+    expect("covered in polish ", "Covered in polish ")
+
+    expect("traveling in china ", "Traveling in China ")
+    expect("japan and china ", "Japan and China ")
+    expect("fine bone china ", "Fine bone china ")
+    expect("a china cup ", "A china cup ")
+    expect("pieces of china ", "Pieces of china ")
+
+    expect("speaks danish ", "Speaks Danish ")
+    expect("a cheese danish ", "A cheese danish ")
+    expect("speaks mandarin ", "Speaks Mandarin ")
+    expect("a mandarin orange ", "A mandarin orange ")
+
+    // Per-language rules & Simulator emptyTagger safety
+    expect("am montag im januar ist das wetter kalt ", "Am Montag im Januar ist das wetter kalt ", isActive: { $0 == .properCapitals || $0 == .sentenceCase })
+    expect("am 5. august treffen wir uns ", "Am 5. August treffen wir uns ", isActive: { $0 == .properCapitals || $0 == .sentenceCase })
+    expect("ik spreek nederlands en engels ", "Ik spreek Nederlands en Engels ")
+    expect("op maandag in januari ", "Op maandag in januari ")
+    expect("le lundi en janvier ", "Le lundi en janvier ")
+    expect("el lunes en enero ", "El lunes en enero ")
+    expect("see you in may ", "See you in May ", tagger: emptyTagger)
+    expect("logging in may fail ", "Logging in may fail ", tagger: emptyTagger)
+    expect("polish the table ", "Polish the table ", tagger: emptyTagger)
+
+    // Protected contexts: Slack, code, math, HTML, tables, front matter, link URLs, domains, repeated lowercase
+    expect("meet on monday ", "meet on monday ", flavor: .slack)
+    expect("use `monday` ", "Use `monday` ")
+    expect("math $monday$ ", "Math $monday$ ")
+    expect("see [monday](https://example.com/monday) ", "See [Monday](https://example.com/monday) ")
+    expect("visit monday.com ", "Visit monday.com ")
+    expect("see monday ", "monday was busy. See monday ", after: "monday was busy. ")
+    expect("write ", "---\ntitle: monday\n---\n\nWrite ", after: "---\ntitle: monday\n---\n\n")
+
+    // Pause-tier proper nouns via deterministic mock name-tagger
+    let mockTagger: ProperCapitals.NameTagger = { text in
+        let ns = text as NSString
+        var out: [(NSRange, NLTag?)] = []
+        for (word, tag) in [("paris", NLTag.placeName), ("google", NLTag.organizationName), ("sarah", NLTag.personalName), ("new york", NLTag.placeName), ("china", NLTag.placeName), ("apple", NLTag.organizationName)] {
+            var search = 0
+            while search < ns.length {
+                let r = ns.range(of: word, options: [], range: NSRange(location: search, length: ns.length - search))
+                if r.location == NSNotFound { break }
+                out.append((r, tag))
+                search = NSMaxRange(r)
+            }
+        }
+        return out
+    }
+
+    let docText = "I met sarah in paris and visited new york for google."
+    let pauseEdits = ProperCapitals.pauseEdits(
+        paragraph: docText,
+        paragraphRange: NSRange(location: 0, length: (docText as NSString).length),
+        documentText: docText,
+        caret: (docText as NSString).length,
+        flavor: .github,
+        mode: .copyedit,
+        nameTagger: mockTagger
+    )
+    check(pauseEdits.map(\.original) == ["sarah", "paris", "new york", "google"], "Pause tier detects lowercase proper nouns")
+    check(pauseEdits.map(\.replacement) == ["Sarah", "Paris", "New York", "Google"], "Pause tier title-cases proper nouns")
+    check(pauseEdits.allSatisfy { $0.rules == [.properCapitals] && ($0.confidence ?? 1) < GrammarVoice.autoConfidenceThreshold }, "Pause tier emits low-confidence .properCapitals marks")
+
+    // Repeated lowercase, domain tokens, and food/material homographs are skipped
+    let repeatedDoc = "google is fast. I use google every day. Also fine china and ate an apple."
+    let repeatedEdits = ProperCapitals.pauseEdits(
+        paragraph: repeatedDoc,
+        paragraphRange: NSRange(location: 0, length: (repeatedDoc as NSString).length),
+        documentText: repeatedDoc,
+        caret: (repeatedDoc as NSString).length,
+        flavor: .github,
+        mode: .copyedit,
+        nameTagger: mockTagger
+    )
+    check(repeatedEdits.isEmpty, "Pause tier skips repeated lowercase words and material/food homographs")
+
+    // Slack profile disables properCapitals pause edits
+    let slackEdits = ProperCapitals.pauseEdits(
+        paragraph: docText,
+        paragraphRange: NSRange(location: 0, length: (docText as NSString).length),
+        documentText: docText,
+        caret: (docText as NSString).length,
+        flavor: .slack,
+        mode: .copyedit,
+        nameTagger: mockTagger
+    )
+    check(slackEdits.isEmpty, "Pause tier skips Slack flavor")
+
+    // NLTagger smoke test on macOS
+    let nlText = "I flew to paris to meet sarah."
+    let nlEdits = ProperCapitals.pauseEdits(
+        paragraph: nlText,
+        paragraphRange: NSRange(location: 0, length: (nlText as NSString).length),
+        documentText: nlText,
+        caret: (nlText as NSString).length,
+        flavor: .github,
+        mode: .copyedit
+    )
+    check(nlEdits.contains { $0.original == "paris" && $0.replacement == "Paris" } || nlEdits.contains { $0.original == "sarah" && $0.replacement == "Sarah" }, "macOS NLTagger detects lowercase proper nouns")
+
+    // Learning from undo disables .properCapitals after two undos in a row
+    var learnedStats = WritingPartnerStats()
+    check(learnedStats.isActive(.properCapitals), "properCapitals starts active")
+    learnedStats.undone(.properCapitals)
+    learnedStats.undone(.properCapitals)
+    check(!learnedStats.isActive(.properCapitals), "Two undos disable properCapitals")
+}
 
 runFormattingTests()
 

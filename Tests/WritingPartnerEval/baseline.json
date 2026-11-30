@@ -2,16 +2,16 @@
   "documents" : [
     {
       "caretWordEdits" : 0,
-      "f1" : 0.9859,
+      "f1" : 0.9841,
       "flavor" : "GitHub",
       "missed" : 1,
       "name" : "01-prose-and-dialogue.md",
-      "netScore" : 0.9859,
-      "precision" : 0.9859,
+      "netScore" : 0.9841,
+      "precision" : 0.9841,
       "protectedChanges" : 0,
-      "recall" : 0.9859,
-      "restored" : 70,
-      "stripped" : 71,
+      "recall" : 0.9841,
+      "restored" : 62,
+      "stripped" : 63,
       "wrongChanges" : 1
     },
     {
@@ -52,8 +52,8 @@
       "precision" : 1,
       "protectedChanges" : 0,
       "recall" : 1,
-      "restored" : 32,
-      "stripped" : 32,
+      "restored" : 33,
+      "stripped" : 33,
       "wrongChanges" : 0
     },
     {
@@ -125,20 +125,34 @@
       "restored" : 14,
       "stripped" : 15,
       "wrongChanges" : 0
+    },
+    {
+      "caretWordEdits" : 0,
+      "f1" : 1,
+      "flavor" : "GitHub",
+      "missed" : 0,
+      "name" : "10-dates-languages-and-names.md",
+      "netScore" : 1,
+      "precision" : 1,
+      "protectedChanges" : 0,
+      "recall" : 1,
+      "restored" : 36,
+      "stripped" : 36,
+      "wrongChanges" : 0
     }
   ],
   "maxRuleScoreDropMargin" : 0.02,
   "maxScoreDropMargin" : 0.01,
   "overall" : {
     "caretWordEdits" : 0,
-    "f1" : 0.9814,
+    "f1" : 0.9831,
     "missed" : 9,
-    "netScore" : 0.9814,
-    "precision" : 0.9932,
+    "netScore" : 0.9831,
+    "precision" : 0.9938,
     "protectedChanges" : 0,
-    "recall" : 0.9699,
-    "restored" : 290,
-    "stripped" : 299,
+    "recall" : 0.9726,
+    "restored" : 319,
+    "stripped" : 328,
     "wrongChanges" : 2
   },
   "rules" : {
@@ -237,17 +251,26 @@
       "missed" : 0,
       "precision" : 1,
       "recall" : 1,
-      "restored" : 26,
-      "stripped" : 26,
+      "restored" : 25,
+      "stripped" : 25,
+      "wrongChanges" : 0
+    },
+    "properCapitals" : {
+      "f1" : 1,
+      "missed" : 0,
+      "precision" : 1,
+      "recall" : 1,
+      "restored" : 15,
+      "stripped" : 15,
       "wrongChanges" : 0
     },
     "sentenceCase" : {
-      "f1" : 0.99,
+      "f1" : 0.9909,
       "missed" : 2,
       "precision" : 1,
-      "recall" : 0.9802,
-      "restored" : 99,
-      "stripped" : 101,
+      "recall" : 0.982,
+      "restored" : 109,
+      "stripped" : 111,
       "wrongChanges" : 0
     },
     "spelling" : {
@@ -260,12 +283,12 @@
       "wrongChanges" : 0
     },
     "terminalPunctuation" : {
-      "f1" : 0.9589,
+      "f1" : 0.9639,
       "missed" : 2,
-      "precision" : 0.9722,
-      "recall" : 0.9459,
-      "restored" : 35,
-      "stripped" : 37,
+      "precision" : 0.9756,
+      "recall" : 0.9524,
+      "restored" : 40,
+      "stripped" : 42,
       "wrongChanges" : 1
     }
   },
