@@ -45,10 +45,9 @@ export const partnerFixes: Feature[] = [
   },
   {
     title: 'Grammar',
-    body: 'Agreement, tense and missing words corrected, without rewriting you.',
+    body: 'Agreement, tense and missing words, suggested when you pause, using Apple Intelligence on your Mac or Swash Pro.',
     example: ['the results shows', 'the results show'],
-    status: 'soon',
-    issue: 111,
+    status: 'shipped',
   },
   {
     title: 'Formatting',
@@ -58,10 +57,9 @@ export const partnerFixes: Feature[] = [
   },
   {
     title: 'Typography',
-    body: 'Curly quotes, proper dashes and ellipses, in prose only.',
+    body: 'Turn on curly quotes for proper quotes, dashes and ellipses, in prose only.',
     example: ['"quoted"', '“quoted”'],
-    status: 'soon',
-    issue: 104,
+    status: 'shipped',
   },
 ];
 
@@ -80,23 +78,25 @@ export const partnerPrinciples: { title: string; body: string }[] = [
     body: 'Code, math, HTML, link addresses, front matter and tables are never touched.',
   },
   {
-    title: 'It stays on your Mac',
-    body: 'The partner runs entirely on your device. No account, no tracking, nothing sent anywhere.',
+    title: 'Your writing stays yours',
+    body: 'Copyedit runs on your Mac with no account. With Swash Pro, only the paragraph you just wrote is sent when you pause, never code, math or tables, and Pixerate doesn’t keep it.',
   },
 ];
 
 /** The editor underneath. */
 export const editorExtras: string[] = [
   'Formatted and Source views',
+  'Open a whole folder, with file search and an outline',
+  'Find and replace',
   'A “/” menu for blocks',
   'Editable tables and clickable to-dos',
   'Paste from the web, Docs or Word as clean Markdown',
-  'Quick Note from anywhere with ⌃⌥⌘N',
-  'Export to PDF, HTML and rich text',
+  'Quick Note from anywhere with ⌃⌥⌘N, or from the menu bar',
+  'Export to PDF and HTML, or copy as rich text',
   'Import Word, RTF, HTML and ODT',
   'Apple Intelligence Writing Tools and Translate',
   'Quick Look previews, Shortcuts and Services',
-  'CommonMark, GitHub and Slack flavours',
+  'CommonMark, GitHub, Slack and original Markdown flavours',
 ];
 
 /** The tools an agent gets over the Model Context Protocol (Swash/MarkdownAgentTools.swift). */
@@ -110,6 +110,7 @@ export const agentTools: string[] = [
   'set_selection',
   'format_text',
   'set_block_type',
+  'list_genui_blocks',
 ];
 
 export const platforms: { name: string; detail: string; status: Status; issue?: number }[] = [
