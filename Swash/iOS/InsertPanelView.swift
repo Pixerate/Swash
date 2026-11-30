@@ -43,6 +43,16 @@ public enum BlockInsertKind: String, CaseIterable, Identifiable, Sendable {
         case .image: return "photo"
         }
     }
+
+    /// The interactive configuration wizard for complex blocks, or `nil` for direct-insert blocks.
+    public var wizardKind: BlockWizardKind? {
+        switch self {
+        case .table: return .table
+        case .callout: return .callout
+        case .codeBlock: return .codeBlock
+        case .math, .mermaid, .image: return nil
+        }
+    }
 }
 
 /// Source options for inserting an image block from the Insert panel.

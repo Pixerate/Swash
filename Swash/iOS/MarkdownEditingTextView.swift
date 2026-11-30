@@ -959,7 +959,7 @@ class MarkdownEditingTextView: UITextView {
 
         inputView = InsertPanelInputView(
             onSelect: { [weak self] kind in
-                self?.handleInsertBlock(kind)
+                self?.handleInsertPanelSelection(kind)
             },
             onSelectCallout: { [weak self] alertType in
                 self?.handleInsertCallout(alertType)
@@ -1006,7 +1006,89 @@ class MarkdownEditingTextView: UITextView {
     /// Whether tapping Image from the Insert panel should attempt to present the system picker.
     /// Tests can set this to `false` to exercise the markdown-template fallback directly.
     var presentsImagePickerOnInsert = true
+    /// Whether tapping complex blocks (Table, Callout, Code Block) in the Insert panel presents
+    /// the interactive configuration wizard sheet/popover before inserting Markdown.
+    var presentsBlockWizardOnInsert = true
     private var activeImagePicker: IOSImagePickerCoordinator?
+    private(set) weak var activeBlockWizardController: UIViewController?
+
+    /// Routes an Insert panel tile tap either to its configuration wizard or to direct insertion.
+    func handleInsertPanelSelection(_ kind: BlockInsertKind) {
+        let location = targetedInsertLocation ?? markdownSelection.location
+        if presentsBlockWizardOnInsert,
+           let wizardKind = kind.wizardKind,
+           let presenter = nearestPresentingViewController() {
+            presentBlockWizard(for: wizardKind, at: location, from: presenter)
+            return
+        }
+        handleInsertBlock(kind)
+    }
+
+    /// Presents an interactive configuration sheet (compact) or popover (regular) for `kind`
+    /// before generating and inserting Markdown at `location`.
+    func presentBlockWizard(
+        for kind: BlockWizardKind,
+        at explicitLocation: Int? = nil,
+        from explicitPresenter: UIViewController? = nil
+    ) {
+        let location = explicitLocation ?? targetedInsertLocation ?? markdownSelection.location
+        dismissInsertPanel(restoreFocus: false)
+        activeBlockWizardController?.dismiss(animated: false)
+        activeBlockWizardController = nil
+
+        guard let presenter = explicitPresenter ?? nearestPresentingViewController() else {
+            return
+        }
+
+        let wizard = BlockConfigurationWizardView(
+            kind: kind,
+            onInsertTable: { [weak self] config in
+                self?.dismissBlockWizardAndRestoreFocus()
+                self?.handleInsertTable(config, at: location)
+            },
+            onInsertCallout: { [weak self] config in
+                self?.dismissBlockWizardAndRestoreFocus()
+                self?.handleInsertCallout(config, at: location)
+            },
+            onInsertCodeBlock: { [weak self] config in
+                self?.dismissBlockWizardAndRestoreFocus()
+                self?.handleInsertCodeBlock(config, at: location)
+            },
+            onCancel: { [weak self] in
+                self?.dismissBlockWizardAndRestoreFocus()
+            }
+        )
+
+        let host = UIHostingController(rootView: wizard)
+        if traitCollection.horizontalSizeClass == .regular, let caretEnd = selectedTextRange?.end {
+            host.modalPresentationStyle = .popover
+            host.preferredContentSize = CGSize(width: 360, height: kind == .table ? 460 : 420)
+            if let popover = host.popoverPresentationController {
+                popover.sourceView = self
+                popover.sourceRect = caretRect(for: caretEnd)
+                popover.permittedArrowDirections = [.up, .down]
+            }
+        } else {
+            host.modalPresentationStyle = .pageSheet
+            if let sheet = host.sheetPresentationController {
+                sheet.detents = [.medium(), .large()]
+                sheet.prefersGrabberVisible = true
+            }
+        }
+
+        activeBlockWizardController = host
+        presenter.present(host, animated: true)
+    }
+
+    private func dismissBlockWizardAndRestoreFocus() {
+        if let wizard = activeBlockWizardController {
+            wizard.dismiss(animated: true)
+            activeBlockWizardController = nil
+        }
+        if !isFirstResponder {
+            becomeFirstResponder()
+        }
+    }
 
     /// Handles block insertion selection from the Insert panel.
     func handleInsertBlock(_ kind: BlockInsertKind) {
@@ -1018,6 +1100,31 @@ class MarkdownEditingTextView: UITextView {
         dismissInsertPanel(restoreFocus: true)
         let edit = MarkdownEditingCommands.insertBlock(kind, text: markdownText, at: location)
         applyMarkdownEdit(edit, actionName: "Insert \(kind.title)")
+    }
+
+    /// Inserts a configured table at `explicitLocation` (or the current selection).
+    func handleInsertTable(_ config: TableConfiguration, at explicitLocation: Int? = nil) {
+        let location = explicitLocation ?? targetedInsertLocation ?? markdownSelection.location
+        dismissInsertPanel(restoreFocus: true)
+        let edit = MarkdownEditingCommands.insertConfiguredTable(config, text: markdownText, at: location)
+        applyMarkdownEdit(edit, actionName: "Insert Table")
+    }
+
+    /// Inserts a configured callout at `explicitLocation` (or the current selection).
+    func handleInsertCallout(_ config: CalloutConfiguration, at explicitLocation: Int? = nil) {
+        let location = explicitLocation ?? targetedInsertLocation ?? markdownSelection.location
+        dismissInsertPanel(restoreFocus: true)
+        let edit = MarkdownEditingCommands.insertConfiguredCallout(config, text: markdownText, at: location)
+        let actionName = config.alertType == .note ? "Insert Callout" : "Insert \(config.alertType.title) Callout"
+        applyMarkdownEdit(edit, actionName: actionName)
+    }
+
+    /// Inserts a configured fenced code block at `explicitLocation` (or the current selection).
+    func handleInsertCodeBlock(_ config: CodeBlockConfiguration, at explicitLocation: Int? = nil) {
+        let location = explicitLocation ?? targetedInsertLocation ?? markdownSelection.location
+        dismissInsertPanel(restoreFocus: true)
+        let edit = MarkdownEditingCommands.insertConfiguredCodeBlock(config, text: markdownText, at: location)
+        applyMarkdownEdit(edit, actionName: "Insert Code Block")
     }
 
     /// Inserts a callout block with an explicit GitHub alert type.
