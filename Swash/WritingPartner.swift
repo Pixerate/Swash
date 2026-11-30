@@ -390,6 +390,8 @@ nonisolated enum PunctuationRule: String, CaseIterable, Codable, Sendable {
     case properCapitals
     /// A comma before `but` when it joins two clauses: "It works, but it's slow".
     case clauseComma
+    /// Run-on sentences and comma splices fixed on a pause (#261).
+    case runOnSentences
     /// Accidental doubled words (`the the` → `the`), keeping deliberate ones (`had had`, `that that`).
     case doubledWords
     /// `a` and `an` before a vowel or consonant sound (`a apple` → `an apple`, `an user` → `a user`).
@@ -458,6 +460,7 @@ nonisolated enum PunctuationRule: String, CaseIterable, Codable, Sendable {
         case .capitals: return "Capitals in OK"
         case .properCapitals: return "Capitals in names, days and months"
         case .clauseComma: return "Commas before “but”"
+        case .runOnSentences: return "Run-on sentences"
         case .doubledWords: return "Doubled words"
         case .aAndAn: return "A and an"
         case .agreementAndTense: return "Agreement and tense"
@@ -580,6 +583,7 @@ nonisolated struct WritingPartnerStats: Codable, Equatable, Sendable {
         case .capitals: return "capitals"
         case .properCapitals: return "proper-capitals"
         case .clauseComma: return "clause-comma"
+        case .runOnSentences: return "run-on-sentences"
         case .doubledWords: return "doubled-words"
         case .aAndAn: return "a-and-an"
         case .agreementAndTense: return "agreement-and-tense"

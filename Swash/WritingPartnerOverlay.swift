@@ -891,6 +891,7 @@ final class SuggestionPromptView: NSView {
         case .spelling, .wrongWord: symbolName = "textformat.abc"
         case .houseStyle: symbolName = "person.2"
         case .tone: symbolName = "waveform"
+        case .punctuation: symbolName = "textformat"
         }
         iconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: title)
 
