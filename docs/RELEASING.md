@@ -79,10 +79,10 @@ Testing Swash Pro purchases and entitlement verification requires an App Store e
    - Sign in with the Sandbox tester account when prompted during purchase or restore.
    - The device receives a real StoreKit JWS transaction signed for the Sandbox environment, which pixerate.com accepts and verifies to unlock Pro.
 
-2. **Xcode `.storekit` Testing Limitation**:
+2. **Xcode `.storekit` Testing**:
    - The `Swash` scheme includes `Swash/Swash.storekit` for offline UI testing of StoreKit flows.
-   - However, transactions minted under Xcode testing are signed with a local Xcode test key (`Xcode` environment).
-   - The Pixerate server only accepts `Production` and `Sandbox` environments (`APP_STORE_ENVIRONMENTS`). Consequently, purchases made using Xcode StoreKit configuration cannot be verified on the server and will not unlock Swash Pro until PixerateAccount is updated to trust Xcode-environment transactions locally.
+   - Transactions minted under Xcode testing are signed with a local Xcode test key (`Xcode` environment), which the Pixerate server rejects (`APP_STORE_ENVIRONMENTS` only accepts `Production` and `Sandbox`).
+   - In `DEBUG` builds, `PixerateStoreConfiguration.trustLocalTestTransactions` is enabled so `.xcode` test transactions unlock Swash Pro locally (`hasLocalTestPro`) without sending them to the server. Testing server-side entitlement verification still requires a `Sandbox` / `Production` build or signing in to a Pixerate account.
 
 ## Stickers (official builds)
 

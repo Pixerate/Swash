@@ -1,0 +1,190 @@
+//
+//  PixerateStoreKitTests.swift
+//  SwashiOSTests
+//
+//  Verifies PixerateAccount 0.4.0 behaviour on iPadOS/iOS: background errors stay out of
+//  `lastError`, `.customerSessionUnavailable` is handled, and `.storekit` test purchases unlock
+//  Pro locally via `hasLocalTestPro`.
+//
+
+import Foundation
+import PixerateAccount
+import PixerateStore
+import StoreKitTest
+import XCTest
+@testable import Swash
+
+private final class MockAccountURLProtocol: URLProtocol {
+    nonisolated(unsafe) static var seenPaths: [String] = []
+    nonisolated(unsafe) static var handler: @Sendable (URLRequest) -> (Int, String) = { _ in (404, #"{"message":"Not Found"}"#) }
+
+    override nonisolated class func canInit(with request: URLRequest) -> Bool { true }
+    override nonisolated class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override nonisolated func stopLoading() {}
+
+    override nonisolated func startLoading() {
+        let url = request.url ?? URL(string: "https://pixerate.test")!
+        Self.seenPaths.append(url.path)
+        let (status, body) = Self.handler(request)
+        let response = HTTPURLResponse(
+            url: url,
+            statusCode: status,
+            httpVersion: nil,
+            headerFields: ["Content-Type": "application/json"]
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+private struct StubStoreKitClient: PixerateStoreKitClient {
+    var appTransaction: String? = "jws_app_tx"
+    var isXcodeTestEnvironment: Bool = false
+
+    func appTransactionJWS() async -> String? { appTransaction }
+
+    func products(for ids: [String]) async throws -> [PixerateStoreProduct] {
+        PixerateAccess.previewProducts.filter { ids.contains($0.id) }
+    }
+
+    func purchase(productId: String) async throws -> PixeratePurchaseOutcome {
+        .purchased(
+            PixerateStoreTransaction(
+                id: 77,
+                originalId: 77,
+                productId: productId,
+                jwsRepresentation: "jws_stub_\(productId)",
+                isXcodeTestEnvironment: isXcodeTestEnvironment
+            )
+        )
+    }
+
+    func sync() async throws {}
+    func currentEntitlements() async -> [PixerateStoreTransaction] { [] }
+    func unfinishedTransactions() async -> [PixerateStoreTransaction] { [] }
+    func transactionUpdates() -> AsyncStream<PixerateStoreTransaction> {
+        AsyncStream { $0.finish() }
+    }
+}
+
+@MainActor
+final class PixerateStoreKitTests: XCTestCase {
+    private func makeSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockAccountURLProtocol.self]
+        return URLSession(configuration: config)
+    }
+
+    private func makeAccess(
+        storeKit: any PixerateStoreKitClient,
+        trustLocalTestTransactions: Bool = true
+    ) -> PixerateAccess {
+        let session = makeSession()
+        let account = PixerateAccountClient(
+            baseURL: URL(string: "https://pixerate.test")!,
+            tokenStore: InMemoryTokenStore(),
+            session: session
+        )
+        return PixerateAccess(
+            account: account,
+            session: session,
+            distributionMode: .fixed(.appStore),
+            trustLocalTestTransactions: trustLocalTestTransactions,
+            storeKit: storeKit,
+            sessionStore: InMemoryCustomerSessionStore()
+        )
+    }
+
+    func testBackgroundFailuresDoNotPopulateLastError() async {
+        MockAccountURLProtocol.seenPaths = []
+        MockAccountURLProtocol.handler = { _ in (404, #"{"message":"Not Found"}"#) }
+
+        let access = makeAccess(storeKit: StubStoreKitClient(), trustLocalTestTransactions: false)
+        await access.start()
+
+        XCTAssertNil(access.store.lastError)
+        XCTAssertEqual(
+            access.store.backgroundError,
+            .serverRejected(status: 404, code: nil, message: "Not Found")
+        )
+
+        await access.refresh()
+        XCTAssertNil(access.store.lastError)
+    }
+
+    func testPurchaseWithoutCustomerSessionSetsCustomerSessionUnavailable() async {
+        MockAccountURLProtocol.seenPaths = []
+        MockAccountURLProtocol.handler = { _ in (404, #"{"message":"Not Found"}"#) }
+
+        let access = makeAccess(storeKit: StubStoreKitClient(isXcodeTestEnvironment: false), trustLocalTestTransactions: false)
+        await access.start()
+
+        let bought = await access.store.buy("com.pixerate.swash.pro.monthly")
+        XCTAssertFalse(bought)
+        XCTAssertEqual(access.store.lastError, .customerSessionUnavailable)
+        XCTAssertFalse((access.store.lastError?.errorDescription ?? "").isEmpty)
+    }
+
+    func testXcodeEnvironmentTransactionUnlocksProLocally() async {
+        MockAccountURLProtocol.seenPaths = []
+        MockAccountURLProtocol.handler = { _ in (404, #"{"message":"Not Found"}"#) }
+
+        let access = makeAccess(storeKit: StubStoreKitClient(isXcodeTestEnvironment: true), trustLocalTestTransactions: true)
+        await access.start()
+
+        let bought = await access.store.buy("com.pixerate.swash.pro.monthly")
+        XCTAssertTrue(bought)
+        XCTAssertTrue(access.store.hasLocalTestPro)
+        XCTAssertTrue(access.isSubscribed)
+        XCTAssertEqual(access.store.proSource, .appStore(familyShared: false))
+        XCTAssertNil(access.store.lastError)
+        XCTAssertFalse(MockAccountURLProtocol.seenPaths.contains("/api/billing/apple/verify"))
+    }
+
+    func testStoreKitConfigurationPurchaseUnlocksProLocally() async throws {
+        let storeKitURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Swash/Swash.storekit")
+        guard FileManager.default.fileExists(atPath: storeKitURL.path) else {
+            throw XCTSkip("Swash.storekit not accessible from simulator test runner")
+        }
+
+        let skSession: SKTestSession
+        do {
+            skSession = try SKTestSession(contentsOf: storeKitURL)
+        } catch {
+            throw XCTSkip("Local StoreKit testing unavailable: \(error)")
+        }
+        skSession.disableDialogs = true
+        skSession.clearTransactions()
+        defer { skSession.clearTransactions() }
+
+        let liveClient = LiveStoreKitClient()
+        let products: [PixerateStoreProduct]
+        do {
+            products = try await liveClient.products(for: PixerateAccess.proProductIds)
+        } catch {
+            throw XCTSkip("StoreKit products unavailable: \(error)")
+        }
+        guard !products.isEmpty else {
+            throw XCTSkip("StoreKit returned no products in this environment")
+        }
+
+        MockAccountURLProtocol.seenPaths = []
+        MockAccountURLProtocol.handler = { _ in (404, #"{"message":"Not Found"}"#) }
+
+        let access = makeAccess(storeKit: liveClient, trustLocalTestTransactions: true)
+        await access.start()
+
+        let bought = await access.store.buy("com.pixerate.swash.pro.monthly")
+        XCTAssertTrue(bought)
+        XCTAssertTrue(access.store.hasLocalTestPro)
+        XCTAssertTrue(access.isSubscribed)
+        XCTAssertEqual(access.store.proSource, .appStore(familyShared: false))
+        XCTAssertNil(access.store.lastError)
+        XCTAssertFalse(MockAccountURLProtocol.seenPaths.contains("/api/billing/apple/verify"))
+    }
+}
