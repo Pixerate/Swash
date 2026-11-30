@@ -241,6 +241,15 @@
       "stripped" : 25,
       "wrongChanges" : 0
     },
+    "runOnSentences" : {
+      "f1" : 1,
+      "missed" : 0,
+      "precision" : 1,
+      "recall" : 1,
+      "restored" : 0,
+      "stripped" : 0,
+      "wrongChanges" : 0
+    },
     "sentenceCase" : {
       "f1" : 0.9845,
       "missed" : 3,

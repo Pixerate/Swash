@@ -1575,15 +1575,21 @@ final class WritingPartnerSession {
         guard mode != .off, !isPaused, !hasActiveIntroduction else { return }
         let spellingOn = WritingPartnerDefaults.spelling(defaults)
         let rawText = host.partnerRawText
+        let flavor = host.partnerFlavor
+        let stats = WritingPartnerStats.load(defaults, voice: WritingPartnerVoice(flavor: flavor))
+        let isRuleActive: (PunctuationRule) -> Bool = { [defaults = self.defaults] rule in
+            WritingPartnerDefaults.isRuleEnabled(rule, defaults) && stats.isActive(rule)
+        }
 
         let plan = BandleaderSuggestionPlanner.plan(
             response: response,
             paragraph: paragraph,
             paragraphRange: paragraphRange,
             documentText: rawText,
-            flavor: host.partnerFlavor,
+            flavor: flavor,
             mode: mode,
             spellingEnabled: spellingOn,
+            isRuleActive: isRuleActive,
             memory: sessionMemory
         )
 
@@ -1601,11 +1607,6 @@ final class WritingPartnerSession {
         var grammarAutomatic: [PartnerEdit] = []
         var grammarOffered: [PartnerEdit] = []
         if !response.grammar.isEmpty {
-            let flavor = host.partnerFlavor
-            let stats = WritingPartnerStats.load(defaults, voice: WritingPartnerVoice(flavor: flavor))
-            let isActive: (PunctuationRule) -> Bool = { [defaults = self.defaults] rule in
-                WritingPartnerDefaults.isRuleEnabled(rule, defaults) && stats.isActive(rule)
-            }
             let grammar = GrammarVoice.pauseEdits(
                 from: response,
                 paragraph: paragraph,
@@ -1616,7 +1617,7 @@ final class WritingPartnerSession {
                 provider: WritingPartnerDefaults.provider(defaults),
                 mode: mode,
                 languageOverride: WritingPartnerActiveVoice.shared.documentLanguage,
-                isActive: isActive
+                isActive: isRuleActive
             )
             let planned = plan.automaticEdits.map(\.range) + plan.offeredEdits.map(\.range)
             let isFree = { (edit: PartnerEdit) in planned.allSatisfy { NSIntersectionRange($0, edit.range).length == 0 } }

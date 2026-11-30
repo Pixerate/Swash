@@ -81,6 +81,7 @@ nonisolated enum JazzTextSuggestionKind: String, Codable, Sendable, CaseIterable
     case wrongWord = "wrong-word"
     case houseStyle = "house-style"
     case tone = "tone"
+    case punctuation = "punctuation"
 
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
@@ -96,6 +97,7 @@ nonisolated enum JazzTextSuggestionKind: String, Codable, Sendable, CaseIterable
         case "wrong-word", "wrongWord", "wrong_word": self = .wrongWord
         case "house-style", "houseStyle", "house_style", "terms", "team-terms", "vocabulary": self = .houseStyle
         case "tone": self = .tone
+        case "punctuation": self = .punctuation
         default:
             throw DecodingError.dataCorruptedError(
                 in: container,
@@ -121,6 +123,7 @@ nonisolated enum JazzTextSuggestionKind: String, Codable, Sendable, CaseIterable
         case .wrongWord: return "Use the right word"
         case .houseStyle: return "Follow house style"
         case .tone: return "Adjust tone"
+        case .punctuation: return "Fix punctuation"
         }
     }
 
@@ -128,7 +131,7 @@ nonisolated enum JazzTextSuggestionKind: String, Codable, Sendable, CaseIterable
     /// underline offer (#98, #120), rather than proposing a block-level structural card.
     var isInlineEdit: Bool {
         switch self {
-        case .spelling, .wrongWord, .houseStyle, .tone:
+        case .spelling, .wrongWord, .houseStyle, .tone, .punctuation:
             return true
         case .list, .heading, .math, .title, .alert, .quote:
             return false
@@ -690,11 +693,18 @@ nonisolated struct JazzTextLeadResponse: Codable, Sendable, Equatable {
         case fuelBalance
     }
 
+    private struct LossySuggestion: Decodable {
+        let value: JazzTextSuggestion?
+        init(from decoder: Decoder) throws {
+            value = try? JazzTextSuggestion(from: decoder)
+        }
+    }
+
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.genre = try container.decode(JazzTextGenre.self, forKey: .genre)
         self.palette = try container.decode([JazzTextVoice].self, forKey: .palette)
-        self.suggestions = try container.decodeIfPresent([JazzTextSuggestion].self, forKey: .suggestions) ?? []
+        self.suggestions = try container.decodeIfPresent([LossySuggestion].self, forKey: .suggestions)?.compactMap(\.value) ?? []
         self.grammar = try container.decodeIfPresent([JazzTextGrammarCorrection].self, forKey: .grammar) ?? []
         self.vocabulary = try container.decodeIfPresent([String].self, forKey: .vocabulary)
         self.why = try container.decode(String.self, forKey: .why)
@@ -1003,6 +1013,8 @@ nonisolated struct ParagraphVoiceSettings: Sendable, Equatable {
             return .agreementAndTense
         case "missing-words", "missingwords", "missing-word", "missingword":
             return .missingWords
+        case "run-on-sentences", "runonsentences", "run-on", "runon", "comma-splice", "commasplice":
+            return .runOnSentences
         default:
             return nil
         }
@@ -1731,6 +1743,163 @@ nonisolated enum ContextSpelling {
     }
 }
 
+// MARK: - Run-On Sentences & Comma Splices on Pause (#261)
+
+/// A run-on sentence or comma-splice fix returned by the on-device model (#261). Like
+/// `ContextSpellingCandidate`, the model names the short span as written rather than its offsets.
+nonisolated struct RunOnPunctuationCandidate: Sendable, Equatable {
+    var original: String
+    var replacement: String
+    var confidence: Double
+    var why: String?
+}
+
+nonisolated enum RunOnPunctuation {
+    static let maxWords = 12
+    private static let coordinatingConjunctions: Set<String> = ["and", "but", "or", "so", "yet", "for", "nor"]
+    private static let edgePunctuation = CharacterSet(charactersIn: ".,;:!?\"'“”‘’()[]—–-")
+    private static let sentenceEndCharacters = CharacterSet(charactersIn: ".?!")
+
+    /// Converts on-device run-on / comma-splice candidates into `.punctuation` suggestions when
+    /// `original` appears once in `paragraph`, passes the punctuation-only guard, and meets
+    /// `ContextSpelling.offerThreshold`.
+    static func suggestions(from candidates: [RunOnPunctuationCandidate], paragraph: String) -> [JazzTextSuggestion] {
+        let ns = paragraph as NSString
+        var out: [JazzTextSuggestion] = []
+        var taken: [NSRange] = []
+
+        for candidate in candidates {
+            let confidence = min(max(candidate.confidence, 0), 1)
+            let original = candidate.original.trimmingCharacters(in: .whitespacesAndNewlines)
+            let replacement = candidate.replacement.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard confidence >= ContextSpelling.offerThreshold,
+                  isValidPunctuationFix(original: original, replacement: replacement) else {
+                continue
+            }
+
+            let ranges = exactRanges(of: original, in: ns)
+            guard ranges.count == 1, let range = ranges.first,
+                  !taken.contains(where: { NSIntersectionRange($0, range).length > 0 }) else {
+                continue
+            }
+            taken.append(range)
+            out.append(JazzTextSuggestion(
+                id: "on-device:punctuation:\(original)->\(replacement)",
+                kind: .punctuation,
+                range: JazzTextRange(start: range.location, end: NSMaxRange(range)),
+                replacement: replacement,
+                why: candidate.why ?? "Fix run-on sentence",
+                confidence: confidence,
+                applyAtOnce: confidence >= ContextSpelling.applyThreshold
+            ))
+        }
+        return out
+    }
+
+    private static func exactRanges(of needle: String, in haystack: NSString) -> [NSRange] {
+        var ranges: [NSRange] = []
+        let needleLength = (needle as NSString).length
+        guard needleLength > 0 else { return [] }
+        var search = NSRange(location: 0, length: haystack.length)
+        while search.length > 0 {
+            let found = haystack.range(of: needle, options: [], range: search)
+            guard found.location != NSNotFound else { break }
+            ranges.append(found)
+            let next = found.location + 1
+            search = NSRange(location: next, length: haystack.length - next)
+        }
+        return ranges
+    }
+
+    /// True when `replacement` changes only punctuation and the capital that follows (or inserts a
+    /// single coordinating conjunction after a comma for a comma splice), never rewriting words.
+    static func isValidPunctuationFix(original: String, replacement: String) -> Bool {
+        let trimmedOrig = original.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedRep = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedOrig.isEmpty, !trimmedRep.isEmpty,
+              trimmedOrig != trimmedRep,
+              trimmedOrig.rangeOfCharacter(from: .newlines) == nil,
+              trimmedRep.rangeOfCharacter(from: .newlines) == nil else {
+            return false
+        }
+
+        let origTokens = trimmedOrig.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let repTokens = trimmedRep.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard !origTokens.isEmpty,
+              origTokens.count <= maxWords,
+              repTokens.count <= maxWords + 1 else {
+            return false
+        }
+
+        let origWords = origTokens.map(stripEdgePunctuation)
+        let repWords = repTokens.map(stripEdgePunctuation)
+        guard origWords.allSatisfy({ !$0.isEmpty }), repWords.allSatisfy({ !$0.isEmpty }) else {
+            return false
+        }
+
+        if origWords.count == repWords.count {
+            for i in origWords.indices {
+                guard origWords[i].lowercased() == repWords[i].lowercased() else {
+                    return false
+                }
+                if origWords[i] != repWords[i] {
+                    // Only allow capitalizing the first letter right after sentence-ending punctuation
+                    guard i > 0,
+                          tokenEndsSentence(repTokens[i - 1]),
+                          origWords[i].dropFirst() == repWords[i].dropFirst(),
+                          repWords[i].first?.isUppercase == true else {
+                        return false
+                    }
+                }
+            }
+            return true
+        }
+
+        // Comma splice fixed by inserting a single coordinating conjunction after the comma
+        if repWords.count == origWords.count + 1 {
+            var diffIndex: Int?
+            var oi = 0
+            var ri = 0
+            while oi < origWords.count && ri < repWords.count {
+                if origWords[oi] == repWords[ri] {
+                    oi += 1
+                    ri += 1
+                } else if diffIndex == nil {
+                    diffIndex = ri
+                    ri += 1
+                } else {
+                    return false
+                }
+            }
+            if diffIndex == nil && ri == repWords.count - 1 {
+                diffIndex = ri
+            }
+            guard let k = diffIndex, k > 0, k < repWords.count - 1 else {
+                return false
+            }
+            let inserted = repWords[k]
+            guard coordinatingConjunctions.contains(inserted),
+                  repTokens[k] == inserted,
+                  origTokens[k - 1].hasSuffix(","),
+                  repTokens[k - 1].hasSuffix(",") else {
+                return false
+            }
+            return true
+        }
+
+        return false
+    }
+
+    private static func stripEdgePunctuation(_ token: String) -> String {
+        token.trimmingCharacters(in: edgePunctuation)
+    }
+
+    private static func tokenEndsSentence(_ token: String) -> Bool {
+        let trimmed = token.trimmingCharacters(in: CharacterSet(charactersIn: "\"'“”‘’()[]"))
+        return trimmed.unicodeScalars.last.map { sentenceEndCharacters.contains($0) } ?? false
+    }
+}
+
 // MARK: - Bandleader Suggestion Planner (#120)
 
 /// Plans how a `JazzTextLeadResponse` should be applied in the editor:
@@ -1758,9 +1927,17 @@ nonisolated enum BandleaderSuggestionPlanner {
         flavor: MarkdownFlavor = .github,
         mode: WritingPartnerMode = .copyedit,
         spellingEnabled: Bool = true,
+        isRuleActive: (PunctuationRule) -> Bool = { _ in true },
         memory: BandleaderSessionMemory
     ) -> Plan {
-        let voiceSettings = ParagraphVoiceSettings.from(response: response, paragraphRange: paragraphRange)
+        let voiceSettings = ParagraphVoiceSettings.from(response: response, paragraphRange: paragraphRange, paragraph: paragraph)
+        let isVerseDialogueOrQuote = GrammarVoice.isVerseDialogueOrQuotation(
+            paragraph: paragraph,
+            in: documentText,
+            paragraphRange: paragraphRange,
+            genre: response.genre,
+            why: response.why
+        )
 
         var learnedWords: [String] = []
         if let vocab = response.vocabulary {
@@ -1808,6 +1985,20 @@ nonisolated enum BandleaderSuggestionPlanner {
                 continue
             }
 
+            if suggestion.kind == .punctuation {
+                guard mode != .off, flavor != .slack else { continue }
+                guard isRuleActive(.runOnSentences) else { continue }
+                guard !voiceSettings.isPunctuateDisabled,
+                      !voiceSettings.isGrammarDisabled,
+                      !voiceSettings.disabledRules.contains(.runOnSentences),
+                      !isVerseDialogueOrQuote else {
+                    continue
+                }
+                if let confidence = suggestion.confidence, confidence < ContextSpelling.offerThreshold {
+                    continue
+                }
+            }
+
             let localStart = suggestion.range.start
             let localEnd = suggestion.range.end
             guard localStart >= 0, localEnd >= localStart, localEnd <= paragraphNS.length else { continue }
@@ -1819,6 +2010,11 @@ nonisolated enum BandleaderSuggestionPlanner {
             let original = paragraphNS.substring(with: localRange)
             guard documentNS.substring(with: rawRange) == original else { continue }
             guard original != suggestion.replacement else { continue }
+            if suggestion.kind == .punctuation {
+                guard RunOnPunctuation.isValidPunctuationFix(original: original, replacement: suggestion.replacement) else {
+                    continue
+                }
+            }
 
             // Never touch code, math, HTML, front matter, tables, or link URLs
             if excludedRanges.contains(where: { NSIntersectionRange($0, rawRange).length > 0 }) {
@@ -1827,7 +2023,7 @@ nonisolated enum BandleaderSuggestionPlanner {
 
             // If this word is in the user's vocabulary (and the suggestion isn't an explicit house-style
             // team term rule), do not flag or "correct" it away.
-            if suggestion.kind != .houseStyle && memory.isKnownWord(original) {
+            if suggestion.kind != .houseStyle && suggestion.kind != .punctuation && memory.isKnownWord(original) {
                 continue
             }
 
@@ -1851,7 +2047,9 @@ nonisolated enum BandleaderSuggestionPlanner {
             }
             occupiedRanges.append(rawRange)
 
-            let rules: [PunctuationRule] = suggestion.kind.isSpellingKind ? [.spelling] : []
+            let rules: [PunctuationRule] = suggestion.kind.isSpellingKind
+                ? [.spelling]
+                : (suggestion.kind == .punctuation ? [.runOnSentences] : [])
             let spellingWords: [String] = suggestion.kind.isSpellingKind ? [original] : []
             let edit = PartnerEdit(
                 range: rawRange,

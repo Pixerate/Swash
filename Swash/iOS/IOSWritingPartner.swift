@@ -701,6 +701,7 @@ extension JazzTextSuggestionKind {
         case .spelling, .wrongWord: return "textformat.abc"
         case .houseStyle: return "person.2"
         case .tone: return "waveform"
+        case .punctuation: return "textformat"
         }
     }
 }

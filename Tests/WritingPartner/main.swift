@@ -2236,6 +2236,200 @@ do {
     check(!WritingPartnerDefaults.announceMarks(UserDefaults(suiteName: "marks-tests-empty")!), "Announcing marks is off unless asked for")
 }
 
+// Run-on sentences and comma splices on pause (#261)
+do {
+    // 1. JazzTextSuggestionKind.punctuation & lenient decoding in older/newer clients
+    check(JazzTextSuggestionKind.punctuation.rawValue == "punctuation", "JazzTextSuggestionKind.punctuation rawValue")
+    check(JazzTextSuggestionKind.punctuation.isInlineEdit, "punctuation suggestion kind is an inline edit")
+    check(!JazzTextSuggestionKind.punctuation.isSpellingKind, "punctuation suggestion kind is not a spelling kind")
+    check(JazzTextSuggestionKind.punctuation.title == "Fix punctuation", "punctuation suggestion kind title")
+
+    let lenientJSON = """
+    {
+      "genre": "prose",
+      "palette": [{ "voice": "punctuate", "strength": 1.0 }],
+      "suggestions": [
+        {
+          "kind": "future-unknown-kind",
+          "range": { "start": 0, "end": 4 },
+          "replacement": "test",
+          "why": "Unknown future kind"
+        },
+        {
+          "kind": "punctuation",
+          "range": { "start": 7, "end": 15 },
+          "replacement": "late. We",
+          "why": "Comma splice",
+          "confidence": 0.91
+        }
+      ],
+      "why": "Punctuation check"
+    }
+    """
+    let lenientDecoded = try JSONDecoder().decode(JazzTextLeadResponse.self, from: Data(lenientJSON.utf8))
+    check(lenientDecoded.suggestions.count == 1 && lenientDecoded.suggestions.first?.kind == .punctuation,
+          "JazzTextLeadResponse decodes suggestions leniently, skipping unknown kinds")
+
+    // 2. PunctuationRule.runOnSentences & learning from ⌘Z
+    check(PunctuationRule.runOnSentences.title == "Run-on sentences", "Rule title: Run-on sentences")
+    check(WritingPartnerStats.schemaRuleKey(for: .runOnSentences) == "run-on-sentences", "Schema key for runOnSentences")
+    let defaults = UserDefaults(suiteName: "swash-run-on-tests")!
+    defaults.removePersistentDomain(forName: "swash-run-on-tests")
+    check(WritingPartnerDefaults.isRuleEnabled(.runOnSentences, defaults), "Run-on sentences enabled by default")
+
+    var stats = WritingPartnerStats()
+    check(stats.isActive(.runOnSentences), "Run-on sentences starts active")
+    stats.undone(.runOnSentences)
+    check(stats.isActive(.runOnSentences), "Run-on sentences stays active after one undo")
+    stats.undone(.runOnSentences)
+    check(!stats.isActive(.runOnSentences), "Run-on sentences stops after two undos")
+
+    let voiceState = WritingPartnerStats().toVoiceState()
+    check(voiceState.rules["run-on-sentences"] != nil, "Voice state schema includes run-on-sentences")
+    defaults.removePersistentDomain(forName: "swash-run-on-tests")
+
+    // 3. OnDeviceWritingBandleader.instructions & OnDevicePunctuationCorrection
+    check(OnDeviceWritingBandleader.instructions.contains("run-on")
+          && OnDeviceWritingBandleader.instructions.contains("comma splice")
+          && OnDeviceWritingBandleader.instructions.contains("never the words"),
+          "OnDeviceWritingBandleader.instructions asks for run-on and comma-splice fixes without rewriting words")
+
+    let fusedPara = "We were thinking about where to go next very strange behaviour."
+    let splicePara = "It was late, we went home."
+    #if canImport(FoundationModels)
+    if #available(macOS 26.0, *) {
+        let onDevicePunct = OnDeviceLeadResponse(
+            genre: .prose,
+            palette: [OnDeviceVoice(voice: .punctuate, strength: 1.0, disabledRules: nil)],
+            punctuation: [
+                OnDevicePunctuationCorrection(
+                    original: "next very",
+                    replacement: "next. Very",
+                    confidence: 0.92,
+                    why: "Fused sentences"
+                ),
+                OnDevicePunctuationCorrection(
+                    original: "go next very strange",
+                    replacement: "go next, which is very strange",
+                    confidence: 0.95,
+                    why: "Word rewrite should be dropped"
+                )
+            ],
+            why: "Run-on check"
+        )
+        let converted = onDevicePunct.toJazzTextLeadResponse(paragraph: fusedPara)
+        check(converted.suggestions.count == 1 && converted.suggestions.first?.kind == .punctuation,
+              "OnDeviceLeadResponse converts valid punctuation correction and drops word rewrites")
+        check(converted.suggestions.first?.replacement == "next. Very",
+              "OnDeviceLeadResponse punctuation replacement preserved")
+    }
+    #endif
+
+    // 4. BandleaderSuggestionPlanner & stubbed OnDeviceWritingBandleader
+    let stubbedLeader = OnDeviceWritingBandleader(customGenerator: { req in
+        if req.paragraph == splicePara {
+            return JazzTextLeadResponse(
+                genre: .prose,
+                palette: [],
+                suggestions: [
+                    JazzTextSuggestion(kind: .punctuation, range: JazzTextRange(start: 7, end: 15),
+                                       replacement: "late. We", why: "Comma splice", confidence: 0.90)
+                ],
+                why: "Comma splice"
+            )
+        }
+        return nil
+    })
+    let stubbedResp = try await stubbedLeader.lead(request: JazzTextLeadRequest(paragraph: splicePara))!
+    let splicePlan = BandleaderSuggestionPlanner.plan(
+        response: stubbedResp,
+        paragraph: splicePara,
+        paragraphRange: NSRange(location: 0, length: (splicePara as NSString).length),
+        documentText: splicePara,
+        mode: .copyedit,
+        memory: BandleaderSessionMemory()
+    )
+    check(splicePlan.automaticEdits.count == 1 && splicePlan.automaticEdits.first?.rules == [.runOnSentences],
+          "High-confidence comma splice plays automatically with .runOnSentences rule")
+    check(splicePlan.automaticEdits.first?.replacement == "late. We", "Comma splice fix applied")
+
+    // Semicolon and coordinating conjunction fixes for comma splices are allowed; word rewrites are rejected
+    check(RunOnPunctuation.isValidPunctuationFix(original: "late, we", replacement: "late; we"),
+          "Semicolon fix for comma splice is allowed")
+    check(RunOnPunctuation.isValidPunctuationFix(original: "late, we", replacement: "late, so we"),
+          "Coordinating conjunction fix for comma splice is allowed")
+    check(!RunOnPunctuation.isValidPunctuationFix(original: "It was late, we went home.", replacement: "Because it was late, we went home."),
+          "Word rewrite is rejected by RunOnPunctuation guard")
+    check(!RunOnPunctuation.isValidPunctuationFix(original: "late, we", replacement: "late, We"),
+          "Capitalizing after a comma without sentence-ending punctuation is rejected")
+
+    // Confidence thresholds: below 0.85 offered, below 0.5 dropped
+    let thresholdResp = JazzTextLeadResponse(
+        genre: .prose,
+        palette: [],
+        suggestions: [
+            JazzTextSuggestion(kind: .punctuation, range: JazzTextRange(start: 7, end: 15),
+                               replacement: "late; we", why: "Uncertain splice", confidence: 0.70),
+            JazzTextSuggestion(kind: .punctuation, range: JazzTextRange(start: 16, end: 25),
+                               replacement: "went. Home", why: "Too low", confidence: 0.35)
+        ],
+        why: "Thresholds"
+    )
+    let thresholdPlan = BandleaderSuggestionPlanner.plan(
+        response: thresholdResp,
+        paragraph: splicePara,
+        paragraphRange: NSRange(location: 0, length: (splicePara as NSString).length),
+        documentText: splicePara,
+        mode: .copyedit,
+        memory: BandleaderSessionMemory()
+    )
+    check(thresholdPlan.automaticEdits.isEmpty && thresholdPlan.offeredEdits.count == 1
+          && thresholdPlan.offeredEdits.first?.replacement == "late; we",
+          "Below-threshold punctuation fix is offered as suggestion, and < 0.5 is dropped")
+
+    // Held back in poems, dialogue, quotations, Slack, and when rule is inactive
+    let poemPlan = BandleaderSuggestionPlanner.plan(
+        response: JazzTextLeadResponse(genre: .poem, palette: [], suggestions: thresholdResp.suggestions, why: "Verse"),
+        paragraph: splicePara,
+        paragraphRange: NSRange(location: 0, length: (splicePara as NSString).length),
+        documentText: splicePara,
+        mode: .copyedit,
+        memory: BandleaderSessionMemory()
+    )
+    check(poemPlan.automaticEdits.isEmpty && poemPlan.offeredEdits.isEmpty, "Run-on fixes held back in poems")
+
+    let quotePara = "\"It was late, we went home.\""
+    let quotePlan = BandleaderSuggestionPlanner.plan(
+        response: JazzTextLeadResponse(
+            genre: .prose,
+            palette: [],
+            suggestions: [
+                JazzTextSuggestion(kind: .punctuation, range: JazzTextRange(start: 8, end: 16),
+                                   replacement: "late. We", why: "Comma splice", confidence: 0.95)
+            ],
+            why: "Dialogue"
+        ),
+        paragraph: quotePara,
+        paragraphRange: NSRange(location: 0, length: (quotePara as NSString).length),
+        documentText: quotePara,
+        mode: .copyedit,
+        memory: BandleaderSessionMemory()
+    )
+    check(quotePlan.automaticEdits.isEmpty && quotePlan.offeredEdits.isEmpty, "Run-on fixes held back in dialogue/quotations")
+
+    let disabledRulePlan = BandleaderSuggestionPlanner.plan(
+        response: stubbedResp,
+        paragraph: splicePara,
+        paragraphRange: NSRange(location: 0, length: (splicePara as NSString).length),
+        documentText: splicePara,
+        mode: .copyedit,
+        isRuleActive: { $0 != .runOnSentences },
+        memory: BandleaderSessionMemory()
+    )
+    check(disabledRulePlan.automaticEdits.isEmpty && disabledRulePlan.offeredEdits.isEmpty,
+          "Run-on fixes stop when .runOnSentences is inactive (learned from ⌘Z)")
+}
+
 runFormattingTests()
 
 print("\(passes) passed, \(failures) failed")
