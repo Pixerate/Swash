@@ -124,6 +124,7 @@ struct SwashApp: App {
             }
             #endif
             FormatMenuCommands()
+            ViewModeCommands()
             DocumentMenuCommands()
             FileMenuCommands()
             ExportCommands()

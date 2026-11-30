@@ -1,0 +1,275 @@
+//
+//  IPadViewModeShortcutTests.swift
+//  SwashiOSTests
+//
+//  Unit and integration tests for ViewModeCommands (⌘1 Formatted, ⌘2 Source),
+//  ViewModeSelection focused scene value publishing on iOS/iPadOS, and
+//  raw-Markdown selection + hardware-keyboard focus handoff across mode switches.
+//
+
+import SwiftUI
+import UIKit
+import XCTest
+@testable import Swash
+
+@MainActor
+final class IPadViewModeShortcutTests: XCTestCase {
+    @Observable @MainActor
+    fileprivate final class ModeHostModel {
+        var text: String
+        var viewMode: ViewMode
+        var activity: DocumentActivityModel
+
+        init(text: String, viewMode: ViewMode = .preview, startingIn: DocumentActivity = .writing) {
+            self.text = text
+            self.viewMode = viewMode
+            self.activity = DocumentActivityModel(startingIn: startingIn)
+        }
+
+        /// Nonisolated: an isolated deinit crashes on the iOS Simulator (GOTCHAS #103).
+        nonisolated deinit {}
+    }
+
+    private struct ModeSwitchingHostView: View {
+        @Bindable var model: ModeHostModel
+        let controller: IOSEditorController
+
+        var body: some View {
+            Group {
+                if model.viewMode == .preview {
+                    StyledTextView(text: $model.text, controller: controller, flavor: .github, baseURL: nil)
+                } else {
+                    SourceTextView(text: $model.text, controller: controller, flavor: .github, baseURL: nil)
+                }
+            }
+            .onAppear {
+                controller.activity = model.activity
+            }
+        }
+    }
+
+    private final class DocumentBox {
+        var document: SwashDocument
+        init(_ document: SwashDocument) { self.document = document }
+        /// Nonisolated: an isolated deinit crashes on the iOS Simulator (GOTCHAS #103).
+        nonisolated deinit {}
+    }
+
+    private var window: UIWindow?
+
+    override func tearDown() async throws {
+        window?.isHidden = true
+        window?.rootViewController = nil
+        window = nil
+    }
+
+    private func pump(_ seconds: TimeInterval = 0.15) {
+        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+        window?.layoutIfNeeded()
+    }
+
+    private func wait(until condition: () -> Bool, timeout: TimeInterval = 5) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline { pump(0.05) }
+    }
+
+    // MARK: - Shortcut mappings & ViewModeSelection binding
+
+    func testViewModeMenuOrderAndShortcutKeys() {
+        XCTAssertEqual(ViewMode.menuOrder, [.preview, .edit])
+        XCTAssertEqual(ViewMode.preview.shortcutKey, KeyEquivalent("1"))
+        XCTAssertEqual(ViewMode.edit.shortcutKey, KeyEquivalent("2"))
+    }
+
+    func testViewModeSelectionBindingBehavior() {
+        var current: ViewMode = .preview
+        var selectedCalls: [ViewMode] = []
+        let selection = ViewModeSelection(current: current, select: { mode in
+            selectedCalls.append(mode)
+            current = mode
+        })
+
+        let previewBinding = ViewModeSelection.binding(for: .preview, in: selection)
+        let sourceBinding = ViewModeSelection.binding(for: .edit, in: selection)
+
+        XCTAssertTrue(previewBinding.wrappedValue)
+        XCTAssertFalse(sourceBinding.wrappedValue)
+
+        previewBinding.wrappedValue = true
+        previewBinding.wrappedValue = false
+        XCTAssertEqual(selectedCalls, [])
+
+        sourceBinding.wrappedValue = true
+        XCTAssertEqual(selectedCalls, [.edit])
+        XCTAssertEqual(current, .edit)
+
+        let nilBinding = ViewModeSelection.binding(for: .edit, in: nil)
+        XCTAssertFalse(nilBinding.wrappedValue)
+        nilBinding.wrappedValue = true
+        XCTAssertEqual(selectedCalls, [.edit])
+    }
+
+    // MARK: - Hosted IOSContentView across iPad, iPhone, and iPhone Duo
+
+    func testIOSContentViewHostsCleanlyAcrossDeviceClasses() throws {
+        let devices: [(name: String, size: CGSize, sizeClass: UIUserInterfaceSizeClass)] = [
+            ("ipad", CGSize(width: 1024, height: 1366), .regular),
+            ("iphone", CGSize(width: 393, height: 852), .compact),
+            ("duo-closed", CGSize(width: 466, height: 678), .compact),
+            ("duo-open", CGSize(width: 951, height: 669), .regular),
+        ]
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+
+        for device in devices {
+            let box = DocumentBox(SwashSampleDocument.standard)
+            let binding = Binding(get: { box.document }, set: { box.document = $0 })
+            let host = UIHostingController(rootView: NavigationStack {
+                IOSContentView(document: binding, fileURL: nil)
+            })
+            host.traitOverrides.horizontalSizeClass = device.sizeClass
+
+            let testWindow = UIWindow(windowScene: scene)
+            self.window = testWindow
+            testWindow.frame = CGRect(origin: .zero, size: device.size)
+            testWindow.rootViewController = host
+            testWindow.makeKeyAndVisible()
+            pump(0.8)
+
+            let editor = try XCTUnwrap(EditorHarness.find(MarkdownEditingTextView.self, in: host.view),
+                                       "no editor hosted on \(device.name)")
+            XCTAssertTrue(editor is StyledUITextView, "expected Formatted editor by default on \(device.name)")
+
+            testWindow.isHidden = true
+            testWindow.rootViewController = nil
+            self.window = nil
+        }
+    }
+
+    // MARK: - Focus and selection preservation across Formatted ↔ Source
+
+    func testSwitchingBetweenFormattedAndSourcePreservesSelectionAndFocus() throws {
+        let markdown = "# Heading\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nAfter table paragraph."
+        let model = ModeHostModel(text: markdown, viewMode: .preview, startingIn: .writing)
+        let controller = IOSEditorController()
+        let host = UIHostingController(rootView: ModeSwitchingHostView(model: model, controller: controller))
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let testWindow = UIWindow(windowScene: scene)
+        self.window = testWindow
+        testWindow.frame = CGRect(x: 0, y: 0, width: 1024, height: 1366)
+        testWindow.rootViewController = host
+        testWindow.makeKeyAndVisible()
+
+        wait {
+            (controller.textView as? StyledUITextView)?.coordinator.map { $0.fullPassCount > 0 } ?? false
+        }
+        pump()
+
+        let styledView = try XCTUnwrap(controller.textView as? StyledUITextView)
+        XCTAssertTrue(styledView.becomeFirstResponder())
+        pump(0.1)
+        XCTAssertTrue(styledView.isFirstResponder)
+
+        let targetWord = "paragraph."
+        let rawTarget = (markdown as NSString).range(of: targetWord)
+        XCTAssertNotEqual(rawTarget.location, NSNotFound)
+        let rawCaret = NSRange(location: rawTarget.location, length: 0)
+        styledView.setMarkdownSelection(rawCaret)
+        pump(0.05)
+        XCTAssertEqual(styledView.markdownSelection, rawCaret)
+
+        model.viewMode = .edit
+        wait {
+            guard let tv = controller.textView, !(tv is StyledUITextView) else { return false }
+            return tv.isFirstResponder
+        }
+        let sourceView = try XCTUnwrap(controller.textView)
+        XCTAssertFalse(sourceView is StyledUITextView)
+        XCTAssertTrue(sourceView.isFirstResponder)
+        XCTAssertEqual(sourceView.markdownSelection, rawCaret)
+
+        let editedWord = "After"
+        let sourceCaret = NSRange(location: (model.text as NSString).range(of: editedWord).location, length: 0)
+        sourceView.setMarkdownSelection(sourceCaret)
+        pump(0.05)
+
+        model.viewMode = .preview
+        wait {
+            guard let tv = controller.textView as? StyledUITextView,
+                  let coordinator = tv.coordinator else { return false }
+            return coordinator.fullPassCount > 0 && !coordinator.isRestylePending && tv.isFirstResponder
+        }
+        let styledAgain = try XCTUnwrap(controller.textView as? StyledUITextView)
+        XCTAssertTrue(styledAgain.isFirstResponder)
+        XCTAssertEqual(styledAgain.markdownSelection, sourceCaret)
+    }
+
+    func testSwitchingBetweenFormattedAndSourceInReadingModeStaysReadOnlyAndUnfocused() throws {
+        let markdown = "# Read Only\n\nSome text to read."
+        let model = ModeHostModel(text: markdown, viewMode: .preview, startingIn: .reading)
+        let controller = IOSEditorController()
+        let host = UIHostingController(rootView: ModeSwitchingHostView(model: model, controller: controller))
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let testWindow = UIWindow(windowScene: scene)
+        self.window = testWindow
+        testWindow.frame = CGRect(x: 0, y: 0, width: 1024, height: 1366)
+        testWindow.rootViewController = host
+        testWindow.makeKeyAndVisible()
+
+        wait {
+            (controller.textView as? StyledUITextView)?.coordinator.map { $0.fullPassCount > 0 } ?? false
+        }
+        pump()
+
+        let styledView = try XCTUnwrap(controller.textView as? StyledUITextView)
+        XCTAssertFalse(styledView.isEditable)
+        XCTAssertFalse(styledView.isFirstResponder)
+        XCTAssertNil(styledView.inputAccessoryView)
+
+        model.viewMode = .edit
+        wait {
+            guard let tv = controller.textView else { return false }
+            return !(tv is StyledUITextView)
+        }
+        pump(0.2)
+        let sourceView = try XCTUnwrap(controller.textView)
+        XCTAssertFalse(sourceView.isEditable)
+        XCTAssertFalse(sourceView.isFirstResponder)
+        XCTAssertNil(sourceView.inputAccessoryView)
+
+        model.viewMode = .preview
+        wait {
+            controller.textView is StyledUITextView
+        }
+        pump(0.2)
+        let styledAgain = try XCTUnwrap(controller.textView as? StyledUITextView)
+        XCTAssertFalse(styledAgain.isEditable)
+        XCTAssertFalse(styledAgain.isFirstResponder)
+        XCTAssertNil(styledAgain.inputAccessoryView)
+    }
+
+    func testControllerHandoffWorksWhetherDetachPrecedesOrFollowsAttach() {
+        let controller = IOSEditorController()
+        let first = MarkdownEditingTextView(usingTextLayoutManager: false)
+        first.text = "Hello **world**"
+        let second = MarkdownEditingTextView(usingTextLayoutManager: false)
+        second.text = "Hello **world**"
+        let third = MarkdownEditingTextView(usingTextLayoutManager: false)
+        third.text = "Hello **world**"
+
+        // Order 1: detach before attach
+        controller.attach(first)
+        first.setMarkdownSelection(NSRange(location: 8, length: 5))
+        controller.detach(first)
+        controller.attach(second)
+        XCTAssertEqual(second.markdownSelection, NSRange(location: 8, length: 5))
+
+        // Order 2: attach before detach (late dismantleUIView must not clobber controller.textView)
+        second.setMarkdownSelection(NSRange(location: 2, length: 3))
+        controller.attach(third)
+        controller.detach(second)
+        XCTAssertTrue(controller.textView === third)
+        XCTAssertEqual(third.markdownSelection, NSRange(location: 2, length: 3))
+    }
+}

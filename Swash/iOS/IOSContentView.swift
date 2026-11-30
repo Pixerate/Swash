@@ -137,6 +137,8 @@ struct IOSContentView: View {
         .focusedSceneValue(\.formatCommandHandler, sceneActions.formatCommand)
         .focusedSceneValue(\.distractionFreeToggle, DistractionFreeToggle(isOn: distractionFree,
                                                                            toggle: sceneActions.toggleDistractionFree))
+        .focusedSceneValue(\.viewModeSelection, ViewModeSelection(current: viewMode,
+                                                                   select: sceneActions.selectViewMode))
         .focusedSceneValue(\.documentActivity, activity.activity)
         .onChange(of: partnerPaused) { _, paused in
             editor.setPartnerPaused(paused)
@@ -154,6 +156,7 @@ struct IOSContentView: View {
                     distractionFree.toggle()
                 }
             }
+            sceneActions.onSelectViewMode = { viewMode = $0 }
             editor.flavor = document.flavor
             editor.prewarmWritingPartner()
             refreshConflicts()
@@ -622,6 +625,7 @@ struct IOSContentView: View {
     private final class SceneActions {
         var onFormatCommand: (FormatCommand) -> Void = { _ in }
         var onToggleDistractionFree: () -> Void = {}
+        var onSelectViewMode: (ViewMode) -> Void = { _ in }
 
         /// A struct, not a bare closure: passing a closure to the generic `focusedSceneValue` wraps
         /// it in a new thunk each time, so even a stored one looked new on every pass.
@@ -630,6 +634,9 @@ struct IOSContentView: View {
         }
         private(set) lazy var toggleDistractionFree: () -> Void = { [unowned self] in
             onToggleDistractionFree()
+        }
+        private(set) lazy var selectViewMode: (ViewMode) -> Void = { [unowned self] in
+            onSelectViewMode($0)
         }
     }
 

@@ -117,6 +117,7 @@ struct SourceTextView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ textView: MarkdownEditingTextView, coordinator: Coordinator) {
+        coordinator.parent.controller.detach(textView)
         coordinator.retainer.dismantled(textView)
     }
 
