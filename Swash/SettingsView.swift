@@ -328,22 +328,20 @@ private struct WritingPartnerSettingsView: View {
         chatStats = WritingPartnerStats.load(voice: .chat)
     }
 
+    private var effectiveMode: WritingPartnerMode {
+        WritingPartnerProBridge.shared.effectiveMode(for: mode)
+    }
+
     var body: some View {
         Form {
             Section {
-                Picker("Writing partner", selection: $mode) {
-                    ForEach(WritingPartnerMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
                 Toggle(isOn: $suggestions) {
                     Text("Suggestions")
                     Text("Underlines fixes it isn't sure of instead of making them. Review with ⌥⌘' or the count in the status bar.")
                 }
-                .disabled(mode == .off)
+                .disabled(effectiveMode == .off)
                 Toggle("Announce suggestions with VoiceOver", isOn: $announceMarks)
-                    .disabled(mode == .off || !suggestions)
+                    .disabled(effectiveMode == .off || !suggestions)
                 LabeledContent("Voice") {
                     Text(WritingPartnerVoice.summary(for: flavor))
                         .foregroundStyle(.secondary)
@@ -351,13 +349,13 @@ private struct WritingPartnerSettingsView: View {
             } header: {
                 Text("Writing Partner")
             } footer: {
-                Text(mode.isOn ? "\(mode.summary) Every fix is its own undo step. Edit › Writing Partner Edits shows what it changed this session, to revert one edit or a whole layer." : mode.summary)
+                Text(effectiveMode.isOn ? "\(effectiveMode.summary) Every fix is its own undo step. Edit › Writing Partner › Writing Partner Edits… shows what it changed this session, to revert one edit or a whole layer." : "The writing partner is off. Turn it on from Edit › Writing Partner.")
                     .settingsFooterStyle()
                 Link("What the writing partner sends", destination: URL(string: "https://github.com/Pixerate/Swash/blob/main/docs/writing-partner-privacy.md")!)
                     .font(.footnote)
             }
 
-            WritingPartnerStyleSection(level: mode)
+            WritingPartnerStyleSection(level: effectiveMode)
 
             Section {
                 LabeledContent("When you pause") {
@@ -373,7 +371,7 @@ private struct WritingPartnerSettingsView: View {
                         Text("Basic fixes only").foregroundStyle(.secondary)
                     }
                 }
-                .disabled(mode == .off)
+                .disabled(effectiveMode == .off)
                 if let languageReason = unsupportedLanguageReason {
                     LabeledContent("Language") {
                         Text(languageReason)
@@ -398,7 +396,7 @@ private struct WritingPartnerSettingsView: View {
                 }
             } footer: {
                 if !access.isSubscribed {
-                    Text("Copyedit works on this Mac without Swash Pro. Without it, or offline, Ghostwrite uses Copyedit and Apple Intelligence on this Mac.")
+                    Text("Copyedit works on this Mac without Swash Pro. Ghostwrite requires Swash Pro; without it, or offline, the partner uses Copyedit and Apple Intelligence on this Mac.")
                         .settingsFooterStyle()
                 } else {
                     Text("Sends the paragraph you just wrote to Pixerate on pause: for corrections in Copyedit, and to rewrite it in Ghostwrite. Code, math, and tables are never sent.")
@@ -414,7 +412,7 @@ private struct WritingPartnerSettingsView: View {
                 Text("Converts straight quotes, dashes (--, ---), and ellipses (...) in prose only. Undo with ⌘Z to teach the partner to do it less.")
                     .settingsFooterStyle()
             }
-            .disabled(mode == .off)
+            .disabled(effectiveMode == .off)
 
             Section {
                 DisclosureGroup(isExpanded: $showLearnedRules) {

@@ -13,6 +13,7 @@ import PixerateStore
 
 struct IOSSettingsView: View {
     @AppStorage("markdownFlavor") private var markdownFlavor: MarkdownFlavor = .github
+    @AppStorage(WritingPartnerDefaults.mode) private var partnerMode: WritingPartnerMode = .copyedit
     @Environment(\.dismiss) private var dismiss
     var access: PixerateAccess = .shared
 
@@ -38,7 +39,7 @@ struct IOSSettingsView: View {
                         IOSWritingPartnerSettings()
                     } label: {
                         LabeledContent("Writing Partner",
-                                       value: (WritingPartnerMode(rawValue: UserDefaults.standard.string(forKey: WritingPartnerDefaults.mode) ?? "") ?? .copyedit).title)
+                                       value: WritingPartnerProBridge.shared.effectiveMode(for: partnerMode).title)
                     }
                 }
                 IOSTypographySettingsSections()

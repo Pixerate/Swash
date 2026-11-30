@@ -138,12 +138,14 @@ struct IOSContentView: View {
         .focusedSceneValue(\.distractionFreeToggle, DistractionFreeToggle(isOn: distractionFree,
                                                                            toggle: sceneActions.toggleDistractionFree))
         .focusedSceneValue(\.documentActivity, activity.activity)
+        .focusedSceneValue(\.showProPaywall, sceneActions.showProPaywall)
         .onChange(of: partnerPaused) { _, paused in
             editor.setPartnerPaused(paused)
         }
         .onAppear {
             editor.activity = activity
             editor.onPartnerPauseChange = { partnerPaused = $0 }
+            editor.onRequestProPaywall = { features.showingProPaywall = true }
             editor.onFindHintChange = { hint in
                 withAnimation(.easeInOut(duration: 0.2)) { findHint = hint }
             }
@@ -154,6 +156,7 @@ struct IOSContentView: View {
                     distractionFree.toggle()
                 }
             }
+            sceneActions.onShowProPaywall = { features.showingProPaywall = true }
             editor.flavor = document.flavor
             editor.prewarmWritingPartner()
             refreshConflicts()
@@ -622,6 +625,7 @@ struct IOSContentView: View {
     private final class SceneActions {
         var onFormatCommand: (FormatCommand) -> Void = { _ in }
         var onToggleDistractionFree: () -> Void = {}
+        var onShowProPaywall: () -> Void = {}
 
         /// A struct, not a bare closure: passing a closure to the generic `focusedSceneValue` wraps
         /// it in a new thunk each time, so even a stored one looked new on every pass.
@@ -630,6 +634,9 @@ struct IOSContentView: View {
         }
         private(set) lazy var toggleDistractionFree: () -> Void = { [unowned self] in
             onToggleDistractionFree()
+        }
+        private(set) lazy var showProPaywall = ProPaywallAction { [unowned self] in
+            onShowProPaywall()
         }
     }
 

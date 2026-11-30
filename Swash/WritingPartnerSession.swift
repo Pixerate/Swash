@@ -243,6 +243,9 @@ final class WritingPartnerSession {
     private(set) var layers = EditLayerStack()
     /// Called when the layers may have changed, for the edit layers list.
     var onLayersChange: (() -> Void)?
+    /// Called when the user selects a Pro-gated mode (e.g. Ghostwrite) from the first-run
+    /// introduction without an active Swash Pro subscription (#268, #269).
+    var onRequestProPaywall: (() -> Void)?
 
     // MARK: - Bandleader & Pause Tier (#101, #120)
     private var testingBandleader: (any WritingBandleader)?
@@ -261,6 +264,13 @@ final class WritingPartnerSession {
         testingBandleader != nil
             || MainActor.assumeIsolated { WritingBandleaderFactory.overrideBandleader != nil }
             || WritingPartnerDefaults.provider(defaults) != .none
+    }
+
+    private var effectiveMode: WritingPartnerMode {
+        let hasPro = testingBandleader != nil
+            || MainActor.assumeIsolated { WritingBandleaderFactory.overrideBandleader != nil }
+            || WritingBandleaderFactory.isPixerateAvailable()
+        return WritingPartnerDefaults.effectiveMode(defaults, hasPro: hasPro)
     }
 
     private struct Step {
@@ -289,15 +299,70 @@ final class WritingPartnerSession {
     }
 
     var partner: any WritingPartner
+    private nonisolated(unsafe) var defaultsObserver: NSObjectProtocol?
+    private var lastEffectiveMode: WritingPartnerMode
 
     init(partner: any WritingPartner = PunctuateVoice(), defaults: UserDefaults = .standard) {
         self.partner = partner
         self.defaults = defaults
+        self.lastEffectiveMode = WritingPartnerDefaults.effectiveMode(defaults)
+        self.defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: defaults,
+            queue: nil
+        ) { [weak self] _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.handleDefaultsDidChange() }
+            } else {
+                DispatchQueue.main.async { [weak self] in self?.handleDefaultsDidChange() }
+            }
+        }
     }
 
     /// Nonisolated: an isolated deinit crashes on the iOS Simulator (GOTCHAS #103).
     nonisolated deinit {
         if let undoObserver { NotificationCenter.default.removeObserver(undoObserver) }
+        if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
+    }
+
+    private func handleDefaultsDidChange() {
+        let effective = effectiveMode
+        guard effective != lastEffectiveMode else { return }
+        lastEffectiveMode = effective
+        modeDidChange(in: currentHost)
+    }
+
+    /// Synchronises this session when the app-wide mode changes in another window, menu, or toolbar:
+    /// switching to `.off` cancels any waiting pause/bandleader request immediately and restores
+    /// system text assists; switching to an active mode updates text assists.
+    func modeDidChange(in host: (any WritingPartnerHost)? = nil) {
+        let targetHost = host ?? currentHost
+        let effective = effectiveMode
+        lastEffectiveMode = effective
+        if effective == .off {
+            pendingBoundaries = []
+            pendingPasteRanges = []
+            formattingDirty = []
+            cancelFix()
+            resetBandleaderSession()
+            if let targetHost {
+                clearSuggestions(in: targetHost)
+                if hasActiveSuggestion {
+                    activeSuggestion = nil
+                    targetHost.partnerCanvas?.hideSuggestionPrompt()
+                }
+                hideIntroduction(in: targetHost)
+                dismissUndoReminder(in: targetHost)
+                targetHost.setSystemTextAssistsSuppressed(false)
+            } else {
+                activeSuggestion = nil
+                hasActiveIntroduction = false
+                hasActiveUndoReminder = false
+            }
+        } else {
+            let isOn = !isPaused && !hasActiveIntroduction
+            targetHost?.setSystemTextAssistsSuppressed(isOn)
+        }
     }
 
     /// True while the partner has nothing to do (for tests).
@@ -322,6 +387,14 @@ final class WritingPartnerSession {
 
     /// Chooses a level (Copyedit or Ghostwrite) from the first-run introduction and hides it.
     func chooseIntroductionMode(_ chosenMode: WritingPartnerMode, in host: (any WritingPartnerHost)? = nil) {
+        if chosenMode == .ghostwrite {
+            let hasPro = MainActor.assumeIsolated { WritingPartnerProBridge.shared.isSubscribed }
+            if !hasPro {
+                hideIntroduction(in: host)
+                onRequestProPaywall?()
+                return
+            }
+        }
         WritingPartnerDefaults.setIntroShown(true, defaults)
         defaults.set(chosenMode.rawValue, forKey: WritingPartnerDefaults.mode)
         hideIntroduction(in: host)
@@ -477,7 +550,7 @@ final class WritingPartnerSession {
         if hasActiveIntroduction {
             return
         }
-        if !isPaused, !WritingPartnerDefaults.introShown(defaults), WritingPartnerDefaults.mode(defaults) != .off {
+        if !isPaused, !WritingPartnerDefaults.introShown(defaults), effectiveMode != .off {
             hasActiveIntroduction = true
             let privacy = WritingPartnerCopy.privacy(signedIn: WritingPartnerDefaults.provider(defaults) == .pixerate)
             let announcement = "\(WritingPartnerCopy.introduction). \(privacy)"
@@ -570,7 +643,7 @@ final class WritingPartnerSession {
             }
             applied = []
         }
-        let mode = WritingPartnerDefaults.mode(defaults)
+        let mode = effectiveMode
         let isOn = mode != .off && !isPaused && !hasActiveIntroduction
         if !isOn {
             cancelFix()
@@ -639,7 +712,7 @@ final class WritingPartnerSession {
     /// published and styled the change, and one at a time: while the partner's cursor is playing a
     /// fix, new boundaries wait for it.
     func didChange(in host: any WritingPartnerHost) {
-        if WritingPartnerDefaults.mode(defaults) != .off && !isPaused && !hasActiveIntroduction && hasPauseProvider {
+        if effectiveMode != .off && !isPaused && !hasActiveIntroduction && hasPauseProvider {
             let rawText = host.partnerRawText
             let rawSelection = host.partnerRawSelection
             if let current = BandleaderContextExtractor.extract(from: rawText, caret: rawSelection.location, flavor: host.partnerFlavor) {
@@ -672,7 +745,7 @@ final class WritingPartnerSession {
     private func punctuate(in host: any WritingPartnerHost, isRetry: Bool = false) {
         let boundaries = pendingBoundaries
         pendingBoundaries = []
-        let mode = WritingPartnerDefaults.mode(defaults)
+        let mode = effectiveMode
         guard mode != .off, !isPaused, !hasActiveIntroduction, !host.partnerHasMarkedText,
               host.partnerCanEdit else { return }
         let raw = host.partnerRawText
@@ -790,7 +863,7 @@ final class WritingPartnerSession {
     /// Tidies the blocks the person changed and has since left. The block the caret is in waits,
     /// except for paste-continuation ranges which tidy immediately on the next run-loop turn.
     private func tidy(in host: any WritingPartnerHost) {
-        let mode = WritingPartnerDefaults.mode(defaults)
+        let mode = effectiveMode
         guard (!formattingDirty.isEmpty || !pendingPasteRanges.isEmpty),
               fixInFlight == nil, pendingBoundaries.isEmpty, !isScheduled,
               mode != .off, !isPaused, !hasActiveIntroduction, !host.partnerHasMarkedText,
@@ -1178,7 +1251,7 @@ final class WritingPartnerSession {
             fixInFlight = fix
             // The word it replaces is still where it was: the person may have changed it meanwhile
             let text = target.realText as NSString
-            guard WritingPartnerDefaults.mode(defaults) != .off, !isPaused, let host = target.host,
+            guard effectiveMode != .off, !isPaused, let host = target.host,
                   !host.partnerHasMarkedText, NSMaxRange(edit.range) <= text.length,
                   text.substring(with: edit.range) == edit.original else {
                 retry(fix)
@@ -1336,7 +1409,7 @@ final class WritingPartnerSession {
     private func retry(_ fix: Fix) {
         fixInFlight = nil
         guard !fix.isCancelled, !fix.isRetry, !fix.boundaries.isEmpty,
-              WritingPartnerDefaults.mode(defaults).isOn, !isPaused,
+              effectiveMode.isOn, !isPaused,
               let host = currentHost, !host.partnerHasMarkedText else {
             finish()
             return
@@ -1484,7 +1557,7 @@ final class WritingPartnerSession {
     func prewarmBandleaderIfNeeded(in host: (any WritingPartnerHost)? = nil) {
         guard let host = host ?? currentHost, host.partnerCanEdit else { return }
         currentHost = host
-        guard WritingPartnerDefaults.mode(defaults) != .off, !isPaused, !hasActiveIntroduction else { return }
+        guard effectiveMode != .off, !isPaused, !hasActiveIntroduction else { return }
 
         let factoryOverride = MainActor.assumeIsolated { WritingBandleaderFactory.overrideBandleader }
         let override = testingBandleader ?? factoryOverride
@@ -1516,7 +1589,7 @@ final class WritingPartnerSession {
     @MainActor
     private func evaluatePause(in host: any WritingPartnerHost) {
         pauseTask = nil
-        guard WritingPartnerDefaults.mode(defaults) != .off, !isPaused, !hasActiveIntroduction else { return }
+        guard effectiveMode != .off, !isPaused, !hasActiveIntroduction else { return }
         let provider = WritingPartnerDefaults.provider(defaults)
         let override = testingBandleader ?? WritingBandleaderFactory.overrideBandleader
         guard override != nil || provider != .none else { return }
@@ -1539,7 +1612,7 @@ final class WritingPartnerSession {
             voices: voices,
             language: detectedLanguage == .english ? nil : detectedLanguage.rawValue,
             feedback: recentFeedback,
-            engagementMode: WritingPartnerDefaults.mode(defaults).engagementMode
+            engagementMode: effectiveMode.engagementMode
         )
 
         leadTask?.cancel()
@@ -1571,7 +1644,7 @@ final class WritingPartnerSession {
         paragraphRange: NSRange,
         in host: any WritingPartnerHost
     ) {
-        let mode = WritingPartnerDefaults.mode(defaults)
+        let mode = effectiveMode
         guard mode != .off, !isPaused, !hasActiveIntroduction else { return }
         let spellingOn = WritingPartnerDefaults.spelling(defaults)
         let rawText = host.partnerRawText

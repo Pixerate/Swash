@@ -14,7 +14,9 @@
 
 import Foundation
 import NaturalLanguage
+import Observation
 import PixerateMarkdown
+import SwiftUI
 
 /// How much the writing partner does (#229): nothing, tidy up, or write with you.
 nonisolated enum WritingPartnerMode: String, CaseIterable, Identifiable, Sendable {
@@ -67,6 +69,30 @@ nonisolated enum WritingPartnerMode: String, CaseIterable, Identifiable, Sendabl
     /// Whether the partner is on at all.
     var isOn: Bool { self != .off }
 
+    /// SF Symbol representing this mode in menus and toolbars.
+    var symbolName: String {
+        switch self {
+        case .off: return "pencil.slash"
+        case .copyedit: return "character.cursor.ibeam"
+        case .ghostwrite: return "pencil.and.scribble"
+        }
+    }
+
+    /// SF Symbol shown in the toolbar when the writing partner is paused for a document.
+    static let pausedSymbolName = "pause.circle"
+
+    /// Digit used with `⌃⌥⌘` to switch to this mode from menus and hardware keyboards.
+    var shortcutDigit: Character {
+        switch self {
+        case .off: return "0"
+        case .copyedit: return "1"
+        case .ghostwrite: return "2"
+        }
+    }
+
+    /// Whether selecting this mode requires Swash Pro (#268).
+    var requiresPro: Bool { self == .ghostwrite }
+
     /// What the bandleader is asked to do on a pause (#229, Pixerate/schemas#87).
     var engagementMode: JazzTextEngagementMode? {
         switch self {
@@ -75,6 +101,66 @@ nonisolated enum WritingPartnerMode: String, CaseIterable, Identifiable, Sendabl
         case .ghostwrite: return .ghostwrite
         }
     }
+}
+
+/// Bridges Swash Pro entitlement state and paywall presentation into shared editor/menu views
+/// without importing `PixerateStore` or `PixerateAccount` (which `SwashQuickLookExtension` and
+/// headless test harnesses do not link, GOTCHAS #82, #119).
+@MainActor
+@Observable
+final class WritingPartnerProBridge {
+    static let shared = WritingPartnerProBridge()
+
+    var isSubscribed: Bool = false
+    var hasLoadedEntitlements: Bool = false
+    @ObservationIgnored var makePaywallSheet: (() -> AnyView)?
+
+    init(
+        isSubscribed: Bool = false,
+        hasLoadedEntitlements: Bool = false,
+        makePaywallSheet: (() -> AnyView)? = nil
+    ) {
+        self.isSubscribed = isSubscribed
+        self.hasLoadedEntitlements = hasLoadedEntitlements
+        self.makePaywallSheet = makePaywallSheet
+    }
+
+    static func preview(
+        isSubscribed: Bool,
+        hasLoadedEntitlements: Bool = true,
+        makePaywallSheet: (() -> AnyView)? = nil
+    ) -> WritingPartnerProBridge {
+        WritingPartnerProBridge(
+            isSubscribed: isSubscribed,
+            hasLoadedEntitlements: hasLoadedEntitlements,
+            makePaywallSheet: makePaywallSheet
+        )
+    }
+
+    /// Returns the effective mode for `stored`, falling back to `.copyedit` when Ghostwrite is
+    /// stored without an active Swash Pro subscription.
+    func effectiveMode(for stored: WritingPartnerMode) -> WritingPartnerMode {
+        (stored == .ghostwrite && !isSubscribed) ? .copyedit : stored
+    }
+
+    /// Attempts to select `newMode` in `defaults`. If `newMode == .ghostwrite` and `!isSubscribed`,
+    /// leaves `defaults` untouched, invokes `onPaywall()`, and returns `false`.
+    @discardableResult
+    func selectMode(
+        _ newMode: WritingPartnerMode,
+        defaults: UserDefaults = .standard,
+        onPaywall: () -> Void
+    ) -> Bool {
+        if newMode.requiresPro && !isSubscribed {
+            onPaywall()
+            return false
+        }
+        defaults.set(newMode.rawValue, forKey: WritingPartnerDefaults.mode)
+        return true
+    }
+
+    /// Nonisolated: an isolated deinit crashes on the iOS Simulator (GOTCHAS #103).
+    nonisolated deinit {}
 }
 
 /// What the Partner style preview plays for each level (#229), on macOS and iOS: Off shows the
@@ -342,6 +428,17 @@ nonisolated enum WritingPartnerDefaults {
     /// upgrade setting takes precedence.
     static func mode(_ defaults: UserDefaults = .standard) -> WritingPartnerMode {
         defaults.string(forKey: mode).flatMap(WritingPartnerMode.init(rawValue:)) ?? .copyedit
+    }
+
+    /// Effective mode for runtime behaviour (#268): falls back to `.copyedit` when `.ghostwrite`
+    /// is stored without Swash Pro, without overwriting `UserDefaults` so Ghostwrite returns once
+    /// entitlements finish loading or Pro is renewed.
+    static func effectiveMode(
+        _ defaults: UserDefaults = .standard,
+        hasPro: Bool = WritingBandleaderFactory.isPixerateAvailable()
+    ) -> WritingPartnerMode {
+        let stored = mode(defaults)
+        return (stored == .ghostwrite && !hasPro) ? .copyedit : stored
     }
 
     /// Who answers when the person pauses (#101). Not a choice: Pixerate when signed in (signing in

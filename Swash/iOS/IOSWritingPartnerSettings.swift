@@ -38,29 +38,27 @@ struct IOSWritingPartnerSettings: View {
         return provider == .onDevice ? "On this device (Apple Intelligence)" : "Basic fixes only"
     }
 
+    private var effectiveMode: WritingPartnerMode {
+        WritingPartnerProBridge.shared.effectiveMode(for: mode)
+    }
+
     // The same five sections as the Mac's Settings › Writing (#229)
     var body: some View {
         Form {
             Section {
-                Picker("Writing partner", selection: $mode) {
-                    ForEach(WritingPartnerMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
                 Toggle(isOn: $suggestions) {
                     Text("Suggestions")
                     Text("Underlines fixes it isn't sure of instead of making them.")
                 }
-                .disabled(mode == .off)
+                .disabled(effectiveMode == .off)
                 Toggle("Announce suggestions with VoiceOver", isOn: $announceMarks)
-                    .disabled(mode == .off || !suggestions)
+                    .disabled(effectiveMode == .off || !suggestions)
                 LabeledContent("Voice", value: WritingPartnerVoice.summary(for: flavor))
             } footer: {
-                Text(mode.isOn ? "\(mode.summary) Each fix is its own undo step. Writing Partner Edits in the editor's menu shows what it changed, to revert one edit or a whole layer." : mode.summary)
+                Text(effectiveMode.isOn ? "\(effectiveMode.summary) Each fix is its own undo step. Writing Partner Edits in the Writing menu shows what it changed, to revert one edit or a whole layer." : "The writing partner is off. Turn it on from the Writing menu while writing.")
             }
 
-            IOSWritingPartnerStyleSection(level: mode)
+            IOSWritingPartnerStyleSection(level: effectiveMode)
 
             Section {
                 LabeledContent("When you pause", value: pauseTier)
@@ -71,17 +69,17 @@ struct IOSWritingPartnerSettings: View {
                 if access.isSubscribed {
                     Text("Sends the paragraph you just wrote to Pixerate when you pause: for corrections in Copyedit, and to rewrite it in Ghostwrite. Code, math and tables are never sent. Without a connection, the partner carries on with what this device can do.")
                 } else {
-                    Text("Copyedit works without Swash Pro. Without it, or offline, Ghostwrite uses Copyedit and Apple Intelligence on this device.")
+                    Text("Copyedit works without Swash Pro. Ghostwrite requires Swash Pro; without it, or offline, the partner uses Copyedit and Apple Intelligence on this device.")
                 }
             }
-            .disabled(mode == .off)
+            .disabled(effectiveMode == .off)
 
             Section {
                 Toggle("Curly quotes", isOn: $curlyQuotes)
             } header: {
                 Text("Typography")
             }
-            .disabled(mode == .off)
+            .disabled(effectiveMode == .off)
 
             Section {
                 ForEach(learnedRules, id: \.self) { rule in

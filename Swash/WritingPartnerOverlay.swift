@@ -1212,6 +1212,12 @@ final class PartnerIntroductionView: NSView {
         self.onChooseMode = onChooseMode
         self.onDismiss = onDismiss
         sampleView.style = WritingPartnerDefaults.style()
+        let hasPro = WritingPartnerProBridge.shared.isSubscribed
+        ghostwriteButton.title = hasPro ? WritingPartnerMode.ghostwrite.title : "Ghostwrite (Pro)"
+        ghostwriteButton.toolTip = hasPro
+            ? "Copyedit, and rewrite what you wrote in place when you pause"
+            : "Requires Swash Pro. Opens Swash Pro options."
+        ghostwriteButton.setAccessibilityLabel(hasPro ? "Turn on Ghostwrite" : "Ghostwrite, requires Swash Pro")
         let privacy = Self.privacyText(signedIn: WritingPartnerDefaults.provider() == .pixerate)
         privacyLabel.stringValue = privacy
         setAccessibilityLabel("\(Self.noteText). \(privacy) Choose Copyedit, Ghostwrite, or Not now.")
@@ -1279,7 +1285,7 @@ final class PartnerIntroductionView: NSView {
         let buttonH: CGFloat = 24
         let buttonY = bounds.height - padY - buttonH
         let notNowW: CGFloat = 76
-        let ghostwriteW: CGFloat = 92
+        let ghostwriteW: CGFloat = WritingPartnerProBridge.shared.isSubscribed ? 92 : 112
         let copyeditW: CGFloat = 92
 
         if isPresentedAsSheet {
@@ -1301,7 +1307,7 @@ final class PartnerIntroductionView: NSView {
 /// explaining where to pause the partner for this document or turn it off in Settings › Writing.
 @MainActor
 final class PartnerUndoReminderView: NSView {
-    nonisolated static let messageText = "Pause for this document in Edit › Pause Writing Partner (⌥⌘P), or turn it off in Settings › Writing."
+    nonisolated static let messageText = "Pause for this document in Edit › Writing Partner (⌥⌘P), or turn it off there."
     nonisolated static let preferredSize = NSSize(width: 460, height: 42)
 
     let messageLabel = NSTextField(wrappingLabelWithString: PartnerUndoReminderView.messageText)

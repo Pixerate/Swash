@@ -265,17 +265,52 @@ struct PixerateAccountSections: View {
     static func proFeatures() -> [String] {
         #if os(iOS)
         return [
+            "Ghostwrite: prose rewritten and filled out in place when you pause",
             "Paragraph structure and grammar suggestions when you pause",
             "Personal vocabulary and house style across devices",
             "Quick Note tidy-up on pause or save, on the Mac"
         ]
         #else
         return [
+            "Ghostwrite: prose rewritten and filled out in place when you pause",
             "Paragraph structure and grammar suggestions when you pause",
             "Quick Note tidy-up on pause or save",
             "Personal vocabulary and house style across devices"
         ]
         #endif
+    }
+}
+
+/// Sheet presenting Swash Pro upgrade / sign-in when choosing a Pro-gated writing partner mode
+/// (e.g. Ghostwrite from the menu or toolbar without an active subscription, #268, #269).
+struct SwashProPaywallSheet: View {
+    var access: PixerateAccess = .shared
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                PixerateAccountSections(access: access)
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Swash Pro")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            .sheetRootNavigation()
+            .horizontalBarsOnly()
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, idealWidth: 460, minHeight: 360)
+        #endif
+        .onChange(of: access.isSubscribed) { _, subscribed in
+            if subscribed { dismiss() }
+        }
     }
 }
 

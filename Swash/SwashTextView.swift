@@ -952,11 +952,13 @@ class SwashNSTextView: NSTextView {
                 coordinator.writingPartner.chooseIntroductionMode(.copyedit, in: self, coordinator: coordinator)
                 return true
             })
-            actions.append(NSAccessibilityCustomAction(name: "Turn on Ghostwrite") { [weak self, weak coordinator] in
-                guard let self, let coordinator else { return false }
-                coordinator.writingPartner.chooseIntroductionMode(.ghostwrite, in: self, coordinator: coordinator)
-                return true
-            })
+            if WritingPartnerProBridge.shared.isSubscribed {
+                actions.append(NSAccessibilityCustomAction(name: "Turn on Ghostwrite") { [weak self, weak coordinator] in
+                    guard let self, let coordinator else { return false }
+                    coordinator.writingPartner.chooseIntroductionMode(.ghostwrite, in: self, coordinator: coordinator)
+                    return true
+                })
+            }
             actions.append(NSAccessibilityCustomAction(name: "Not now") { [weak self, weak coordinator] in
                 guard let self, let coordinator else { return false }
                 coordinator.writingPartner.dismissIntroduction(in: self)
@@ -1366,6 +1368,7 @@ struct SwashTextView: NSViewRepresentable {
     var typography = EditorTypography()
     var isPartnerPaused: Bool = false
     var onPartnerPauseChange: ((Bool) -> Void)? = nil
+    var onRequestProPaywall: (() -> Void)? = nil
     
     init(
         text: Binding<String>,
@@ -1384,7 +1387,8 @@ struct SwashTextView: NSViewRepresentable {
         writingOptions: WritingOptions = WritingOptions(),
         typography: EditorTypography = EditorTypography(),
         isPartnerPaused: Bool = false,
-        onPartnerPauseChange: ((Bool) -> Void)? = nil
+        onPartnerPauseChange: ((Bool) -> Void)? = nil,
+        onRequestProPaywall: (() -> Void)? = nil
     ) {
         self._text = text
         self._selectedRange = selectedRange
@@ -1403,6 +1407,7 @@ struct SwashTextView: NSViewRepresentable {
         self.typography = typography
         self.isPartnerPaused = isPartnerPaused
         self.onPartnerPauseChange = onPartnerPauseChange
+        self.onRequestProPaywall = onRequestProPaywall
     }
     
     func makeNSView(context: Context) -> NSScrollView {
@@ -1582,6 +1587,7 @@ struct SwashTextView: NSViewRepresentable {
         
         context.coordinator.applyWritingOptions(writingOptions, in: textView)
         context.coordinator.writingPartner.onPauseChange = onPartnerPauseChange
+        context.coordinator.writingPartner.onRequestProPaywall = onRequestProPaywall
         context.coordinator.writingPartner.onMarksChange = { [weak controller] count in controller?.partnerMarksDidChange(count) }
         context.coordinator.writingPartner.onLayersChange = { [weak controller, weak partner = context.coordinator.writingPartner] in
             controller?.partnerLayersDidChange(partner?.layers.edits.count ?? 0)
