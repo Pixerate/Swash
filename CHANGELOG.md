@@ -1,5 +1,24 @@
 # swash
 
+## 1.56.0
+
+### Minor Changes
+
+- aa267f5: Detect and repair broken and split list items in the writing partner: auto-tidy missing marker spaces, Unicode bullets, malformed task boxes, dangling empty markers, empty list stubs, stray blank lines, and mismatched ordered delimiters on block leave, and group split lists for pause-tier "Fix list" suggestions (Fixes Pixerate/Swash#227).
+
+### Patch Changes
+
+- d41fca1: Update the brand docs for the recoloured Swash sticker set, which now uses the app's own palette instead of ink and parchment. Add the marketing site's accent for tinted pages, and correct the light and dark accent values in APP_ICON.md.
+- be90cdc: Bump Pixerate/editor to 0.90.0 to adopt `FormatCommand: Hashable`, `.checkList`, and `FormatCommandEdits.activeFormats(at:in:)` in `Swash/SlackMarkdown.swift` (SWA-88).
+- 600fd6b: Add a "Keep Both" option to iCloud conflict resolution that saves conflicting versions as separate files, and warn users that unchosen versions are permanently deleted.
+- 5f284d8: Extend `PunctuateVoice` with `NLTagger`-backed predicate-adjective `itsBefore` restoration, `-s` plural-noun/3sg-verb homograph guarding, and contextual `wont`/`won't` and `lets`/`let's` contraction disambiguation.
+- 1c7b4a5: CI: stop rendering iOS preview screenshots in a separate job and committing them to pull requests. PR Build's iOS tests already run `PreviewSnapshotTests`; they now upload the screenshots as the `ios-preview-screenshots` artifact instead.
+  
+  CI also runs the changeset check on Linux instead of a macOS runner, and skips PR Build for pull requests that only change Markdown, `docs/` or `site/`.
+- 4bc82b1: Add callout type sub-options, photo/file picker image insertion with markdown template fallback, and focus restoration to the iOS Insert panel, along with block insertion tests for Formatted and Source modes.
+- c2c0904: Pre-warm the on-device `LanguageModelSession` on document open, key-window activation, and scene activation so the first editing pause avoids cold-start latency (SWA-43).
+- 39a36cf: Remove redundant partner style description footer from macOS Settings › Writing.
+
 ## 1.55.0
 
 ### Minor Changes
