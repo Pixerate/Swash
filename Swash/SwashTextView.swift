@@ -2268,21 +2268,87 @@ struct SwashTextView: NSViewRepresentable {
             return true
         }
         
+        /// Whether choosing Table, Callout, or Code Block from the "/" menu presents the interactive
+        /// configuration popover before inserting Markdown.
+        static var presentsBlockWizardOnInsert = true
+        private var activeBlockWizardPopover: NSPopover?
+
         private func presentBlockMenu(in textView: NSTextView, slashLocation: Int) {
             let caret = textView.selectedRange()
             var point = NSPoint(x: textView.textContainerOrigin.x, y: textView.textContainerOrigin.y)
+            var anchorRect = NSRect(origin: point, size: NSSize(width: 1, height: 18))
             if let window = textView.window {
                 let screenRect = textView.firstRect(forCharacterRange: NSRange(location: caret.location, length: 0), actualRange: nil)
                 let windowRect = window.convertFromScreen(screenRect)
                 let local = textView.convert(windowRect, from: nil)
                 point = NSPoint(x: local.minX, y: textView.isFlipped ? local.maxY + 4 : local.minY - 4)
+                anchorRect = NSRect(x: local.minX, y: local.minY, width: max(1, local.width), height: max(18, local.height))
             }
             Coordinator.blockMenuPresenter(textView, point) { [weak self, weak textView] kind in
                 guard let self = self, let textView = textView, let kind = kind, let storage = textView.textStorage else { return }
+                if Coordinator.presentsBlockWizardOnInsert,
+                   textView.window != nil,
+                   let wizardKind = Self.wizardKind(for: kind) {
+                    self.presentBlockWizardPopover(for: wizardKind, in: textView, at: anchorRect, slashLocation: slashLocation)
+                    return
+                }
                 let raw = self.buildRawMarkdown(from: storage)
                 guard let edit = MarkdownEditingCommands.insertBlock(kind, text: raw, slashLocation: slashLocation) else { return }
                 self.applyEdit(in: textView, newRawText: edit.text, rawSelection: edit.selection, actionName: kind.title)
             }
+        }
+
+        private static func wizardKind(for blockInsert: MarkdownEditingCommands.BlockInsert) -> BlockWizardKind? {
+            switch blockInsert {
+            case .table: return .table
+            case .callout: return .callout
+            case .codeBlock: return .codeBlock
+            default: return nil
+            }
+        }
+
+        private func presentBlockWizardPopover(
+            for kind: BlockWizardKind,
+            in textView: NSTextView,
+            at anchorRect: NSRect,
+            slashLocation: Int
+        ) {
+            activeBlockWizardPopover?.close()
+            let popover = NSPopover()
+            popover.behavior = .transient
+
+            let wizard = BlockConfigurationWizardView(
+                kind: kind,
+                onInsertTable: { [weak self, weak textView, weak popover] config in
+                    popover?.close()
+                    guard let self, let textView, let storage = textView.textStorage else { return }
+                    let raw = self.buildRawMarkdown(from: storage)
+                    guard let edit = MarkdownEditingCommands.insertConfiguredTable(config, text: raw, slashLocation: slashLocation) else { return }
+                    self.applyEdit(in: textView, newRawText: edit.text, rawSelection: edit.selection, actionName: "Insert Table")
+                },
+                onInsertCallout: { [weak self, weak textView, weak popover] config in
+                    popover?.close()
+                    guard let self, let textView, let storage = textView.textStorage else { return }
+                    let raw = self.buildRawMarkdown(from: storage)
+                    guard let edit = MarkdownEditingCommands.insertConfiguredCallout(config, text: raw, slashLocation: slashLocation) else { return }
+                    let actionName = config.alertType == .note ? "Insert Callout" : "Insert \(config.alertType.title) Callout"
+                    self.applyEdit(in: textView, newRawText: edit.text, rawSelection: edit.selection, actionName: actionName)
+                },
+                onInsertCodeBlock: { [weak self, weak textView, weak popover] config in
+                    popover?.close()
+                    guard let self, let textView, let storage = textView.textStorage else { return }
+                    let raw = self.buildRawMarkdown(from: storage)
+                    guard let edit = MarkdownEditingCommands.insertConfiguredCodeBlock(config, text: raw, slashLocation: slashLocation) else { return }
+                    self.applyEdit(in: textView, newRawText: edit.text, rawSelection: edit.selection, actionName: "Insert Code Block")
+                },
+                onCancel: { [weak popover] in
+                    popover?.close()
+                }
+            )
+
+            popover.contentViewController = NSHostingController(rootView: wizard)
+            activeBlockWizardPopover = popover
+            popover.show(relativeTo: anchorRect, of: textView, preferredEdge: .maxY)
         }
         
         // MARK: Code block language

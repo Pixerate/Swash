@@ -2,6 +2,8 @@
 
 Swash's writing partner works in tiers. This page lists, for each one, what leaves your Mac, iPhone or iPad, when, and what is kept. The request format is public: [Pixerate/schemas](https://github.com/Pixerate/schemas), the `jazz` text-lead types.
 
+Swash's Pixerate cloud services are operated by **Pixerate Limited** (registered in England and Wales, company number `17610585`). For full data-controller details, registered office address, and your privacy rights, see the [Pixerate Privacy Policy](https://pixerate.com/privacy).
+
 ## As you type: nothing leaves your device
 
 The fixes made while you type all run on your device, with or without Swash Pro or an account. These are capital I, apostrophes, sentence capitals, full stops and question marks, `OK`, commas before "but", and spelling. The rules come from Pixerate's open editor package (`TextMechanics`). Spelling uses the system spell checker, in place of its autocorrect.

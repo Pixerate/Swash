@@ -275,7 +275,13 @@ const showcase = [
           Effects by <a class="text-ink underline decoration-line underline-offset-4" href="https://flair.pixerate.com">Flair</a>.
         </p>
       </div>
-      <p class="text-xs text-muted">© {new Date().getFullYear()} Pixerate Limited. All rights reserved.</p>
+      <div class="flex flex-col gap-3 text-xs text-muted sm:flex-row sm:items-center">
+        <p>© {new Date().getFullYear()} Pixerate Limited. All rights reserved.</p>
+        <div class="flex items-center gap-4 sm:ml-auto">
+          <a class="hover:text-ink underline decoration-line underline-offset-4" href="https://pixerate.com/privacy">Privacy</a>
+          <a class="hover:text-ink underline decoration-line underline-offset-4" href="https://pixerate.com/terms">Terms</a>
+        </div>
+      </div>
     </div>
   </footer>
 </Base>
