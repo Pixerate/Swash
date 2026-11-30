@@ -34,6 +34,11 @@ struct InteractiveTableView: View {
     let initialData: MarkdownTableData
     let flavor: MarkdownFlavor
     var isEditable: Bool = true
+    /// Whether the table keeps room for its editing controls (the column menus and the Add Row /
+    /// Add Column footer) when it isn't editable. The editors' tables do, so a document moving from
+    /// reading into writing doesn't resize them (READING_AND_WRITING_PLAN.md section 3); the
+    /// preview's read-only tables don't.
+    var reservesEditingSpace: Bool = true
     var onChange: ((MarkdownTableData) -> Void)? = nil
     /// Called when a cell starts editing, so the editor can end its own selection.
     var onBeginEditing: (() -> Void)? = nil
@@ -54,11 +59,13 @@ struct InteractiveTableView: View {
         let col: Int
     }
 
-    init(tableData: MarkdownTableData, flavor: MarkdownFlavor, isEditable: Bool = true, fontSize: CGFloat = CellTextField.defaultFontSize,
+    init(tableData: MarkdownTableData, flavor: MarkdownFlavor, isEditable: Bool = true, reservesEditingSpace: Bool? = nil,
+         fontSize: CGFloat = CellTextField.defaultFontSize,
          onChange: ((MarkdownTableData) -> Void)? = nil, onBeginEditing: (() -> Void)? = nil) {
         self.initialData = tableData
         self.flavor = flavor
         self.isEditable = isEditable
+        self.reservesEditingSpace = reservesEditingSpace ?? isEditable
         self.fontSize = fontSize
         self.onChange = onChange
         self.onBeginEditing = onBeginEditing
@@ -97,9 +104,10 @@ struct InteractiveTableView: View {
                 .cornerRadius(6)
             }
 
-            // Table Controls Footer (Visible when editable)
-            if isEditable {
-                let isFocused = editingCell != nil
+            // Table Controls Footer (visible while a cell is being edited; laid out whenever the
+            // table keeps room for editing, so it doesn't resize as editing becomes possible)
+            if reservesEditingSpace {
+                let isFocused = isEditable && editingCell != nil
                 HStack(spacing: 12) {
                     Button(action: { addRow() }) {
                         HStack(spacing: 4) {
@@ -155,7 +163,7 @@ struct InteractiveTableView: View {
         let headerFont = PlatformFont.systemFont(ofSize: fontSize, weight: .bold)
         let rowFont = PlatformFont.systemFont(ofSize: fontSize, weight: .regular)
         let cellPadding: CGFloat = 24 // 12 pt leading + 12 pt trailing
-        let menuWidth: CGFloat = isEditable ? 18 : 0 // 14 pt menu button + 4 pt spacing
+        let menuWidth: CGFloat = reservesEditingSpace ? 18 : 0 // 14 pt menu button + 4 pt spacing
         let minColWidth: CGFloat = 110
 
         return (0..<headers.count).map { colIndex in
@@ -187,8 +195,8 @@ struct InteractiveTableView: View {
                 HStack(spacing: 4) {
                     cellContent(text: headers[colIndex], index: CellIndex(row: -1, col: colIndex), isHeader: true)
                     
-                    if isEditable {
-                        let showsMenu = hoveredColumn == colIndex || editingCell?.col == colIndex
+                    if reservesEditingSpace {
+                        let showsMenu = isEditable && (hoveredColumn == colIndex || editingCell?.col == colIndex)
                         Menu {
                             Button("Align Left") { setAlignment(.left, for: colIndex) }
                             Button("Align Center") { setAlignment(.center, for: colIndex) }
@@ -1078,6 +1086,14 @@ final class TableAttachmentCell: NSTextAttachmentCell {
     var flavor: MarkdownFlavor
     var onUpdate: ((MarkdownTableData) -> Void)?
     let fontSize: CGFloat
+    /// Follows the text view's `isEditable`: a document being read has read-only tables, laid out
+    /// at the same size (`reservesEditingSpace`), so entering writing doesn't move the text.
+    var isTableEditable = true {
+        didSet {
+            guard isTableEditable != oldValue, let hostingView else { return }
+            MainActor.assumeIsolated { hostingView.rootView = makeRootView() }
+        }
+    }
     
     init(tableData: MarkdownTableData, flavor: MarkdownFlavor, fontSize: CGFloat = CellTextField.defaultFontSize, onUpdate: ((MarkdownTableData) -> Void)?) {
         self.tableData = tableData
@@ -1113,10 +1129,19 @@ final class TableAttachmentCell: NSTextAttachmentCell {
     /// The table's view, created on first use. It is added to the text view when first drawn.
     @MainActor private func makeHostingView() -> TableHostingView<InteractiveTableView> {
         if let hv = hostingView { return hv }
-        let hv = TableHostingView(rootView: InteractiveTableView(
+        let hv = TableHostingView(rootView: makeRootView())
+        hostingView = hv
+        return hv
+    }
+
+    /// The table's SwiftUI view, on the current data. Replacing the hosting view's root with a new
+    /// one keeps its state (the cell being edited).
+    @MainActor private func makeRootView() -> InteractiveTableView {
+        InteractiveTableView(
             tableData: tableData,
             flavor: flavor,
-            isEditable: true,
+            isEditable: isTableEditable,
+            reservesEditingSpace: true,
             fontSize: fontSize,
             onChange: { [weak self] newTableData in
                 DispatchQueue.main.async {
@@ -1139,9 +1164,7 @@ final class TableAttachmentCell: NSTextAttachmentCell {
                     parentView.setSelectedRange(NSRange(location: location, length: 0))
                 }
             }
-        ))
-        hostingView = hv
-        return hv
+        )
     }
     
     /// The text view the table is drawn in.
@@ -1165,6 +1188,7 @@ final class TableAttachmentCell: NSTextAttachmentCell {
         
         MainActor.assumeIsolated {
             self.parentView = parentView
+            if self.isTableEditable != parentView.isEditable { self.isTableEditable = parentView.isEditable }
             let hv = self.makeHostingView()
             if hv.superview != parentView {
                 parentView.addSubview(hv, positioned: .above, relativeTo: nil)
@@ -1247,6 +1271,26 @@ final class TableTextAttachment: NSTextAttachment, RawMarkdownAttachment {
             tableData = updated
         }
     )
+    .padding()
+}
+
+/// A table in a document being read: read-only, at the size it has while editable (its column
+/// menus and footer keep their room), so entering writing doesn't move the text.
+#Preview("Interactive Table - Reading", traits: .sizeThatFitsLayout) {
+    @Previewable @State var isEditable = false
+    VStack(alignment: .leading) {
+        Toggle("Writing", isOn: $isEditable)
+        InteractiveTableView(
+            tableData: MarkdownTableData(
+                headers: ["Product", "Price"],
+                alignments: [.left, .right],
+                rows: [["Laptop", "$999"], ["Coffee Mug", "$15"]]
+            ),
+            flavor: .github,
+            isEditable: isEditable,
+            reservesEditingSpace: true
+        )
+    }
     .padding()
 }
 

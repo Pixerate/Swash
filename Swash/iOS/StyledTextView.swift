@@ -66,7 +66,7 @@ struct StyledTextView: UIViewRepresentable {
         controller.attach(textView)
         textView.flavor = flavor
         textView.baseURL = baseURL
-        textView.installFormattingBar(enabled: formattingEnabled)
+        textView.applyActivity(formattingEnabled: formattingEnabled)
         context.coordinator.textView = textView
         context.coordinator.installWritingPartner(in: textView)
         context.coordinator.applyWritingOptions(writingOptions, in: textView)
@@ -80,8 +80,8 @@ struct StyledTextView: UIViewRepresentable {
         coordinator.parent = self
         textView.flavor = flavor
         textView.baseURL = baseURL
-        textView.installFormattingBar(enabled: formattingEnabled)
         controller.attach(textView)
+        textView.applyActivity(formattingEnabled: formattingEnabled)
         textView.setTopBarInset(topInset)
         coordinator.isUpdatingFromSwiftUI = true
         defer { coordinator.isUpdatingFromSwiftUI = false }
@@ -550,9 +550,9 @@ struct StyledTextView: UIViewRepresentable {
         }
 
         /// Whether the affordance can appear at all: the setting is on, formatting is (not
-        /// distraction-free) and the flavour has blocks to insert (Slack mrkdwn has none of them).
+        /// distraction-free), the document is being written and the flavour has blocks to insert (Slack mrkdwn has none of them).
         var insertAffordanceIsAvailable: Bool {
-            showEmptyLineInsertAffordance && parent.formattingEnabled && parent.flavor != .slack
+            showEmptyLineInsertAffordance && parent.formattingEnabled && parent.controller.isWriting && parent.flavor != .slack
         }
 
         /// Whether the empty line at the caret takes a new block: not a blank line inside fenced or
@@ -1563,6 +1563,28 @@ final class StyledUITextView: MarkdownEditingTextView {
 
     // MARK: Tables
 
+    /// A table attachment's SwiftUI view: read-only while the document is being read, at the size
+    /// it has while editable, so entering writing doesn't move the text below it.
+    private func tableView(for table: TableTextAttachment) -> InteractiveTableView {
+        InteractiveTableView(
+            tableData: table.tableData, flavor: table.flavor, isEditable: isEditable, reservesEditingSpace: true,
+            fontSize: coordinator?.parent.typography.tableFontSize ?? CellTextField.defaultFontSize,
+            onChange: { [weak table] data in table?.onUpdate?(data) })
+    }
+
+    /// Reading has no insert affordance and read-only tables. A new root view keeps the hosted
+    /// table's state.
+    override func editabilityDidChange() {
+        super.editabilityDidChange()
+        if !isEditable {
+            coordinator?.cancelInsertAffordanceTimer()
+            hideInsertAffordance(animated: false)
+        }
+        for table in placedTables.values {
+            table.host?.rootView = tableView(for: table)
+        }
+    }
+
     /// Removes every hosted table (before the storage is rebuilt).
     func removeAllTableViews() {
         for table in placedTables.values { table.host?.view.removeFromSuperview() }
@@ -1584,10 +1606,7 @@ final class StyledUITextView: MarkdownEditingTextView {
             if let existing = table.host {
                 host = existing
             } else {
-                host = UIHostingController(rootView: InteractiveTableView(
-                    tableData: table.tableData, flavor: table.flavor, isEditable: true,
-                    fontSize: coordinator?.parent.typography.tableFontSize ?? CellTextField.defaultFontSize,
-                    onChange: { [weak table] data in table?.onUpdate?(data) }))
+                host = UIHostingController(rootView: tableView(for: table))
                 host.view.backgroundColor = .clear
                 host.sizingOptions = []
                 table.host = host

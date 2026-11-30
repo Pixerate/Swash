@@ -52,7 +52,7 @@ struct SourceTextView: UIViewRepresentable {
         controller.attach(textView)
         textView.flavor = flavor
         textView.baseURL = baseURL
-        textView.installFormattingBar(enabled: formattingEnabled)
+        textView.applyActivity(formattingEnabled: formattingEnabled)
         textView.setTopBarInset(topInset)
         context.coordinator.lastBaseURL = baseURL
         context.coordinator.installWritingPartner(in: textView)
@@ -81,7 +81,7 @@ struct SourceTextView: UIViewRepresentable {
         }
         textView.flavor = flavor
         textView.baseURL = baseURL
-        textView.installFormattingBar(enabled: formattingEnabled)
+        textView.applyActivity(formattingEnabled: formattingEnabled)
         textView.setTopBarInset(topInset)
         if context.coordinator.lastTextSize != textSize {
             context.coordinator.lastTextSize = textSize

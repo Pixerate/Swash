@@ -25,7 +25,7 @@ struct IOSContentView: View {
     @State private var editor = IOSEditorController()
     /// Whether this document is being read or written. `@State`, not scene storage: reopening the
     /// document, or the system restoring the scene, starts again (READING_AND_WRITING.md).
-    @State private var activity = DocumentActivityModel()
+    @State private var activity: DocumentActivityModel
     @State private var showingSettings = false
     @State private var distractionFree = false
     @AppStorage(WritingDefaults.focusMode) private var focusMode = false
@@ -53,9 +53,12 @@ struct IOSContentView: View {
 
     // Explicit, because `typography` is a private stored property, which would
     // otherwise make the memberwise initializer private.
-    init(document: Binding<SwashDocument>, fileURL: URL?) {
+    /// `startingIn` overrides what the document opens in (`DocumentActivityModel.openingActivity`),
+    /// for previews and tests of reading.
+    init(document: Binding<SwashDocument>, fileURL: URL?, startingIn: DocumentActivity? = nil) {
         _document = document
         self.fileURL = fileURL
+        _activity = State(initialValue: DocumentActivityModel(startingIn: startingIn ?? DocumentActivityModel.openingActivity))
     }
 
     /// What the document screen shows around the editor.
@@ -718,6 +721,15 @@ struct IOSDocumentChrome: Equatable {
         IOSContentView(document: $document, fileURL: nil)
     }
     .defaultAppStorage(defaults)
+}
+
+/// Reading: no caret, keyboard, formatting bar or insert affordance, and read-only tables laid out
+/// as they are while writing.
+#Preview("iOS Editor - Reading") {
+    @Previewable @State var document = SwashSampleDocument.tablesAndMath
+    NavigationStack {
+        IOSContentView(document: $document, fileURL: nil, startingIn: .reading)
+    }
 }
 
 #Preview("iOS Editor - Dark Mode") {

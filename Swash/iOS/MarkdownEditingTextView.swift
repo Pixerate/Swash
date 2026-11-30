@@ -24,7 +24,16 @@ final class IOSEditorController {
     /// Whether the document is being read or written, set by `IOSContentView`, which owns it (one
     /// per document, above the retained editors, so it survives an iPhone Duo folding). The text
     /// views ask it and move it into writing; nil only before the document screen first appears.
-    var activity: DocumentActivityModel?
+    var activity: DocumentActivityModel? {
+        didSet {
+            // Editable the moment the document enters writing, so a trigger can go on to edit
+            activity?.onEnterWriting(for: self) { [weak self] in self?.textView?.applyActivity() }
+            textView?.applyActivity()
+        }
+    }
+    /// Whether the editors take edits: while the document is being written, or before the document
+    /// screen has handed over its model.
+    var isWriting: Bool { activity?.isWriting ?? true }
     /// Called by the formatting bar, the edit menu and Tab handling; set by the hosting view.
     var onFormatCommand: ((FormatCommand) -> Void)?
     /// The document's flavour, so the edit menu checks commands against the right parse (Slack
@@ -861,6 +870,40 @@ class MarkdownEditingTextView: UITextView {
         }
         return UIMenu(children: suggestedActions + formatElements)
     }
+
+    // MARK: Reading and writing
+
+    /// Whether the editor wants its formatting bar (not in distraction-free); it shows only while
+    /// the document is being written.
+    private var formattingRequested = true
+
+    /// Read-only while the document is being read (still selectable, so selecting, copying, Look Up
+    /// and Find work), with no formatting bar; editable with the bar while it's being written. The
+    /// hosting view calls it on every update, and the controller when the document enters writing.
+    func applyActivity(formattingEnabled: Bool? = nil) {
+        if let formattingEnabled { formattingRequested = formattingEnabled }
+        let isWriting = controller?.isWriting ?? true
+        if isEditable != isWriting {
+            setEditableKeepingPosition(isWriting)
+            editabilityDidChange()
+        }
+        installFormattingBar(enabled: formattingRequested && isWriting)
+    }
+
+    /// Changes `isEditable` without moving the text: the selection and scroll offset are put back
+    /// if UIKit moved them (READING_AND_WRITING_PLAN.md section 3, "What can still move").
+    private func setEditableKeepingPosition(_ editable: Bool) {
+        let offset = contentOffset
+        let selection = selectedRange
+        isEditable = editable
+        if selectedRange != selection { selectedRange = selection }
+        // Assigned, not `setContentOffset(_:animated:)`, which a text view can undo before it returns
+        if contentOffset != offset { contentOffset = offset }
+    }
+
+    /// Called after `isEditable` changes with the document's state, for subclasses' own reading
+    /// state (the Edit Text editor's tables and insert affordance).
+    func editabilityDidChange() {}
 
     // MARK: Formatting bar
 

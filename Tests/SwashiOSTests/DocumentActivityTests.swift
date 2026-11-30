@@ -80,4 +80,49 @@ struct DocumentActivityTests {
         #expect(!locked.canWrite)
         #expect(!locked.isWriting)
     }
+
+    // MARK: Telling the editors (plan PR 3)
+
+    @Test func writingHandlersRunOnceAsWritingStarts() {
+        let model = DocumentActivityModel(startingIn: .reading)
+        let owner = NSObject()
+        var calls: [Bool] = []
+        model.onEnterWriting(for: owner) { calls.append(model.isWriting) }
+        model.enterWriting(.caret)
+        // Synchronously, with the model already in writing, so the trigger can edit next
+        #expect(calls == [true])
+        model.enterWriting(.typing)
+        #expect(calls == [true], "a document already being written told its editors again")
+    }
+
+    @Test func aSecondHandlerFromTheSameOwnerReplacesTheFirst() {
+        let model = DocumentActivityModel(startingIn: .reading)
+        let owner = NSObject()
+        var first = 0, second = 0
+        model.onEnterWriting(for: owner) { first += 1 }
+        model.onEnterWriting(for: owner) { second += 1 }
+        model.enterWriting(.paste)
+        #expect(first == 0)
+        #expect(second == 1)
+    }
+
+    @Test func readOnlyDocumentsNeverRunWritingHandlers() {
+        let model = DocumentActivityModel(canWrite: false)
+        var calls = 0
+        model.onEnterWriting(for: model) { calls += 1 }
+        model.enterWriting(.typing)
+        #expect(calls == 0)
+    }
+
+    @Test func documentsOpenInWritingUnlessTheDebugDefaultSaysReading() {
+        let key = DocumentActivityModel.startInReadingKey
+        let saved = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(saved, forKey: key) }
+        UserDefaults.standard.removeObject(forKey: key)
+        #expect(DocumentActivityModel.openingActivity == .writing)
+        UserDefaults.standard.set(true, forKey: key)
+        // The tests run a Debug build, where `-startInReading YES` is honoured
+        #expect(DocumentActivityModel.openingActivity == .reading)
+        #expect(DocumentActivityStore().model(for: nil, canWrite: true).activity == .reading)
+    }
 }

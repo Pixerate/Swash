@@ -76,7 +76,23 @@ final class SwashEditorController {
     /// Whether the document is being read or written, set by `ContentView`, which owns it (one
     /// per document). The text view asks it and moves it into writing; nil only before the
     /// document screen first appears.
-    var activity: DocumentActivityModel?
+    @MainActor var activity: DocumentActivityModel? {
+        didSet {
+            // Editable the moment the document enters writing, so a trigger can go on to edit
+            activity?.onEnterWriting(for: self) { [weak self] in self?.applyActivity() }
+            applyActivity()
+        }
+    }
+    /// Whether the editor takes edits: while the document is being written, or before the document
+    /// screen has handed over its model.
+    @MainActor var isWriting: Bool { activity?.isWriting ?? true }
+
+    /// Makes the editor on screen read-only while the document is being read (selectable, so
+    /// selecting, copying, Look Up and Find still work) and editable while it's being written.
+    @MainActor func applyActivity() {
+        guard let textView, textView.isEditable != isWriting else { return }
+        textView.isEditable = isWriting
+    }
     /// Called when the find bar's search has matches it can't show (inside tables and images in
     /// Formatted) or Replace All skipped some; nil when there's nothing to say (#271).
     var onFindHintChange: ((EditorFindHint?) -> Void)?
@@ -576,6 +592,17 @@ enum ListMarkerSymbols {
 
 class SwashNSTextView: NSTextView {
     var isStyled: Bool = true
+
+    /// False while the document is being read (`SwashEditorController.applyActivity`). The tables
+    /// follow, keeping their size so the text doesn't move when writing starts.
+    override var isEditable: Bool {
+        didSet {
+            guard isEditable != oldValue, let storage = textStorage else { return }
+            storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, _, _ in
+                (value as? TableTextAttachment)?.cell.isTableEditable = isEditable
+            }
+        }
+    }
     /// Allows test harnesses to simulate an active system Writing Tools session.
     var writingToolsActiveOverride: Bool? = nil
 
@@ -1461,6 +1488,7 @@ struct SwashTextView: NSViewRepresentable {
         let isNewEditor = controller?.textView !== textView
         controller?.textView = textView
         controller?.coordinator = context.coordinator
+        controller?.applyActivity()
         controller?.showPendingFind(in: textView, isNewEditor: isNewEditor)
         if controller?.agentCarets != nil { controller?.attachAgentCarets() }
         
