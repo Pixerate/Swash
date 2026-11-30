@@ -1,5 +1,12 @@
 # swash
 
+## 1.57.1
+
+### Patch Changes
+
+- 2a78f13: Keep literal `--`, `---`, and straight quotes in programmatic edits and keyboard-bar insertions on iOS 26.3, and guard iOS 27 SDK symbols so Xcode 26 builds and tests locally.
+- 11268b4: Close iOS Writing Partner coordinator parity gaps with macOS: isolate partner undo steps via `breakUndoCoalescing()`, reuse cached `MarkdownDocument` parses in `StyledTextView` and `SourceTextView`, guard `SourceTextView` SwiftUI updates and structural edit offsets, and add iOS tests for `FormattingVoice`, `SourceTextView` parity, and undo isolation.
+
 ## 1.57.0
 
 ### Minor Changes
