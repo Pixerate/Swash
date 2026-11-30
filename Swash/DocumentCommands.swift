@@ -18,8 +18,16 @@ enum DocumentCommand {
     case showPartnerEdits
 }
 
+/// The focused document's handler for its menu commands; a struct for the same reason as
+/// `FormatCommandHandler` (GOTCHAS #116).
+struct DocumentCommandHandler {
+    let perform: (DocumentCommand) -> Void
+
+    func callAsFunction(_ command: DocumentCommand) { perform(command) }
+}
+
 struct DocumentCommandHandlerKey: FocusedValueKey {
-    typealias Value = (DocumentCommand) -> Void
+    typealias Value = DocumentCommandHandler
 }
 
 struct DocumentFileURLKey: FocusedValueKey {
@@ -57,7 +65,7 @@ extension FocusedValues {
         set { self[ViewModeSelectionKey.self] = newValue }
     }
 
-    var documentCommandHandler: ((DocumentCommand) -> Void)? {
+    var documentCommandHandler: DocumentCommandHandler? {
         get { self[DocumentCommandHandlerKey.self] }
         set { self[DocumentCommandHandlerKey.self] = newValue }
     }
