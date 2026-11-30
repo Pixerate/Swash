@@ -61,6 +61,10 @@ final class FolderWorkspace: ObservableObject {
     @Published private(set) var revealRequest: TextRevealRequest?
     /// The last read or write that failed, for the window to show.
     @Published var errorMessage: String?
+    /// Actionable save failure state for banner and alert recovery.
+    @Published var saveFailure: SaveFailure?
+    /// True when the actionable save-failure alert should be presented.
+    @Published var shouldPresentSaveFailureAlert = false
     /// Active file conflict when the file on disk changed while unsaved edits exist in memory.
     @Published private(set) var activeConflict: FileConflict?
 
@@ -117,6 +121,7 @@ final class FolderWorkspace: ObservableObject {
     }
 
     /// Saves any pending edit and stops watching the folder.
+    @MainActor
     func close() {
         saveBeforeClosing()
         scanTask?.cancel()
@@ -257,11 +262,69 @@ final class FolderWorkspace: ObservableObject {
             savedModificationDate = Self.modificationDate(for: url)
             dismissedConflictDiskText = nil
             selectedResourceIdentifier = Self.resourceIdentifier(for: url)
+            saveFailure = nil
+            shouldPresentSaveFailureAlert = false
             return true
         } catch {
-            errorMessage = "“\(url.lastPathComponent)” couldn’t be saved. \(error.localizedDescription)"
+            recordSaveFailure(error, for: url, prompting: prompting)
             return false
         }
+    }
+
+    private func recordSaveFailure(_ error: Error, for url: URL, prompting: Bool) {
+        let isFirstFailure = saveFailure == nil
+        saveFailure = SaveFailure.from(error: error, fileURL: url, title: url.lastPathComponent)
+        if prompting || isFirstFailure {
+            shouldPresentSaveFailureAlert = true
+        }
+    }
+
+    /// Writes the current edits to `url`. If `url` is inside `folderURL`, selects it in place;
+    /// otherwise opens the rescued copy and reconciles `savedText` to unblock navigation.
+    @MainActor
+    func rescueCurrentDocument(to url: URL, openExternalCopy: Bool = true) throws {
+        let standardizedTarget = url.standardizedFileURL
+        let text = document.text
+        try text.write(to: standardizedTarget, atomically: true, encoding: .utf8)
+        saveFailure = nil
+        shouldPresentSaveFailureAlert = false
+
+        let folderPath = folderURL.standardizedFileURL.path
+        let targetPath = standardizedTarget.path
+        let folderPrefix = folderPath.hasSuffix("/") ? folderPath : folderPath + "/"
+        if targetPath == folderPath || targetPath.hasPrefix(folderPrefix) {
+            savedText = text
+            savedModificationDate = Self.modificationDate(for: standardizedTarget)
+            selectedFile = standardizedTarget
+            selectedResourceIdentifier = Self.resourceIdentifier(for: standardizedTarget)
+            dismissedConflictDiskText = nil
+            reloadFiles()
+        } else {
+            savedText = text
+            dismissedConflictDiskText = nil
+            if openExternalCopy {
+                DocumentOpener.shared.open([standardizedTarget])
+            }
+        }
+    }
+
+    /// Writes a 1-click local emergency rescue copy in the temporary recovery folder.
+    @MainActor
+    @discardableResult
+    func rescueToEmergencyFile(revealInFinder: Bool = true) throws -> URL {
+        let title = selectedFile?.lastPathComponent ?? "Untitled"
+        let ext = selectedFile?.pathExtension ?? "md"
+        let url = try DocumentSaveRecovery.writeEmergencyCopy(
+            text: document.text,
+            title: title,
+            pathExtension: ext,
+            revealInFinder: revealInFinder
+        )
+        saveFailure = nil
+        shouldPresentSaveFailureAlert = false
+        savedText = document.text
+        dismissedConflictDiskText = nil
+        return url
     }
 
     private func scheduleSave() {
@@ -278,6 +341,8 @@ final class FolderWorkspace: ObservableObject {
         selectedResourceIdentifier = nil
         savedText = ""
         savedModificationDate = nil
+        saveFailure = nil
+        shouldPresentSaveFailureAlert = false
         dismissedConflictDiskText = nil
         activeConflict = nil
         revealRequest = nil
@@ -473,14 +538,18 @@ final class FolderWorkspace: ObservableObject {
                 savedText = text
                 savedModificationDate = Self.modificationDate(for: conflict.file)
                 activeConflict = nil
+                saveFailure = nil
+                shouldPresentSaveFailureAlert = false
             } catch {
-                errorMessage = "“\(conflict.file.lastPathComponent)” couldn’t be saved. \(error.localizedDescription)"
+                recordSaveFailure(error, for: conflict.file, prompting: true)
             }
         case .theirs:
             savedText = conflict.diskText
             savedModificationDate = Self.modificationDate(for: conflict.file)
             document = SwashDocument(text: conflict.diskText)
             activeConflict = nil
+            saveFailure = nil
+            shouldPresentSaveFailureAlert = false
         case .copy:
             let copyURL = conflictCopyURL(for: conflict.file)
             let text = document.text
@@ -490,10 +559,12 @@ final class FolderWorkspace: ObservableObject {
                 savedModificationDate = Self.modificationDate(for: conflict.file)
                 document = SwashDocument(text: conflict.diskText)
                 activeConflict = nil
+                saveFailure = nil
+                shouldPresentSaveFailureAlert = false
                 select(copyURL)
                 reloadFiles()
             } catch {
-                errorMessage = "A conflict copy couldn’t be created. \(error.localizedDescription)"
+                recordSaveFailure(error, for: copyURL, prompting: true)
             }
         }
     }
@@ -506,18 +577,23 @@ final class FolderWorkspace: ObservableObject {
 
     /// Saves when the window closes or the app quits, when there's no chance to ask: if another
     /// app changed the file, the edits go to a "(Conflict)" copy beside it instead of being lost.
-    func saveBeforeClosing() {
+    /// If saving or writing the conflict copy fails, writes an emergency rescue copy to temp storage.
+    @MainActor
+    func saveBeforeClosing(revealEmergencyInFinder: Bool = true) {
         if save(prompting: false) { return }
-        guard let url = selectedFile, document.text != savedText,
-              let diskText = activeConflict?.diskText ?? (try? Self.read(url)), diskText != savedText else { return }
-        let copyURL = conflictCopyURL(for: url)
-        do {
-            try document.text.write(to: copyURL, atomically: true, encoding: .utf8)
-            savedText = document.text
-            activeConflict = nil
-        } catch {
-            errorMessage = "A conflict copy couldn’t be created. \(error.localizedDescription)"
+        guard let url = selectedFile, document.text != savedText else { return }
+        if let diskText = activeConflict?.diskText ?? (try? Self.read(url)), diskText != savedText {
+            let copyURL = conflictCopyURL(for: url)
+            do {
+                try document.text.write(to: copyURL, atomically: true, encoding: .utf8)
+                savedText = document.text
+                activeConflict = nil
+                return
+            } catch {
+                // Fall through to emergency rescue copy below
+            }
         }
+        _ = try? rescueToEmergencyFile(revealInFinder: revealEmergencyInFinder)
     }
 
     func conflictCopyURL(for url: URL) -> URL {

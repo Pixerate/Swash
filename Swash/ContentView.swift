@@ -109,6 +109,7 @@ struct ContentView: View {
     @State private var statistics = MarkdownStatistics.empty
     @State private var insightsText: String? = nil
     @State private var showConflictSheet = false
+    @State private var saveFailure: SaveFailure? = nil
 
     @AppStorage(WritingDefaults.focusMode) private var focusMode = false
     @AppStorage(WritingDefaults.focusUnit) private var focusUnit: FocusUnit = .paragraph
@@ -209,6 +210,7 @@ struct ContentView: View {
             guard let window = window, notification.object as? NSWindow === window else { return }
             if let url = effectiveBaseURL { RecentlyClosedDocuments.shared.push(url) }
             if QuickCaptureController.shared.target?.window === window { QuickCaptureController.shared.target = nil }
+            DocumentSaveRecovery.unregisterWindow(window)
         }
         .sheet(isPresented: $showConflictSheet) {
             if let url = effectiveBaseURL {
@@ -323,6 +325,7 @@ struct ContentView: View {
             claimSeededTextIfNeeded()
             refreshWindowDocumentURL()
             updateDraftName()
+            registerSaveRecoveryIfNeeded()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { notification in
             if let window = window, notification.object as? NSWindow === window {
@@ -406,9 +409,59 @@ struct ContentView: View {
         }
     }
     
+    private func registerSaveRecoveryIfNeeded() {
+        guard hostedOutline == nil, let window else { return }
+        DocumentSaveRecovery.registerWindow(
+            window,
+            textProvider: { document.text },
+            onSaveFailure: { failure in
+                saveFailure = failure
+            }
+        )
+    }
+
     /// Banners, the editor and the status bar: the detail column of the document's split view.
     private var documentPane: some View {
         VStack(spacing: 0) {
+            if let failure = saveFailure {
+                SaveFailureBanner(
+                    failure: failure,
+                    onSaveAs: {
+                        if let window, let doc = NSDocumentController.shared.document(for: window) {
+                            doc.saveAs(nil)
+                        } else {
+                            DocumentSaveRecovery.runSaveAsPanel(
+                                text: document.text,
+                                title: documentTitle,
+                                originalURL: effectiveBaseURL,
+                                window: window
+                            ) { result in
+                                if case .success(let url) = result {
+                                    saveFailure = nil
+                                    DocumentOpener.shared.open([url])
+                                }
+                            }
+                        }
+                    },
+                    onRescueCopy: {
+                        let ext = effectiveBaseURL?.pathExtension ?? "md"
+                        _ = try? DocumentSaveRecovery.writeEmergencyCopy(
+                            text: document.text,
+                            title: documentTitle,
+                            pathExtension: ext,
+                            revealInFinder: true
+                        )
+                    },
+                    onGrantAccess: failure.isPermissionError ? {
+                        guard let folderURL = failure.fileURL?.deletingLastPathComponent() else { return }
+                        FolderAccessManager.shared.promptForAccess(to: folderURL, window: window) { granted in
+                            if granted, let window, let doc = NSDocumentController.shared.document(for: window) {
+                                doc.save(nil)
+                            }
+                        }
+                    } : nil
+                )
+            }
             if conflictCount > 0 {
                 ConflictBanner(count: conflictCount) { showConflictSheet = true }
             }

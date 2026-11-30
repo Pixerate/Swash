@@ -30,6 +30,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         WritingBandleaderFactory.installPixerateBandleader()
         WritingBandleaderFactory.installOnDeviceBandleader()
         MarkdownTitleSuggestion.installMacDraftNameHook()
+        DocumentSaveRecovery.installMacSaveErrorHook()
         AgentBridge.shared.startIfEnabled()
         DispatchQueue.main.async {
             DefaultAppManager.shared.checkAndPromptIfNecessary()

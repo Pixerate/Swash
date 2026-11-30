@@ -15,6 +15,8 @@ import UIKit
 enum DocumentOpener {
     /// Shared with the share extension, which leaves notes in its `Inbox` folder.
     nonisolated static let appGroupIdentifier = "group.com.pixerate.Swash"
+    /// Posted when saving an open `UIDocument` fails (e.g., on backgrounding or fold transition).
+    static let documentSaveDidFailNotification = Notification.Name("SwashIOSDocumentSaveDidFail")
 
     static var documentsFolder: URL {
         get throws {
@@ -157,7 +159,10 @@ enum DocumentOpener {
         var allSucceeded = true
         for document in documents where !document.documentState.contains(.closed) && document.hasUnsavedChanges {
             let success = await document.save(to: document.fileURL, for: .forOverwriting)
-            if !success { allSucceeded = false }
+            if !success {
+                allSucceeded = false
+                NotificationCenter.default.post(name: documentSaveDidFailNotification, object: document)
+            }
         }
         return allSucceeded
     }
