@@ -6,6 +6,7 @@ Small AppKit (and UIKit) helpers extracted from Swash for reuse in other apps. m
 | --- | --- | --- |
 | `FolderAccessManager` | macOS, iOS | Asks the user for a folder (open panel or document picker), saves a security-scoped bookmark and reactivates it on later launches, so a sandboxed app can read files beside a document it opened. |
 | `DefaultAppManager` | macOS | Checks and sets the app as default handler for content types, with an optional "Yes / No / Ask me later" launch prompt. |
+| `ApplicationIcon` | macOS | Registers the bundle's compiled app icon under `NSImage.applicationIconName` so alerts and document sheets render it in-process instead of falling back to an IconServices placeholder. |
 | `ScrollSync` | macOS, iOS | Keeps several scroll views at the same vertical offset without going through SwiftUI state. |
 | `NestedScrollRouter` | macOS | Sends vertical scroll gestures that start over a nested horizontal scroll view to the outer scroll view. |
 
