@@ -1,5 +1,11 @@
 # swash
 
+## 1.57.4
+
+### Patch Changes
+
+- e366fe6: On an iPhone Duo, leaving Distraction-Free Writing after opening the phone no longer leaves the first line of the document hidden under the navigation bar.
+
 ## 1.57.3
 
 ### Patch Changes
