@@ -2697,7 +2697,6 @@ do {
     check(disabledRulePlan.automaticEdits.isEmpty && disabledRulePlan.offeredEdits.isEmpty,
           "Run-on fixes stop when .runOnSentences is inactive (learned from ⌘Z)")
 }
-}
 
 // Punctuation spacing and doubled punctuation (#264, PunctuateVoice typing tier)
 expect("Word ,next ", "Word, next ")
