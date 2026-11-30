@@ -255,7 +255,7 @@ struct PixerateAccountSections: View {
             try await activeStore.link()
         } catch PixerateStoreError.linkedElsewhere {
             showMovePurchaseAlert = true
-        } catch PixerateStoreError.unauthenticated {
+        } catch PixerateStoreError.unauthenticated, PixerateStoreError.customerSessionUnavailable {
             // No App Store customer session to link yet; ignore quietly.
         } catch is CancellationError {
             // Ignore cancellation

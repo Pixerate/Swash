@@ -63,6 +63,8 @@ xcodebuild archive \
 
 Export it with `xcodebuild -exportArchive` (method `app-store-connect`), then validate and upload it with Xcode Organizer, Transporter or `xcrun altool --upload-app`, using the same App Store Connect API keys as iOS (`APP_STORE_CONNECT_API_KEY`, `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`). App Store builds aren't notarized: `notarytool` is only for direct distribution.
 
+PRs don't build the App Store variants. The App Store Build workflow (`.github/workflows/app-store-build.yml`) builds both on every push to main; run it on a branch from the Actions tab to check a change before merging (GOTCHAS #133).
+
 To verify an App Store build locally before submission:
 ```bash
 scripts/verify_app_store_build.sh path/to/Swash.app
@@ -77,16 +79,18 @@ Testing Swash Pro purchases and entitlement verification requires an App Store e
    - Sign in with the Sandbox tester account when prompted during purchase or restore.
    - The device receives a real StoreKit JWS transaction signed for the Sandbox environment, which pixerate.com accepts and verifies to unlock Pro.
 
-2. **Xcode `.storekit` Testing Limitation**:
+2. **Xcode `.storekit` Testing**:
    - The `Swash` scheme includes `Swash/Swash.storekit` for offline UI testing of StoreKit flows.
-   - However, transactions minted under Xcode testing are signed with a local Xcode test key (`Xcode` environment).
-   - The Pixerate server only accepts `Production` and `Sandbox` environments (`APP_STORE_ENVIRONMENTS`). Consequently, purchases made using Xcode StoreKit configuration cannot be verified on the server and will not unlock Swash Pro until PixerateAccount is updated to trust Xcode-environment transactions locally.
+   - Transactions minted under Xcode testing are signed with a local Xcode test key (`Xcode` environment), which the Pixerate server rejects (`APP_STORE_ENVIRONMENTS` only accepts `Production` and `Sandbox`).
+   - In `DEBUG` builds, `PixerateStoreConfiguration.trustLocalTestTransactions` is enabled so `.xcode` test transactions unlock Swash Pro locally (`hasLocalTestPro`) without sending them to the server. Testing server-side entitlement verification still requires a `Sandbox` / `Production` build or signing in to a Pixerate account.
 
 ## Stickers (official builds)
 
 `Packages/PixerateStickers` is an open-source stub with no artwork, so anyone can build Swash. Official builds swap in the private [Pixerate/stickers](https://github.com/Pixerate/stickers) package (#62), which adds the sticker sets and the iMessage sticker pack. To turn this on, add a `PIXERATE_PACKAGES_TOKEN` repository secret: a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) (or a GitHub App token) with **read-only Contents** access to `Pixerate/stickers` only. Without it, releases keep the stub. The workflow pins the stickers release in the "Inject Proprietary Stickers" step.
 
 ## Pixie (official builds, Mac)
+
+**Off for now:** `INCLUDE_PIXIE` is `'false'` in `.github/workflows/release.yml`, so the Mac App Store build keeps the stub too. `PIXERATE_PACKAGES_TOKEN` can't read Pixerate/pixie (HTTP 403), which failed every release at the Mac App Store archive. To bring Pixie back, give the token read-only Contents access to Pixerate/pixie and set `INCLUDE_PIXIE` to `'true'`.
 
 `Packages/SwashPixie` is an open-source stub: Pixie isn't in it (`SwashPixie.isAvailable` is false), so anyone can build Swash and her toggle and View › Show Pixie stay hidden. `Packages/SwashPixieFull` is the same package with her chat, on the private [Pixerate/pixie](https://github.com/Pixerate/pixie) package; Swash only ever references `Packages/SwashPixie`, so builds without access never try to fetch it.
 

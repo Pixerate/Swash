@@ -1,5 +1,29 @@
 # swash
 
+## 1.57.1
+
+### Patch Changes
+
+- 2a78f13: Keep literal `--`, `---`, and straight quotes in programmatic edits and keyboard-bar insertions on iOS 26.3, and guard iOS 27 SDK symbols so Xcode 26 builds and tests locally.
+- 11268b4: Close iOS Writing Partner coordinator parity gaps with macOS: isolate partner undo steps via `breakUndoCoalescing()`, reuse cached `MarkdownDocument` parses in `StyledTextView` and `SourceTextView`, guard `SourceTextView` SwiftUI updates and structural edit offsets, and add iOS tests for `FormattingVoice`, `SourceTextView` parity, and undo isolation.
+
+## 1.57.0
+
+### Minor Changes
+
+- 809771d: Writing aids now belong to writing. On iPhone and iPad, Focus Mode no longer hides the navigation bar, the outline or the toolbar items: it only dims the text around the caret. To hide the interface while you write, use Distraction-Free Writing (in the Writing menu, or ⌃⇧⌘F with a keyboard). Its one floating button leaves distraction-free with a tap, and a touch and hold shows the focus options. Behind the scenes, Focus dimming, Typewriter Scrolling and the Writing menu now follow whether a document is being read or written. Every document still opens for writing, so nothing else changes yet.
+- 223e143: Continue and clean up list, task list, blockquote, and heading formatting as a Writing Partner "Formatting" step when pasting text onto formatted blocks on macOS and iOS (Fixes Pixerate/Swash#228).
+
+### Patch Changes
+
+- fcfca26: CI: PRs no longer build the App Store variants, which took 16–20 minutes of each PR job. A new App Store Build workflow builds them (and checks the Mac build leaves out Sparkle) on pushes to main, and can be run on a branch by hand.
+- af4a564: Release: leave Pixie out of the Mac App Store build for now (`INCLUDE_PIXIE: 'false'` in the release workflow). The packages token can't read Pixerate/pixie, so every release failed at the Mac App Store archive; that build now ships the open-source stub, which hides Pixie, like every other build.
+- ecee5a2: Add the per-document reading and writing state (`DocumentActivityModel`, `WritingTrigger`) that later changes hang the reading view, writing aids and triggers off. The Mac and iOS document screens own one per document and hand it to the editor controllers; every document still starts in writing, so nothing changes yet.
+- 02bdc41: iOS: the Insert and format panels come back after an iPhone Duo fold even when the device is slow to settle. The panel showing when the keyboard left was only restored if the restore ran within two seconds; it's now remembered until the restore or until editing starts anew. This also stops `SizeClassContinuityTests.testKeyboardPanelsSurviveSizeClassChanges` failing intermittently on CI.
+- e0f0f4f: Fix the iOS document screen staying blank after opening a document, with the app busy in an update loop. The Format menu's handler was published as a bare closure, which Swift re-wraps every time it's passed to `focusedSceneValue`, so SwiftUI saw a new value on every pass. The format and document command handlers are now structs made once (`FormatCommandHandler`, `DocumentCommandHandler`), on iOS and the Mac (GOTCHAS #116).
+- 5c9385f: Fix undo on iOS: undoing a writing partner fix in the Edit Text editor no longer clears the rest of the undo and redo history. Pasting in Source view now counts as a paste, so the writing partner continues a pasted list straight away.
+- 62d74f4: Tests: the Apple Notes share test no longer runs UIKit's HTML import. WebKit can stall it for minutes on a loaded CI simulator; the share item source now takes its HTML converter as a property (defaulting to `DocumentExporter.attributedString(fromHTML:)`), and the test checks the rendered HTML and the plain-text fallback instead.
+
 ## 1.56.0
 
 ### Minor Changes

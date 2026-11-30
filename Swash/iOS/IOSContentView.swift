@@ -618,7 +618,9 @@ struct IOSContentView: View {
         var onFormatCommand: (FormatCommand) -> Void = { _ in }
         var onToggleDistractionFree: () -> Void = {}
 
-        private(set) lazy var formatCommand: (FormatCommand) -> Void = { [unowned self] in
+        /// A struct, not a bare closure: passing a closure to the generic `focusedSceneValue` wraps
+        /// it in a new thunk each time, so even a stored one looked new on every pass.
+        private(set) lazy var formatCommand = FormatCommandHandler { [unowned self] in
             onFormatCommand($0)
         }
         private(set) lazy var toggleDistractionFree: () -> Void = { [unowned self] in
