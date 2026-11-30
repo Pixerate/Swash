@@ -54,6 +54,14 @@ final class PixerateAccess {
         #endif
     }
 
+    nonisolated static var defaultTrustLocalTestTransactions: Bool {
+        #if DEBUG
+        return true
+        #else
+        return false
+        #endif
+    }
+
     static let shared = PixerateAccess.make()
 
     let account: PixerateAccountClient
@@ -89,6 +97,7 @@ final class PixerateAccess {
         store: PixerateStore? = nil,
         session: URLSession = .shared,
         distributionMode: PixerateDistributionMode = PixerateAccess.defaultDistributionMode,
+        trustLocalTestTransactions: Bool = PixerateAccess.defaultTrustLocalTestTransactions,
         storeKit: (any PixerateStoreKitClient)? = nil,
         sessionStore: (any PixerateCustomerSessionStore)? = nil,
         isPreview: Bool = false,
@@ -105,7 +114,8 @@ final class PixerateAccess {
                 productIds: Self.proProductIds,
                 appEntitlement: PixerateEntitlement.swashPro,
                 bundleIdentifier: Bundle.main.bundleIdentifier ?? "com.pixerate.swash",
-                distributionMode: distributionMode
+                distributionMode: distributionMode,
+                trustLocalTestTransactions: trustLocalTestTransactions
             )
             self.store = PixerateStore(
                 configuration: config,

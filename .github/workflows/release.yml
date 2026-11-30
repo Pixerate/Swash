@@ -21,6 +21,10 @@ jobs:
     env:
       # Secrets can't be read in a step's `if`, so expose only whether this one is set.
       HAS_PIXERATE_PACKAGES_TOKEN: ${{ secrets.PIXERATE_PACKAGES_TOKEN != '' }}
+      # Pixie is off for now: PIXERATE_PACKAGES_TOKEN can't read Pixerate/pixie (HTTP 403), which
+      # failed every release at the Mac App Store archive. With it off, that build keeps the
+      # open-source stub, which hides Pixie, like every other build. Set to 'true' to bring her back.
+      INCLUDE_PIXIE: 'false'
       HAS_APP_STORE_CONNECT: ${{ secrets.APP_STORE_CONNECT_API_KEY != '' && secrets.APP_STORE_CONNECT_KEY_ID != '' && secrets.APP_STORE_CONNECT_ISSUER_ID != '' && secrets.APPLE_TEAM_ID != '' }}
 
     steps:
@@ -389,7 +393,7 @@ jobs:
       # release is published, which keeps the stub. Without the token Pixie stays a stub here too.
       # git may fetch Pixerate/pixie with the token, and nothing else; the rule is removed at the end.
       - name: Inject Pixie (Mac App Store)
-        if: (steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch') && env.HAS_PIXERATE_PACKAGES_TOKEN == 'true'
+        if: (steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch') && env.HAS_PIXERATE_PACKAGES_TOKEN == 'true' && env.INCLUDE_PIXIE == 'true'
         env:
           PIXERATE_PACKAGES_TOKEN: ${{ secrets.PIXERATE_PACKAGES_TOKEN }}
         run: |
@@ -445,7 +449,7 @@ jobs:
           ./scripts/verify_app_store_build.sh "$APP"
           # Pixie is in only when her package was injected just above: her host class exists only in
           # the full package.
-          if [ "$HAS_PIXERATE_PACKAGES_TOKEN" = "true" ] && ! grep -a -q "PixieSwashHost" "$APP/Contents/MacOS/Swash"; then
+          if [ "$HAS_PIXERATE_PACKAGES_TOKEN" = "true" ] && [ "$INCLUDE_PIXIE" = "true" ] && ! grep -a -q "PixieSwashHost" "$APP/Contents/MacOS/Swash"; then
             echo "::error::Pixie was injected, but she isn't in the Mac App Store app."
             exit 1
           fi

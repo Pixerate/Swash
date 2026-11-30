@@ -1234,4 +1234,734 @@ nonisolated enum FormattingVoice {
             return node
         }
     }
+
+    // MARK: - Paste Continuation (SWA-84)
+
+    /// Paste-aware formatting cleanup and continuation for text just pasted into `pastedRange`
+    /// (raw-Markdown UTF-16 offsets of `text`). Runs immediately after paste so multi-line pastes,
+    /// duplicate markers, Unicode bullets, quotes, and empty headings stay intact.
+    static func pasteEdits(
+        text: String,
+        document: MarkdownDocument,
+        flavor: MarkdownFlavor,
+        pastedRange: NSRange,
+        isActive: (PunctuationRule) -> Bool = { _ in true }
+    ) -> [PunctuationEdit] {
+        guard flavor != .slack, !text.contains("\r"),
+              pastedRange.location >= 0, pastedRange.length > 0 else { return [] }
+        let ns = text as NSString
+        guard NSMaxRange(pastedRange) <= ns.length else { return [] }
+
+        let prePasteText = ns.replacingCharacters(in: pastedRange, with: "")
+        let preNS = prePasteText as NSString
+        let preDoc = MarkdownDocument.parse(prePasteText, flavor: flavor)
+        let preFormatting = MarkdownFormatting(text: prePasteText, document: preDoc)
+        let caret = NSRange(location: pastedRange.location, length: 0)
+
+        guard preFormatting.codeBlock(containing: caret) == nil,
+              preFormatting.codeSpan(containing: caret) == nil,
+              !preFormatting.isInTable(caret),
+              !GrammarVoice.insideUnclosedSpan(before: pastedRange.location, ns: preNS),
+              !isExcludedPasteLocation(pastedRange.location, in: preDoc, preNS: preNS) else {
+            return []
+        }
+
+        let hostLineRange = lineSpan(of: caret, in: preNS)
+        let hostLine = preNS.substring(with: hostLineRange)
+        let hostStruct = MarkdownFormatting.structure(of: hostLine)
+        let prefixLen = (hostStruct.quotePrefix as NSString).length
+        let indentLen = (hostStruct.indent as NSString).length
+        let markerLen = (hostStruct.marker as NSString).length
+        let contentOffset = prefixLen + indentLen + markerLen
+        let caretInLine = pastedRange.location - hostLineRange.location
+        guard caretInLine >= contentOffset else { return [] }
+
+        let beforeContent = preNS.substring(with: NSRange(location: hostLineRange.location + contentOffset,
+                                                          length: caretInLine - contentOffset))
+        let suffixAfterPaste = preNS.substring(with: NSRange(location: pastedRange.location,
+                                                             length: NSMaxRange(hostLineRange) - pastedRange.location))
+        let pastedText = ns.substring(with: pastedRange)
+        let replaceSpan = NSRange(location: hostLineRange.location, length: caretInLine + pastedRange.length)
+        let hasNewlineAfterHostLine = NSMaxRange(hostLineRange) < preNS.length
+            && preNS.character(at: NSMaxRange(hostLineRange)) == newline
+
+        let rawLines = pastedText.components(separatedBy: "\n")
+        if let first = rawLines.first {
+            let trimmedFirst = first.trimmingCharacters(in: .whitespaces)
+            if trimmedFirst.hasPrefix("```") || trimmedFirst.hasPrefix("~~~") || trimmedFirst.hasPrefix("|") {
+                return []
+            }
+        }
+
+        switch hostStruct.format {
+        case .bulletList, .numberedList, .taskList:
+            return pasteListEdits(
+                ns: ns,
+                preNS: preNS,
+                preDoc: preDoc,
+                hostLineRange: hostLineRange,
+                hostStruct: hostStruct,
+                beforeContent: beforeContent,
+                suffixAfterPaste: suffixAfterPaste,
+                pastedText: pastedText,
+                rawLines: rawLines,
+                replaceSpan: replaceSpan,
+                hasNewlineAfterHostLine: hasNewlineAfterHostLine,
+                isActive: isActive
+            )
+        case .quote:
+            guard isActive(.formatSpacing) else { return [] }
+            return pasteQuoteEdits(
+                ns: ns,
+                hostStruct: hostStruct,
+                beforeContent: beforeContent,
+                suffixAfterPaste: suffixAfterPaste,
+                pastedText: pastedText,
+                rawLines: rawLines,
+                replaceSpan: replaceSpan,
+                hasNewlineAfterHostLine: hasNewlineAfterHostLine
+            )
+        case .heading(let level):
+            guard isActive(.formatHeadings) else { return [] }
+            return pasteHeadingEdits(
+                ns: ns,
+                hostStruct: hostStruct,
+                level: level,
+                beforeContent: beforeContent,
+                suffixAfterPaste: suffixAfterPaste,
+                pastedText: pastedText,
+                rawLines: rawLines,
+                replaceSpan: replaceSpan,
+                hasNewlineAfterHostLine: hasNewlineAfterHostLine
+            )
+        case .paragraph:
+            return []
+        }
+    }
+
+    private static func isExcludedPasteLocation(_ location: Int, in document: MarkdownDocument, preNS: NSString) -> Bool {
+        var excluded = false
+        document.root.walk { node in
+            if excluded || node === document.root { return }
+            let r = node.range
+            switch node.kind {
+            case .codeBlock, .frontMatter, .htmlBlock, .table, .tableRow, .tableCell, .thematicBreak, .linkReferenceDefinition:
+                if location >= r.location && location <= NSMaxRange(r) {
+                    excluded = true
+                }
+            case .code, .math, .htmlInline:
+                if location > r.location && location < NSMaxRange(r) {
+                    excluded = true
+                }
+            default:
+                break
+            }
+        }
+        if excluded { return true }
+
+        // Unclosed `$$` display-math block (not yet closed as a fenced codeBlock)
+        let hostLineRange = lineSpan(of: NSRange(location: min(location, preNS.length), length: 0), in: preNS)
+        if preNS.substring(with: hostLineRange).trimmingCharacters(in: .whitespaces).hasPrefix("$$") {
+            return true
+        }
+        var mathFences = 0
+        var pos = 0
+        while pos < hostLineRange.location {
+            let line = lineSpan(of: NSRange(location: pos, length: 0), in: preNS)
+            let trimmed = preNS.substring(with: line).trimmingCharacters(in: .whitespaces)
+            if trimmed == "$$" || trimmed.hasPrefix("$$") && trimmed.dropFirst(2).trimmingCharacters(in: .whitespaces).isEmpty {
+                mathFences += 1
+            }
+            pos = NSMaxRange(line) + 1
+        }
+        return mathFences % 2 == 1
+    }
+
+    private enum PastedLineMarker {
+        case bullet(String)
+        case unicodeBullet
+        case ordered(number: Int, digitsCount: Int, delimiter: Character)
+        case task(checked: Bool)
+
+        var isTask: Bool {
+            if case .task = self { return true }
+            return false
+        }
+    }
+
+    private struct ParsedPastedLine {
+        var rawLine: String
+        var indentWidth: Int
+        var marker: PastedLineMarker?
+        var body: String
+        var isInsideProtectedBlock: Bool
+    }
+
+    private static let pasteTaskRegex = try! NSRegularExpression(
+        pattern: "^([ \\t]*)([-*+])[ \\t]+\\[([ xX]?)\\](?:[ \\t]+(.*))?$")
+    private static let pasteBareTaskRegex = try! NSRegularExpression(
+        pattern: "^([ \\t]*)\\[([ xX])\\][ \\t]+(.*)$")
+    private static let pasteBulletRegex = try! NSRegularExpression(
+        pattern: "^([ \\t]*)([-*+])[ \\t]+(.*)$")
+    private static let pasteUnicodeBulletRegex = try! NSRegularExpression(
+        pattern: "^([ \\t]*)([•◦▪‣⁃])[ \\t]*(?=\\S)(.*)$")
+    private static let pasteOrderedRegex = try! NSRegularExpression(
+        pattern: "^([ \\t]*)([0-9]{1,9})([.)])[ \\t]+(.*)$")
+    private static let pasteThematicBreakRegex = try! NSRegularExpression(
+        pattern: "^[ \\t]*(?:(?:\\*[ \\t]*){3,}|(?:-[ \\t]*){3,}|(?:_[ \\t]*){3,})$")
+    private static let pasteQuoteLineRegex = try! NSRegularExpression(
+        pattern: "^([ \\t]{0,3}>[ \\t]?)")
+    private static let pasteHeadingPrefixRegex = try! NSRegularExpression(
+        pattern: "^[ \\t]{0,3}(#{1,6})[ \\t]+")
+
+    private static func columnIndentWidth(_ whitespace: String) -> Int {
+        var cols = 0
+        for ch in whitespace {
+            if ch == "\t" { cols += 4 - (cols % 4) } else { cols += 1 }
+        }
+        return cols
+    }
+
+    private static func leadingWhitespaceWidth(_ line: String) -> Int {
+        let ws = String(line.prefix(while: { $0 == " " || $0 == "\t" }))
+        return columnIndentWidth(ws)
+    }
+
+    private static func parsePastedLine(_ line: String, insideProtectedBlock: Bool) -> ParsedPastedLine {
+        if insideProtectedBlock {
+            return ParsedPastedLine(rawLine: line, indentWidth: leadingWhitespaceWidth(line),
+                                    marker: nil, body: line, isInsideProtectedBlock: true)
+        }
+        let ns = line as NSString
+        let full = NSRange(location: 0, length: ns.length)
+        if pasteThematicBreakRegex.firstMatch(in: line, range: full) != nil {
+            return ParsedPastedLine(rawLine: line, indentWidth: leadingWhitespaceWidth(line),
+                                    marker: nil, body: line, isInsideProtectedBlock: false)
+        }
+        if let m = pasteTaskRegex.firstMatch(in: line, range: full) {
+            let indent = ns.substring(with: m.range(at: 1))
+            let state = ns.substring(with: m.range(at: 3)).lowercased()
+            let body = m.range(at: 4).location != NSNotFound ? ns.substring(with: m.range(at: 4)) : ""
+            return ParsedPastedLine(rawLine: line, indentWidth: columnIndentWidth(indent),
+                                    marker: .task(checked: state == "x"), body: body, isInsideProtectedBlock: false)
+        }
+        if let m = pasteBareTaskRegex.firstMatch(in: line, range: full) {
+            let indent = ns.substring(with: m.range(at: 1))
+            let state = ns.substring(with: m.range(at: 2)).lowercased()
+            let body = ns.substring(with: m.range(at: 3))
+            return ParsedPastedLine(rawLine: line, indentWidth: columnIndentWidth(indent),
+                                    marker: .task(checked: state == "x"), body: body, isInsideProtectedBlock: false)
+        }
+        if let m = pasteBulletRegex.firstMatch(in: line, range: full) {
+            let indent = ns.substring(with: m.range(at: 1))
+            let bullet = ns.substring(with: m.range(at: 2))
+            let body = ns.substring(with: m.range(at: 3))
+            return ParsedPastedLine(rawLine: line, indentWidth: columnIndentWidth(indent),
+                                    marker: .bullet(bullet), body: body, isInsideProtectedBlock: false)
+        }
+        if let m = pasteUnicodeBulletRegex.firstMatch(in: line, range: full) {
+            let indent = ns.substring(with: m.range(at: 1))
+            let body = ns.substring(with: m.range(at: 3))
+            return ParsedPastedLine(rawLine: line, indentWidth: columnIndentWidth(indent),
+                                    marker: .unicodeBullet, body: body, isInsideProtectedBlock: false)
+        }
+        if let m = pasteOrderedRegex.firstMatch(in: line, range: full) {
+            let indent = ns.substring(with: m.range(at: 1))
+            let digits = ns.substring(with: m.range(at: 2))
+            let delim = ns.substring(with: m.range(at: 3)).first ?? "."
+            let body = ns.substring(with: m.range(at: 4))
+            return ParsedPastedLine(rawLine: line, indentWidth: columnIndentWidth(indent),
+                                    marker: .ordered(number: Int(digits) ?? 1, digitsCount: digits.count, delimiter: delim),
+                                    body: body, isInsideProtectedBlock: false)
+        }
+        return ParsedPastedLine(rawLine: line, indentWidth: leadingWhitespaceWidth(line),
+                                marker: nil, body: line, isInsideProtectedBlock: false)
+    }
+
+    /// Annotates pasted lines, marking lines inside embedded fenced code blocks or GFM tables as protected.
+    private static func parsePastedLines(_ lines: [String]) -> [ParsedPastedLine] {
+        var result: [ParsedPastedLine] = []
+        var openFence: (char: Character, count: Int)?
+        var inTable = false
+
+        for (index, line) in lines.enumerated() {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let fence = openFence {
+                result.append(parsePastedLine(line, insideProtectedBlock: true))
+                let closingCount = trimmed.prefix(while: { $0 == fence.char }).count
+                if closingCount >= fence.count && trimmed.dropFirst(closingCount).trimmingCharacters(in: .whitespaces).isEmpty {
+                    openFence = nil
+                }
+                continue
+            }
+
+            if let first = trimmed.first, (first == "`" || first == "~") {
+                let count = trimmed.prefix(while: { $0 == first }).count
+                let rest = trimmed.dropFirst(count)
+                if count >= 3 && (first == "~" || !rest.contains("`")) {
+                    openFence = (first, count)
+                    inTable = false
+                    result.append(parsePastedLine(line, insideProtectedBlock: true))
+                    continue
+                }
+            }
+
+            if inTable {
+                if trimmed.contains("|") && !trimmed.isEmpty {
+                    result.append(parsePastedLine(line, insideProtectedBlock: true))
+                    continue
+                }
+                inTable = false
+            } else if trimmed.contains("|"), index + 1 < lines.count {
+                let nextTrimmed = lines[index + 1].trimmingCharacters(in: .whitespaces)
+                if nextTrimmed.range(of: "^\\|?(?:[ \\t]*:?-{1,}:?[ \\t]*\\|)+[ \\t]*:?-{1,}:?[ \\t]*\\|?$", options: .regularExpression) != nil {
+                    inTable = true
+                    result.append(parsePastedLine(line, insideProtectedBlock: true))
+                    continue
+                }
+            }
+
+            result.append(parsePastedLine(line, insideProtectedBlock: false))
+        }
+        return result
+    }
+
+    private static func enclosingListNode(at location: Int, in document: MarkdownDocument) -> MarkdownNode? {
+        var found: MarkdownNode?
+        document.root.walk { node in
+            if case .list = node.kind, location >= node.range.location && location <= NSMaxRange(node.range) {
+                found = node
+            }
+        }
+        return found
+    }
+
+    private static func pasteListEdits(
+        ns: NSString,
+        preNS: NSString,
+        preDoc: MarkdownDocument,
+        hostLineRange: NSRange,
+        hostStruct: MarkdownFormatting.LineStructure,
+        beforeContent: String,
+        suffixAfterPaste: String,
+        pastedText: String,
+        rawLines: [String],
+        replaceSpan: NSRange,
+        hasNewlineAfterHostLine: Bool,
+        isActive: (PunctuationRule) -> Bool
+    ) -> [PunctuationEdit] {
+        let primaryRule: PunctuationRule = hostStruct.format == .taskList ? .formatTasks : .formatLists
+        guard isActive(primaryRule) else { return [] }
+
+        let trimmedMarker = hostStruct.marker.trimmingCharacters(in: .whitespaces)
+        let hostBullet = String(trimmedMarker.first ?? "-")
+        let hostDigits = String(trimmedMarker.prefix(while: { $0.isNumber }))
+        let hostNumber = Int(hostDigits) ?? 1
+        let hostDelim: String = {
+            if let d = trimmedMarker.dropFirst(hostDigits.count).first, d == "." || d == ")" {
+                return String(d)
+            }
+            return "."
+        }()
+        let hostTaskChecked = trimmedMarker.contains("x") || trimmedMarker.contains("X")
+
+        let enclosingList = enclosingListNode(at: hostLineRange.location, in: preDoc)
+        let hostIsTight: Bool = {
+            guard let enclosingList, case .list(_, _, _, _, let tight) = enclosingList.kind else { return true }
+            return tight
+        }()
+        let isDeliberateSameOrdered: Bool = {
+            guard hostStruct.format == .numberedList, let enclosingList else { return false }
+            let markers = itemMarkers(enclosingList, ns: preNS)
+            guard markers.count >= 2 else { return false }
+            let numbers = markers.compactMap { Int(preNS.substring(with: NSRange(location: $0.marker.location, length: $0.marker.length - 1))) }
+            return numbers.count == markers.count && Set(numbers).count == 1
+        }()
+
+        var lines = rawLines
+        var droppedTrailingNewline = false
+        if suffixAfterPaste.isEmpty && lines.count >= 2 && lines.last == "" {
+            lines.removeLast()
+            droppedTrailingNewline = true
+        }
+        if beforeContent.trimmingCharacters(in: .whitespaces).isEmpty {
+            while lines.count >= 2, lines.first?.trimmingCharacters(in: .whitespaces).isEmpty == true {
+                lines.removeFirst()
+            }
+        }
+
+        let parsed = parsePastedLines(lines)
+        guard !parsed.isEmpty else { return [] }
+        let beforeEmpty = beforeContent.trimmingCharacters(in: .whitespaces).isEmpty
+        let suffixEmpty = suffixAfterPaste.trimmingCharacters(in: .whitespaces).isEmpty
+        let hostEmpty = beforeEmpty && suffixEmpty
+
+        func hostMarkerString(checkedOverride: Bool? = nil, forceTask: Bool = false) -> String {
+            if hostStruct.format == .taskList || forceTask {
+                let checked = checkedOverride ?? hostTaskChecked
+                return "\(hostBullet) [\(checked ? "x" : " ")] "
+            }
+            if hostStruct.format == .numberedList {
+                return "\(hostNumber)\(hostDelim) "
+            }
+            return "\(hostBullet) "
+        }
+
+        // Single-line paste: strip duplicate marker or return [] for plain prose
+        if parsed.count == 1 {
+            let line0 = parsed[0]
+            guard let marker0 = line0.marker else { return [] }
+            if !hostEmpty, case .ordered(_, let digitsCount, _) = marker0, digitsCount >= 3 {
+                return []
+            }
+            var rules = [primaryRule]
+            var promoteToTask = false
+            var checkedOverride: Bool?
+            if hostEmpty, case .task(let checked) = marker0 {
+                if hostStruct.format == .taskList {
+                    checkedOverride = checked
+                } else if hostStruct.format == .bulletList && isActive(.formatTasks) {
+                    promoteToTask = true
+                    checkedOverride = checked
+                    if !rules.contains(.formatTasks) { rules.append(.formatTasks) }
+                }
+            }
+            let effectiveHostMarker = hostMarkerString(checkedOverride: checkedOverride, forceTask: promoteToTask)
+            var replacement = hostStruct.quotePrefix + hostStruct.indent + effectiveHostMarker + beforeContent + line0.body
+            if droppedTrailingNewline && !hasNewlineAfterHostLine {
+                replacement += "\n"
+            }
+            guard replacement != ns.substring(with: replaceSpan) else { return [] }
+            return [PunctuationEdit(range: replaceSpan, replacement: replacement, rules: rules)]
+        }
+
+        // Multi-line paste
+        let nonBlankLines = parsed.dropFirst().filter { !$0.isInsideProtectedBlock && !$0.rawLine.trimmingCharacters(in: .whitespaces).isEmpty }
+        let isMarkedPaste = nonBlankLines.contains { $0.marker != nil }
+            || (parsed[0].marker != nil && nonBlankLines.allSatisfy { $0.marker != nil || $0.indentWidth > parsed[0].indentWidth })
+
+        let markedLines = parsed.filter { $0.marker != nil }
+        let minMarkedIndent = markedLines.map(\.indentWidth).min() ?? 0
+        let plainCommonIndent = parsed.dropFirst()
+            .filter { !$0.isInsideProtectedBlock && !$0.rawLine.trimmingCharacters(in: .whitespaces).isEmpty }
+            .map(\.indentWidth).min() ?? 0
+
+        var editRules = [primaryRule]
+        let topLevelMarkedTasks = parsed.filter { $0.marker != nil && $0.indentWidth == minMarkedIndent }
+        let shouldPromoteHostToTask = hostEmpty && hostStruct.format == .bulletList && isActive(.formatTasks)
+            && !topLevelMarkedTasks.isEmpty && topLevelMarkedTasks.allSatisfy { $0.marker?.isTask == true }
+        if shouldPromoteHostToTask && !editRules.contains(.formatTasks) {
+            editRules.append(.formatTasks)
+        }
+
+        var line0CheckedOverride: Bool?
+        if hostEmpty, let marker0 = parsed[0].marker, case .task(let checked) = marker0 {
+            if hostStruct.format == .taskList || shouldPromoteHostToTask {
+                line0CheckedOverride = checked
+            }
+        }
+        let effectiveHostMarker = hostMarkerString(checkedOverride: line0CheckedOverride, forceTask: shouldPromoteHostToTask)
+        let line0Body = parsed[0].marker != nil ? parsed[0].body : parsed[0].rawLine
+        var outLines = [hostStruct.quotePrefix + hostStruct.indent + effectiveHostMarker + beforeContent + line0Body]
+
+        let blankQuotePrefix = hostStruct.quotePrefix.replacingOccurrences(of: "[ \\t]+$", with: "", options: .regularExpression)
+        let continuationIndentPad = String(repeating: " ", count: (effectiveHostMarker as NSString).length)
+        var topLevelAddedCount = 0
+        var nestedOrderedCounters: [Int: Int] = [:]
+        var lastWasBlank = false
+
+        for (offset, item) in parsed.dropFirst().enumerated() {
+            if item.isInsideProtectedBlock {
+                outLines.append(hostStruct.quotePrefix + hostStruct.indent + continuationIndentPad + item.rawLine)
+                lastWasBlank = false
+                continue
+            }
+
+            let trimmed = item.rawLine.trimmingCharacters(in: .whitespaces)
+            let isTrailingSyntheticEmpty = !suffixEmpty && offset == parsed.count - 2 && item.rawLine == ""
+            if trimmed.isEmpty && !isTrailingSyntheticEmpty {
+                if !hostIsTight && !lastWasBlank {
+                    outLines.append(blankQuotePrefix)
+                    lastWasBlank = true
+                }
+                continue
+            }
+            lastWasBlank = false
+
+            if isMarkedPaste {
+                if let marker = item.marker {
+                    let relativeIndent = max(0, item.indentWidth - minMarkedIndent)
+                    if relativeIndent > 0 {
+                        let indentSpaces = String(repeating: " ", count: relativeIndent)
+                        // Reset deeper nested counters when returning to a shallower level
+                        nestedOrderedCounters = nestedOrderedCounters.filter { $0.key <= relativeIndent }
+                        let nestedMarker: String
+                        switch marker {
+                        case .bullet(let b):
+                            nestedOrderedCounters.removeValue(forKey: relativeIndent)
+                            nestedMarker = hostStruct.format == .bulletList ? "\(hostBullet) " : "\(b) "
+                        case .unicodeBullet:
+                            nestedOrderedCounters.removeValue(forKey: relativeIndent)
+                            nestedMarker = hostStruct.format == .bulletList ? "\(hostBullet) " : "- "
+                        case .task(let checked):
+                            nestedOrderedCounters.removeValue(forKey: relativeIndent)
+                            let taskBullet = hostStruct.format == .bulletList || hostStruct.format == .taskList ? hostBullet : "-"
+                            nestedMarker = "\(taskBullet) [\(checked ? "x" : " ")] "
+                            if isActive(.formatTasks) && !editRules.contains(.formatTasks) { editRules.append(.formatTasks) }
+                        case .ordered(_, _, let delim):
+                            let nextNum = (nestedOrderedCounters[relativeIndent] ?? 0) + 1
+                            nestedOrderedCounters[relativeIndent] = nextNum
+                            nestedMarker = "\(nextNum)\(delim) "
+                        }
+                        outLines.append(hostStruct.quotePrefix + hostStruct.indent + indentSpaces + nestedMarker + item.body)
+                    } else {
+                        nestedOrderedCounters.removeAll()
+                        topLevelAddedCount += 1
+                        let topMarker: String
+                        if hostStruct.format == .numberedList {
+                            let num = isDeliberateSameOrdered ? hostNumber : hostNumber + topLevelAddedCount
+                            topMarker = "\(num)\(hostDelim) "
+                        } else if hostStruct.format == .taskList || shouldPromoteHostToTask {
+                            let checked = if case .task(let c) = marker { c } else { false }
+                            topMarker = "\(hostBullet) [\(checked ? "x" : " ")] "
+                        } else if case .task(let checked) = marker, isActive(.formatTasks) {
+                            topMarker = "\(hostBullet) [\(checked ? "x" : " ")] "
+                            if !editRules.contains(.formatTasks) { editRules.append(.formatTasks) }
+                        } else {
+                            topMarker = "\(hostBullet) "
+                        }
+                        outLines.append(hostStruct.quotePrefix + hostStruct.indent + topMarker + item.body)
+                    }
+                } else {
+                    // Unmarked continuation line inside a marked paste
+                    let relativeIndent = item.indentWidth - minMarkedIndent
+                    if relativeIndent >= 2 {
+                        let indentSpaces = String(repeating: " ", count: relativeIndent)
+                        outLines.append(hostStruct.quotePrefix + hostStruct.indent + indentSpaces + trimmed)
+                    } else {
+                        nestedOrderedCounters.removeAll()
+                        topLevelAddedCount += 1
+                        let topMarker: String
+                        if hostStruct.format == .numberedList {
+                            let num = isDeliberateSameOrdered ? hostNumber : hostNumber + topLevelAddedCount
+                            topMarker = "\(num)\(hostDelim) "
+                        } else if hostStruct.format == .taskList || shouldPromoteHostToTask {
+                            topMarker = "\(hostBullet) [ ] "
+                        } else {
+                            topMarker = "\(hostBullet) "
+                        }
+                        outLines.append(hostStruct.quotePrefix + hostStruct.indent + topMarker + trimmed)
+                    }
+                }
+            } else {
+                // Plain prose multi-line paste
+                topLevelAddedCount += 1
+                let body: String
+                if isTrailingSyntheticEmpty {
+                    body = ""
+                } else if plainCommonIndent > 0 && item.indentWidth >= plainCommonIndent {
+                    let dropCount = min(item.rawLine.count, plainCommonIndent)
+                    body = String(item.rawLine.dropFirst(dropCount))
+                } else {
+                    body = trimmed
+                }
+                let topMarker: String
+                if hostStruct.format == .numberedList {
+                    let num = isDeliberateSameOrdered ? hostNumber : hostNumber + topLevelAddedCount
+                    topMarker = "\(num)\(hostDelim) "
+                } else if hostStruct.format == .taskList {
+                    topMarker = "\(hostBullet) [ ] "
+                } else {
+                    topMarker = "\(hostBullet) "
+                }
+                outLines.append(hostStruct.quotePrefix + hostStruct.indent + topMarker + body)
+            }
+        }
+
+        while outLines.count >= 2 && outLines.last == blankQuotePrefix && suffixEmpty {
+            outLines.removeLast()
+        }
+
+        var replacement = outLines.joined(separator: "\n")
+        if droppedTrailingNewline && !hasNewlineAfterHostLine {
+            replacement += "\n"
+        }
+
+        var edits: [PunctuationEdit] = []
+        if replacement != ns.substring(with: replaceSpan) {
+            edits.append(PunctuationEdit(range: replaceSpan, replacement: replacement, rules: editRules))
+        }
+
+        // Renumber trailing sibling items in an ordered list (unless deliberate 1. 1. 1.)
+        if hostStruct.format == .numberedList, !isDeliberateSameOrdered, topLevelAddedCount > 0,
+           NSMaxRange(replaceSpan) < ns.length, ns.character(at: NSMaxRange(replaceSpan)) == newline {
+            let targetPrefix = hostStruct.quotePrefix + hostStruct.indent
+            var expectedNext = hostNumber + topLevelAddedCount + 1
+            var scan = NSMaxRange(replaceSpan) + 1
+            while scan < ns.length {
+                let lineRange = lineSpan(of: NSRange(location: scan, length: 0), in: ns)
+                let lineStr = ns.substring(with: lineRange)
+                let s = MarkdownFormatting.structure(of: lineStr)
+                let linePrefix = s.quotePrefix + s.indent
+                if linePrefix == targetPrefix && s.format == .numberedList {
+                    let markerTrimmed = s.marker.trimmingCharacters(in: .whitespaces)
+                    let digits = String(markerTrimmed.prefix(while: { $0.isNumber }))
+                    let wanted = String(expectedNext)
+                    if !digits.isEmpty && digits != wanted {
+                        let digitsRange = NSRange(location: lineRange.location + (linePrefix as NSString).length,
+                                                  length: (digits as NSString).length)
+                        edits.append(PunctuationEdit(range: digitsRange, replacement: wanted, rules: [.formatLists]))
+                    }
+                    expectedNext += 1
+                } else if linePrefix.count > targetPrefix.count && !lineStr.trimmingCharacters(in: .whitespaces).isEmpty {
+                    // Nested content under the previous item
+                } else if !hostIsTight && lineStr.trimmingCharacters(in: CharacterSet(charactersIn: " \t>")).isEmpty {
+                    // Loose list blank line: check next line if still in the same ordered list
+                    let nextScan = NSMaxRange(lineRange) + 1
+                    if nextScan < ns.length {
+                        let peekLine = ns.substring(with: lineSpan(of: NSRange(location: nextScan, length: 0), in: ns))
+                        let peekStruct = MarkdownFormatting.structure(of: peekLine)
+                        if peekStruct.quotePrefix + peekStruct.indent != targetPrefix || peekStruct.format != .numberedList {
+                            break
+                        }
+                    } else {
+                        break
+                    }
+                } else {
+                    break
+                }
+                scan = NSMaxRange(lineRange) + 1
+            }
+        }
+
+        return edits
+    }
+
+    private static func stripQuoteMarkers(_ line: String, maxDepth: Int) -> String {
+        var remaining = line
+        for _ in 0..<maxDepth {
+            let ns = remaining as NSString
+            guard let m = pasteQuoteLineRegex.firstMatch(in: remaining, range: NSRange(location: 0, length: ns.length)) else {
+                break
+            }
+            remaining = ns.substring(from: m.range.length)
+        }
+        return remaining
+    }
+
+    private static func pasteQuoteEdits(
+        ns: NSString,
+        hostStruct: MarkdownFormatting.LineStructure,
+        beforeContent: String,
+        suffixAfterPaste: String,
+        pastedText: String,
+        rawLines: [String],
+        replaceSpan: NSRange,
+        hasNewlineAfterHostLine: Bool
+    ) -> [PunctuationEdit] {
+        let hostDepth = hostStruct.quotePrefix.filter { $0 == ">" }.count
+        guard hostDepth > 0 else { return [] }
+        let nonBlankPrefix = hostStruct.quotePrefix.hasSuffix(" ") || hostStruct.quotePrefix.hasSuffix("\t")
+            ? hostStruct.quotePrefix
+            : hostStruct.quotePrefix + " "
+        let blankPrefix = nonBlankPrefix.replacingOccurrences(of: "[ \\t]+$", with: "", options: .regularExpression)
+
+        var lines = rawLines
+        var droppedTrailingNewline = false
+        if suffixAfterPaste.isEmpty && lines.count >= 2 && lines.last == "" {
+            lines.removeLast()
+            droppedTrailingNewline = true
+        }
+        guard !lines.isEmpty else { return [] }
+
+        let line0Body = stripQuoteMarkers(lines[0], maxDepth: hostDepth)
+        var outLines = [nonBlankPrefix + beforeContent + line0Body]
+        for line in lines.dropFirst() {
+            let stripped = stripQuoteMarkers(line, maxDepth: hostDepth)
+            if stripped.trimmingCharacters(in: .whitespaces).isEmpty {
+                outLines.append(blankPrefix)
+            } else {
+                outLines.append(nonBlankPrefix + stripped)
+            }
+        }
+
+        var replacement = outLines.joined(separator: "\n")
+        if droppedTrailingNewline && !hasNewlineAfterHostLine {
+            replacement += "\n"
+        }
+        guard replacement != ns.substring(with: replaceSpan) else { return [] }
+        return [PunctuationEdit(range: replaceSpan, replacement: replacement, rules: [.formatSpacing])]
+    }
+
+    private static func pasteHeadingEdits(
+        ns: NSString,
+        hostStruct: MarkdownFormatting.LineStructure,
+        level: Int,
+        beforeContent: String,
+        suffixAfterPaste: String,
+        pastedText: String,
+        rawLines: [String],
+        replaceSpan: NSRange,
+        hasNewlineAfterHostLine: Bool
+    ) -> [PunctuationEdit] {
+        guard hostStruct.indent.count <= 3,
+              beforeContent.trimmingCharacters(in: .whitespaces).isEmpty,
+              suffixAfterPaste.trimmingCharacters(in: .whitespaces).isEmpty else {
+            return []
+        }
+
+        var lines = rawLines
+        var droppedTrailingNewline = false
+        if lines.count >= 2 && lines.last == "" {
+            lines.removeLast()
+            droppedTrailingNewline = true
+        }
+        while lines.count >= 2, lines.first?.trimmingCharacters(in: .whitespaces).isEmpty == true {
+            lines.removeFirst()
+        }
+        guard !lines.isEmpty else { return [] }
+
+        var line0 = lines[0]
+        let line0NS = line0 as NSString
+        if let m = pasteHeadingPrefixRegex.firstMatch(in: line0, range: NSRange(location: 0, length: line0NS.length)) {
+            line0 = line0NS.substring(from: m.range.length)
+            if let closing = line0.range(of: "(^|[ \\t]+)#+[ \\t]*$", options: .regularExpression) {
+                line0.removeSubrange(closing)
+            }
+        }
+        line0 = line0.trimmingCharacters(in: .whitespaces)
+        guard !line0.isEmpty else { return [] }
+
+        let hashes = String(repeating: "#", count: level)
+        let headingLine = hostStruct.quotePrefix + hostStruct.indent + hashes + " " + line0
+        let blankQuotePrefix = hostStruct.quotePrefix.replacingOccurrences(of: "[ \\t]+$", with: "", options: .regularExpression)
+
+        var rest = Array(lines.dropFirst())
+        while rest.first?.trimmingCharacters(in: .whitespaces).isEmpty == true {
+            rest.removeFirst()
+        }
+
+        var replacement = headingLine
+        if !rest.isEmpty {
+            replacement += "\n" + blankQuotePrefix + "\n" + rest.joined(separator: "\n")
+        }
+        if droppedTrailingNewline && !hasNewlineAfterHostLine {
+            replacement += "\n"
+        }
+
+        var edits: [PunctuationEdit] = []
+        if replacement != ns.substring(with: replaceSpan) {
+            edits.append(PunctuationEdit(range: replaceSpan, replacement: replacement, rules: [.formatHeadings]))
+        }
+
+        if rest.isEmpty, NSMaxRange(replaceSpan) + 1 < ns.length,
+           ns.character(at: NSMaxRange(replaceSpan)) == newline {
+            let nextLineRange = lineSpan(of: NSRange(location: NSMaxRange(replaceSpan) + 1, length: 0), in: ns)
+            if !isBlank(nextLineRange, in: ns) {
+                edits.append(PunctuationEdit(range: NSRange(location: NSMaxRange(replaceSpan) + 1, length: 0),
+                                             replacement: blankQuotePrefix + "\n", rules: [.formatHeadings]))
+            }
+        }
+        return edits
+    }
 }

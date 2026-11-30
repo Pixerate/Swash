@@ -86,6 +86,10 @@ struct ContentView: View {
 
     @ObservedObject private var folderAccessManager = FolderAccessManager.shared
     @State private var editor = SwashEditorController()
+    /// Whether the file shown is being read or written: a new model for each file a folder window
+    /// shows, and for a document that becomes read-only (READING_AND_WRITING.md).
+    @State private var activities = DocumentActivityStore()
+    private var activity: DocumentActivityModel { activities.model(for: documentID, canWrite: isEditable) }
     /// The document's agent tools, shared by MCP agents (`AgentToolsHookup`) and Pixie.
     @State private var agentSession = AgentDocumentSession()
     /// Whether the Pixie inspector is open (View › Show Pixie, ⌥⌘I).
@@ -130,8 +134,10 @@ struct ContentView: View {
                          lineWidth: typographyLineWidth, theme: typographyTheme)
     }
 
+    /// Focus dimming and typewriter scrolling only while the document is being written.
     private var writingOptions: WritingOptions {
-        WritingOptions(focus: focusMode ? focusUnit : nil, typewriter: typewriterScrolling,
+        WritingOptions(activity: activity.activity, focus: focusMode ? focusUnit : nil,
+                       typewriter: typewriterScrolling,
                        readableColumn: distractionFree || typographyLineWidth == .readable,
                        columnWidth: typography.readableColumnWidth)
     }
@@ -350,12 +356,14 @@ struct ContentView: View {
         .focusedSceneValue(\.pixieVisibility, Self.pixieInspector == nil ? nil : $showPixie)
         .focusedSceneValue(\.viewModeSelection, ViewModeSelection(current: viewMode, select: actions.selectViewMode))
         .focusedSceneValue(\.markdownFlavorSelection, MarkdownFlavorSelection(current: document.flavor, select: actions.selectFlavor))
+        .focusedSceneValue(\.documentActivity, activity.activity)
     }
 
     /// Mode changes, insights, the folder banner and first appearance.
     private var withLifecycle: some View {
         withFocusedValues
         .onChange(of: documentID) {
+            editor.activity = activity
             selectedRange = nil
             selectionRect = nil
             cellSelectionRect = nil
@@ -382,7 +390,11 @@ struct ContentView: View {
             bannerScannedText = document.text
             refreshFolderBanner()
         }
+        .onChange(of: isEditable) {
+            editor.activity = activity
+        }
         .onAppear {
+            editor.activity = activity
             outlineState.select = { heading in editor.reveal(rawLocation: heading.range.location) }
             editor.onPartnerMarksChange = { partnerMarkCount = $0 }
             editor.onFindHintChange = { hint in
@@ -1976,7 +1988,9 @@ struct ContentView: View {
 
 /// The closures the menu commands call through focused values, made once per view. Focused values
 /// aren't Equatable, so SwiftUI compares them by their bits: a closure made in `body` differs every
-/// time and re-runs the commands that read it, then the document's scene (GOTCHAS #116). The
+/// time and re-runs the commands that read it, then the document's scene (GOTCHAS #116). A closure
+/// published on its own also differs every time, because passing it to the generic
+/// `focusedSceneValue` wraps it in a new thunk, so each is published inside a struct. The
 /// `on…` handlers are pointed at the current view on each pass; the published closures never change.
 @MainActor
 private final class FocusedActions {
@@ -1989,8 +2003,8 @@ private final class FocusedActions {
     var onToggleDistractionFree: () -> Void = {}
     var onExport: (Export) -> Void = { _ in }
 
-    private(set) lazy var formatCommand: (FormatCommand) -> Void = { [unowned self] in onFormatCommand($0) }
-    private(set) lazy var documentCommand: (DocumentCommand) -> Void = { [unowned self] in onDocumentCommand($0) }
+    private(set) lazy var formatCommand = FormatCommandHandler { [unowned self] in onFormatCommand($0) }
+    private(set) lazy var documentCommand = DocumentCommandHandler { [unowned self] in onDocumentCommand($0) }
     private(set) lazy var selectViewMode: (ViewMode) -> Void = { [unowned self] in onSelectViewMode($0) }
     private(set) lazy var selectFlavor: (MarkdownFlavor) -> Void = { [unowned self] in onSelectFlavor($0) }
     private(set) lazy var toggleDistractionFree: () -> Void = { [unowned self] in onToggleDistractionFree() }
@@ -2036,6 +2050,12 @@ private struct ExportAndWritingCommandsModifier: ViewModifier {
 #Preview("macOS Editor - Empty Document") {
     @Previewable @State var document = SwashSampleDocument.empty
     ContentView(document: $document)
+}
+
+/// A locked file or a version being browsed: it stays in reading (`DocumentActivityModel.canWrite`).
+#Preview("macOS Editor - Read-Only") {
+    @Previewable @State var document = SwashSampleDocument.standard
+    ContentView(document: $document, isEditable: false)
 }
 
 /// What the folder-access banner depends on.

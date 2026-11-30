@@ -10,6 +10,7 @@
 import NaturalLanguage
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import XCTest
 import PixerateCore
 import PixerateMarkdown
@@ -269,6 +270,122 @@ final class WritingPartnerTests: XCTestCase {
         XCTAssertEqual(harness.text, "so i dont know ")
     }
 
+    // MARK: Paste continuation (SWA-84)
+
+    func testPasteHTMLListOntoBulletItemContinuesImmediatelyAndUndoesInTwoSteps() throws {
+        let general = UIPasteboard.general
+        let saved = general.items
+        defer { general.items = saved }
+
+        let harness = try editor("- ")
+        harness.textView.becomeFirstResponder()
+        harness.caret(after: "- ")
+        general.setItems([[
+            UTType.html.identifier: Data("<ul><li>Alpha</li><li>Beta</li></ul>".utf8),
+            UTType.utf8PlainText.identifier: "Alpha\nBeta",
+        ]])
+        harness.textView.paste(nil)
+        waitForPartner(harness)
+        XCTAssertEqual(harness.text, "- Alpha\n- Beta")
+
+        let host = try XCTUnwrap(harness.coordinator.partnerHost)
+        let layers = harness.coordinator.writingPartner.currentLayers(in: host).edits
+        XCTAssertEqual(layers.map(\.layer), [.copyedit])
+
+        let undoManager = try XCTUnwrap(harness.textView.undoManager)
+        XCTAssertEqual(undoManager.undoActionName, WritingPartnerDefaults.formattingActionName)
+        undoManager.undo()
+        harness.pumpUntilStyled()
+        XCTAssertEqual(harness.text, "- - Alpha\n- Beta")
+        undoManager.undo()
+        harness.pumpUntilStyled()
+        XCTAssertEqual(harness.text, "- ")
+    }
+
+    func testPasteMultiLinePlainProseIntoOrderedListPreservesCaretAndSupportsTwoStepUndo() throws {
+        let general = UIPasteboard.general
+        let saved = general.items
+        defer { general.items = saved }
+
+        let initial = "1. First\n2. \n3. Fourth"
+        let harness = try editor(initial)
+        harness.textView.becomeFirstResponder()
+        harness.caret(after: "2. ")
+        general.string = "Second\nThird"
+        harness.textView.paste(nil)
+        waitForPartner(harness)
+        XCTAssertEqual(harness.text, "1. First\n2. Second\n3. Third\n4. Fourth")
+        let expectedCaret = ("1. First\n2. Second\n3. Third" as NSString).length
+        XCTAssertEqual(harness.coordinator.rawRange(forStorage: harness.textView.selectedRange, in: harness.textView).location,
+                       expectedCaret)
+
+        let undoManager = try XCTUnwrap(harness.textView.undoManager)
+        XCTAssertEqual(undoManager.undoActionName, WritingPartnerDefaults.formattingActionName)
+        undoManager.undo()
+        harness.pumpUntilStyled()
+        XCTAssertEqual(harness.text, "1. First\n2. Second\nThird\n3. Fourth")
+        undoManager.undo()
+        harness.pumpUntilStyled()
+        XCTAssertEqual(harness.text, initial)
+    }
+
+    func testPasteLeavesTextUntouchedWhenPartnerIsOffOrPaused() throws {
+        let general = UIPasteboard.general
+        let saved = general.items
+        defer { general.items = saved }
+
+        general.string = "one\ntwo"
+        let paused = try editor("- ")
+        paused.controller.setPartnerPaused(true)
+        paused.caret(after: "- ")
+        paused.textView.paste(nil)
+        waitForPartner(paused)
+        XCTAssertEqual(paused.text, "- one\ntwo")
+
+        UserDefaults.standard.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
+        let off = try editor("- ")
+        off.caret(after: "- ")
+        off.textView.paste(nil)
+        waitForPartner(off)
+        XCTAssertEqual(off.text, "- one\ntwo")
+    }
+
+    func testSourceEditorPasteOntoListItemContinuesImmediately() throws {
+        let general = UIPasteboard.general
+        let saved = general.items
+        defer { general.items = saved }
+
+        let box = EditorHarness.TextBox("- ")
+        let controller = IOSEditorController()
+        let binding = Binding(get: { box.text }, set: { box.text = $0 })
+        let hostVC = UIHostingController(rootView: SourceTextView(text: binding, controller: controller))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.rootViewController = hostVC
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let tv = try XCTUnwrap(EditorHarness.find(MarkdownEditingTextView.self, in: hostVC.view))
+        tv.becomeFirstResponder()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        tv.selectedRange = NSRange(location: 2, length: 0)
+        general.string = "alpha\nbeta"
+        tv.paste(nil)
+
+        let deadline = Date().addingTimeInterval(10)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        while Date() < deadline, !(tv.writingPartner?.isIdle ?? true) {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(box.text, "- alpha\n- beta")
+    }
+
     // MARK: Fallback
 
     func testThePauseTierFallsBackToTheDeviceAndBack() async throws {
@@ -334,6 +451,112 @@ final class WritingPartnerTests: XCTestCase {
         }
         #endif
         XCTAssertGreaterThan(classes, 0, "NLTagger gave no word classes, so the partner would never fix its/it's, id/I'd or ill/I'll")
+    }
+
+    // MARK: FormattingVoice (#113)
+
+    func testFormattingVoiceTidiesBlockAfterCaretLeaves() throws {
+        let harness = try editor()
+        harness.textView.becomeFirstResponder()
+        type("#Heading", in: harness)
+        waitForPartner(harness)
+        // Untouched while the caret is still in the block
+        XCTAssertEqual(harness.text, "#Heading")
+
+        // End on the partner's tidy: typing from code after it isn't undoable and clears the
+        // undo history (GOTCHAS #68)
+        type("\n\n", in: harness)
+        waitForPartner(harness)
+        XCTAssertEqual(harness.text, "# Heading\n\n")
+
+        let undoManager = try XCTUnwrap(harness.textView.undoManager)
+        XCTAssertTrue(undoManager.canUndo)
+        XCTAssertEqual(undoManager.undoActionName, "Formatting")
+        undoManager.undo()
+        harness.pump(0.2)
+        XCTAssertEqual(harness.text, "#Heading\n\n")
+        XCTAssertEqual(harness.coordinator.rawRange(forStorage: harness.textView.selectedRange, in: harness.textView).location,
+                       (harness.text as NSString).length)
+    }
+
+    // MARK: Undo isolation
+
+    func testUndoIsolatesPunctuationStepFromSurroundingUndoableEdits() throws {
+        let harness = try editor()
+        harness.textView.becomeFirstResponder()
+        typeUndoably("dont ", in: harness.textView)
+        harness.pumpUntilStyled()
+        waitForPartner(harness)
+        XCTAssertEqual(harness.text, "Don't ")
+
+        // The keyboard bar's undoable path: Edit Text restyles in the same step, so the typing
+        // stays undoable (a plain replace from code is cleared by the restyle, GOTCHAS #68)
+        for character in "next" { harness.textView.typeFromBar(String(character)) }
+        harness.pumpUntilStyled()
+        waitForPartner(harness)
+        XCTAssertEqual(harness.text, "Don't next")
+
+        let undoManager = try XCTUnwrap(harness.textView.undoManager)
+        XCTAssertTrue(undoManager.canUndo)
+        undoManager.undo()
+        harness.pump(0.2)
+        XCTAssertEqual(harness.text, "Don't ")
+
+        XCTAssertTrue(undoManager.canUndo)
+        XCTAssertEqual(undoManager.undoActionName, WritingPartnerDefaults.actionName)
+        undoManager.undo()
+        harness.pump(0.2)
+        // Typing after the fix kept it, so this is a plain undo: UIKit selects the restored text
+        // rather than the partner putting the caret back
+        XCTAssertEqual(harness.text, "dont ")
+    }
+
+    // MARK: SourceTextView parity
+
+    func testSourceTextViewFixesPunctuationAndTidiesOnCaretExit() throws {
+        let harness = try SourceEditorHarness()
+        defer { harness.tearDown() }
+        harness.textView.becomeFirstResponder()
+
+        harness.type("so i dont know ")
+        harness.waitForPartner()
+        XCTAssertEqual(harness.text, "So I don't know ")
+
+        // Like the Edit Text test: the blocks the caret has left are tidied once the partner has
+        // had its turn (typed on without a pause, the changed range grows into the next block).
+        // The sentence's trailing space goes too.
+        harness.type("\n\n#Heading\n\n")
+        harness.waitForPartner()
+        XCTAssertEqual(harness.text, "So I don't know\n\n# Heading\n\n")
+
+        harness.type("Body")
+        harness.waitForPartner()
+        XCTAssertEqual(harness.text, "So I don't know\n\n# Heading\n\nBody")
+    }
+
+    func testSourceTextViewIgnoresExternalSwiftUIUpdates() throws {
+        let harness = try SourceEditorHarness("#Heading\n\nBody")
+        defer { harness.tearDown() }
+        harness.box.text = "#Heading\n\nBody updated"
+        harness.host.rootView = SourceTextView(
+            text: Binding(get: { harness.box.text }, set: { harness.box.text = $0 }),
+            controller: harness.controller
+        )
+        harness.pump(0.2)
+        harness.waitForPartner()
+        XCTAssertEqual(harness.text, "#Heading\n\nBody updated")
+    }
+
+    /// Types `string` through `UITextInput.replace(_:withText:)` so UIKit registers an undoable edit.
+    private func typeUndoably(_ string: String, in textView: MarkdownEditingTextView) {
+        for character in string {
+            let chunk = String(character)
+            let selected = textView.selectedRange
+            if textView.delegate?.textView?(textView, shouldChangeTextIn: selected, replacementText: chunk) ?? true,
+               let range = textView.selectedTextRange {
+                textView.replace(range, withText: chunk)
+            }
+        }
     }
 
     // MARK: Pre-warm (SWA-43)
@@ -414,10 +637,82 @@ final class WritingPartnerTests: XCTestCase {
     }
 }
 
+/// Hosts `SourceTextView` in a `UIWindow` for Writing Partner coordinator tests.
+@MainActor
+private final class SourceEditorHarness {
+    final class TextBox {
+        var text: String
+        init(_ text: String) { self.text = text }
+        nonisolated deinit {}
+    }
+
+    let box: TextBox
+    let controller = IOSEditorController()
+    let window: UIWindow
+    let host: UIHostingController<SourceTextView>
+    let textView: MarkdownEditingTextView
+
+    var text: String { box.text }
+    var coordinator: SourceTextView.Coordinator { textView.delegate as! SourceTextView.Coordinator }
+
+    init(_ markdown: String = "", file: StaticString = #filePath, line: UInt = #line) throws {
+        box = TextBox(markdown)
+        let box = box
+        let binding = Binding(get: { box.text }, set: { box.text = $0 })
+        host = UIHostingController(rootView: SourceTextView(text: binding, controller: controller))
+
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            throw XCTSkip("no window scene")
+        }
+        window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: CGSize(width: 390, height: 800))
+        window.rootViewController = host
+        window.isHidden = false
+        window.layoutIfNeeded()
+
+        guard let found = EditorHarness.find(MarkdownEditingTextView.self, in: host.view) else {
+            XCTFail("No MarkdownEditingTextView in the hosted SourceTextView", file: file, line: line)
+            throw XCTSkip("source editor not hosted")
+        }
+        textView = found
+        pump(0.05)
+    }
+
+    func tearDown() {
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+
+    nonisolated deinit {}
+
+    func pump(_ seconds: TimeInterval = 0.1) {
+        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+        window.layoutIfNeeded()
+    }
+
+    func type(_ string: String) {
+        for character in string {
+            let chunk = String(character)
+            let range = textView.selectedRange
+            if textView.delegate?.textView?(textView, shouldChangeTextIn: range, replacementText: chunk) ?? true {
+                textView.insertText(chunk)
+            }
+        }
+    }
+
+    func waitForPartner(limit: TimeInterval = 10) {
+        let deadline = Date().addingTimeInterval(limit)
+        pump(0.05)
+        while Date() < deadline, !coordinator.writingPartner.isIdle { pump(0.02) }
+        pump(0.1)
+    }
+}
+
 /// A pause-tier bandleader that answers with nothing to change, or fails like a dropped connection.
 private final class StubBandleader: WritingBandleader, @unchecked Sendable {
     let provider: WritingPartnerProvider
     var fails: Bool
+
     private(set) var prewarmCount = 0
 
     init(provider: WritingPartnerProvider, fails: Bool) {

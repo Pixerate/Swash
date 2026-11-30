@@ -53,11 +53,13 @@ final class FoldTransitionWatcher: UIView {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         backgroundColor = .clear
+        #if canImport(SwiftUI, _version: 8.1)
         if #available(iOS 27.1, *) {
             addInteraction(UIHingeInteraction { [weak self] _, update in
                 self?.hingeChanged(update.hinge)
             })
         }
+        #endif
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -70,6 +72,7 @@ final class FoldTransitionWatcher: UIView {
         lastWindowSize = window?.bounds.size ?? .zero
     }
 
+    #if canImport(SwiftUI, _version: 8.1)
     @available(iOS 27.1, *)
     private func hingeChanged(_ hinge: UIHinge?) {
         guard let hinge else { return }
@@ -81,6 +84,7 @@ final class FoldTransitionWatcher: UIView {
         onHingeMove?()
         captureWindow()
     }
+    #endif
 
     private func captureWindow() {
         guard let window, window.bounds.width > 0, overlay == nil else { return }
