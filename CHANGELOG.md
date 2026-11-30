@@ -1,5 +1,11 @@
 # swash
 
+## 1.57.3
+
+### Patch Changes
+
+- 03372cc: Bump `PixerateAccount` to 0.4.0 and delegate `PIXERATE_URL` resolution, entitlement-gated `401`/`402`/`429` requests, cross-platform subscription management, `PixerateProSource` status copy, and debug demo harnesses directly to `PixerateStore` (SWA-97).
+
 ## 1.57.2
 
 ### Patch Changes
