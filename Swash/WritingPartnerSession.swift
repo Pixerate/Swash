@@ -177,6 +177,8 @@ final class WritingPartnerSession {
     /// What the person changed (raw offsets) that the Formatting voice (#113) hasn't tidied yet:
     /// it tidies a block once the caret has left it, and never touches text nobody edited.
     private(set) var formattingDirty: [NSRange] = []
+    /// Ranges edited by the person that may contain short sentences awaiting pause punctuation (#263).
+    private(set) var shortSentenceDirty: [NSRange] = []
     /// Set around paste calls so `willType` records pasted ranges for immediate continuation cleanup.
     var isPasting = false
     private var pendingPasteRanges: [NSRange] = []
@@ -464,6 +466,7 @@ final class WritingPartnerSession {
         if let undoManager = host.partnerUndoManager, undoManager.isUndoing || undoManager.isRedoing {
             pendingBoundaries = []
             formattingDirty = []
+            shortSentenceDirty = []
             pendingPasteRanges = []
             cancelFix()
             clearSuggestions(in: host)
@@ -589,12 +592,15 @@ final class WritingPartnerSession {
             let replacementLength = (replacement as NSString).length
             formattingDirty = Self.move(ranges: formattingDirty, through: raw, replacement: replacement)
             formattingDirty.append(NSRange(location: raw.location, length: replacementLength))
+            shortSentenceDirty = Self.move(ranges: shortSentenceDirty, through: raw, replacement: replacement)
+            shortSentenceDirty.append(NSRange(location: raw.location, length: replacementLength))
             pendingPasteRanges = Self.movePasteRanges(pendingPasteRanges, through: raw, replacement: replacement)
             if isPasting, replacementLength > 0 {
                 pendingPasteRanges.append(NSRange(location: raw.location, length: replacementLength))
             }
         } else {
             formattingDirty = []
+            shortSentenceDirty = []
             pendingPasteRanges = []
         }
 
@@ -606,7 +612,7 @@ final class WritingPartnerSession {
         }
 
         // Pause detection: record typing and back off while editing continues
-        if isOn, hasPauseProvider {
+        if isOn {
             let rawText = host.partnerRawText
             MainActor.assumeIsolated { WritingPartnerActiveVoice.shared.updateLanguage(for: rawText) }
             if let extracted = BandleaderContextExtractor.extract(from: rawText, caret: raw.location, flavor: host.partnerFlavor) {
@@ -619,7 +625,9 @@ final class WritingPartnerSession {
                     caret: raw.location,
                     enterEndedSentence: enterEndedLine ?? false
                 )
-                schedulePauseCheck(in: host)
+                if hasPauseProvider || pauseDetector.isScheduled {
+                    schedulePauseCheck(in: host)
+                }
             }
         }
 
@@ -639,7 +647,7 @@ final class WritingPartnerSession {
     /// published and styled the change, and one at a time: while the partner's cursor is playing a
     /// fix, new boundaries wait for it.
     func didChange(in host: any WritingPartnerHost) {
-        if WritingPartnerDefaults.mode(defaults) != .off && !isPaused && !hasActiveIntroduction && hasPauseProvider {
+        if WritingPartnerDefaults.mode(defaults) != .off && !isPaused && !hasActiveIntroduction {
             let rawText = host.partnerRawText
             let rawSelection = host.partnerRawSelection
             if let current = BandleaderContextExtractor.extract(from: rawText, caret: rawSelection.location, flavor: host.partnerFlavor) {
@@ -758,10 +766,16 @@ final class WritingPartnerSession {
 
     // MARK: Formatting (#113)
 
-    /// The caret moved: a block it left may be ready to tidy.
+    /// The caret moved: a block it left may be ready to tidy or punctuate.
     func selectionDidChange(in host: any WritingPartnerHost) {
         // A caret in one of the partner's marks shows its candidate (#128)
         caretMovedForMarks(in: host)
+        if !shortSentenceDirty.isEmpty {
+            DispatchQueue.main.async { [weak self, weak host] in
+                guard let self, let host else { return }
+                self.evaluateShortSentences(in: host)
+            }
+        }
         guard !formattingDirty.isEmpty else { return }
         scheduleTidy(in: host)
     }
@@ -1249,6 +1263,7 @@ final class WritingPartnerSession {
         let move = { (location: Int) -> Int in location >= NSMaxRange(range) ? location + delta : location }
         pendingBoundaries = pendingBoundaries.map { (move($0.location), $0.enterEndedLine) }
         formattingDirty = Self.move(ranges: formattingDirty, through: range, replacement: text)
+        shortSentenceDirty = Self.move(ranges: shortSentenceDirty, through: range, replacement: text)
         pendingPasteRanges = Self.movePasteRanges(pendingPasteRanges, through: range, replacement: text)
         // The edit goes on its layer (#229); the others move with it
         let layerCount = layers.edits.count
@@ -1519,13 +1534,23 @@ final class WritingPartnerSession {
         guard WritingPartnerDefaults.mode(defaults) != .off, !isPaused, !hasActiveIntroduction else { return }
         let provider = WritingPartnerDefaults.provider(defaults)
         let override = testingBandleader ?? WritingBandleaderFactory.overrideBandleader
-        guard override != nil || provider != .none else { return }
+        guard override != nil || provider != .none else {
+            _ = pauseDetector.checkPause()
+            evaluateShortSentences(in: host)
+            return
+        }
 
-        guard let pause = pauseDetector.checkPause() else { return }
+        guard let pause = pauseDetector.checkPause() else {
+            evaluateShortSentences(in: host)
+            return
+        }
         let rawText = host.partnerRawText
         let detectedLanguage = GrammarLanguageSupport.detectLanguage(in: rawText)
         WritingPartnerActiveVoice.shared.documentLanguage = detectedLanguage
-        guard let extracted = BandleaderContextExtractor.extract(from: rawText, caret: pause.caret, flavor: host.partnerFlavor) else { return }
+        guard let extracted = BandleaderContextExtractor.extract(from: rawText, caret: pause.caret, flavor: host.partnerFlavor) else {
+            evaluateShortSentences(in: host)
+            return
+        }
 
         let stats = WritingPartnerStats.load(defaults)
         let spellingOn = WritingPartnerDefaults.spelling(defaults)
@@ -1552,6 +1577,7 @@ final class WritingPartnerSession {
                 override: override,
                 existing: self.activeBandleader
             ) else {
+                self.evaluateShortSentences(in: host)
                 return
             }
             self.activeBandleader = result.bandleader
@@ -1562,6 +1588,118 @@ final class WritingPartnerSession {
                 in: host
             )
         }
+    }
+
+    @MainActor
+    private func evaluateShortSentences(in host: any WritingPartnerHost) {
+        let mode = WritingPartnerDefaults.mode(defaults)
+        guard mode != .off, !isPaused, !hasActiveIntroduction,
+              !host.partnerHasMarkedText, host.partnerCanEdit,
+              !shortSentenceDirty.isEmpty else { return }
+        let selection = host.partnerRawSelection
+        guard selection.length == 0 else { return }
+        let rawText = host.partnerRawText
+        let result = collectShortSentenceEdits(
+            in: host,
+            rawText: rawText,
+            caret: selection.location,
+            bandleaderResponse: nil,
+            bandleaderRange: nil,
+            existingRanges: []
+        )
+        let marking = WritingPartnerDefaults.suggestions(defaults)
+        if !result.automatic.isEmpty, !marks.isEmpty {
+            marks.removeAll { mark in result.automatic.contains { NSIntersectionRange($0.range, mark.range).length > 0 } }
+            refreshMarks(in: host)
+        }
+        if !result.suggestions.isEmpty, marking {
+            addMarks(result.suggestions, in: host)
+        }
+        if !result.automatic.isEmpty {
+            if var inFlight = fixInFlight, !inFlight.isCancelled {
+                inFlight.remaining.append(contentsOf: result.automatic)
+                fixInFlight = inFlight
+            } else {
+                play(Fix(remaining: result.automatic, boundaries: [], isRetry: false), in: host)
+            }
+        }
+    }
+
+    @MainActor
+    private func collectShortSentenceEdits(
+        in host: any WritingPartnerHost,
+        rawText: String,
+        caret: Int,
+        bandleaderResponse: JazzTextLeadResponse?,
+        bandleaderRange: NSRange?,
+        existingRanges: [NSRange]
+    ) -> (automatic: [PartnerEdit], suggestions: [PartnerEdit]) {
+        let flavor = host.partnerFlavor
+        guard flavor != .slack, !shortSentenceDirty.isEmpty else { return ([], []) }
+        let voice = WritingPartnerVoice(flavor: flavor)
+        let stats = WritingPartnerStats.load(defaults, voice: voice)
+        let isActive: (PunctuationRule) -> Bool = { [defaults = self.defaults] rule in
+            WritingPartnerDefaults.isRuleEnabled(rule, defaults) && stats.isActive(rule)
+        }
+        guard isActive(.terminalPunctuation) else {
+            shortSentenceDirty = []
+            return ([], [])
+        }
+
+        let document = host.partnerDocument(for: rawText)
+        let ns = rawText as NSString
+        let caretLine = FormattingVoice.lineSpan(of: NSRange(location: caret, length: 0), in: ns)
+
+        // Keep dirty ranges on the caret's current line so they are evaluated once Enter or a
+        // caret move leaves the line (#263).
+        let waiting = shortSentenceDirty.filter { dirty in
+            dirty.location <= NSMaxRange(caretLine) && NSMaxRange(dirty) >= caretLine.location
+        }
+        let ready = shortSentenceDirty.filter { dirty in !waiting.contains { NSEqualRanges($0, dirty) } }
+        shortSentenceDirty = waiting
+        guard !ready.isEmpty else { return ([], []) }
+
+        let (rawAutomatic, rawSuggestions) = PunctuateVoice.shortSentencePauseEdits(
+            text: rawText,
+            document: document,
+            flavor: flavor,
+            caret: caret,
+            targetRanges: ready,
+            isActive: isActive
+        )
+
+        func isAllowed(_ edit: PartnerEdit) -> Bool {
+            if existingRanges.contains(where: { NSIntersectionRange($0, edit.range).length > 0 }) {
+                return false
+            }
+            if let settings = paragraphVoiceSettings,
+               edit.range.location >= settings.paragraphRange.location,
+               NSMaxRange(edit.range) <= NSMaxRange(settings.paragraphRange),
+               settings.isPunctuateDisabled {
+                return false
+            }
+            let genre: JazzTextGenre
+            if let bandleaderResponse, let bandleaderRange,
+               edit.range.location >= bandleaderRange.location,
+               NSMaxRange(edit.range) <= NSMaxRange(bandleaderRange) {
+                genre = bandleaderResponse.genre
+                if genre == .chat || genre == .poem || genre == .notes || genre == .heading || genre == .list {
+                    return false
+                }
+            } else {
+                genre = .prose
+            }
+            let blockLine = FormattingVoice.lineSpan(of: edit.range, in: ns)
+            let paragraphText = ns.substring(with: blockLine)
+            return !GrammarVoice.isVerseDialogueOrQuotation(
+                paragraph: paragraphText,
+                in: rawText,
+                paragraphRange: blockLine,
+                genre: genre
+            )
+        }
+
+        return (rawAutomatic.filter(isAllowed), rawSuggestions.filter(isAllowed))
     }
 
     @MainActor
@@ -1623,8 +1761,16 @@ final class WritingPartnerSession {
             grammarAutomatic = grammar.automatic.filter(isFree)
             grammarOffered = grammar.suggestions.filter(isFree)
         }
-        let offeredEdits = (plan.offeredEdits + grammarOffered).sorted { $0.range.location < $1.range.location }
-        let automaticEdits = (plan.automaticEdits + grammarAutomatic).sorted { $0.range.location < $1.range.location }
+        let shortEdits = collectShortSentenceEdits(
+            in: host,
+            rawText: rawText,
+            caret: selection.location,
+            bandleaderResponse: response,
+            bandleaderRange: paragraphRange,
+            existingRanges: plan.automaticEdits.map(\.range) + plan.offeredEdits.map(\.range) + grammarAutomatic.map(\.range) + grammarOffered.map(\.range)
+        )
+        let offeredEdits = (plan.offeredEdits + grammarOffered + shortEdits.suggestions).sorted { $0.range.location < $1.range.location }
+        let automaticEdits = (plan.automaticEdits + grammarAutomatic + shortEdits.automatic).sorted { $0.range.location < $1.range.location }
 
         // With Suggestions on, what the partner isn't sure about is marked, to settle later (#128,
         // #229); with it off, it's left alone.
@@ -1736,6 +1882,7 @@ final class WritingPartnerSession {
             layers.move(through: change.range, replacement: change.replacement)
             if !marks.isEmpty { moveMarks(through: change.range, replacement: change.replacement, byPerson: false, in: host) }
             formattingDirty = Self.move(ranges: formattingDirty, through: change.range, replacement: change.replacement)
+            shortSentenceDirty = Self.move(ranges: shortSentenceDirty, through: change.range, replacement: change.replacement)
             pendingPasteRanges = Self.movePasteRanges(pendingPasteRanges, through: change.range, replacement: change.replacement)
         }
         let rules = reverted.flatMap(\.rules)
@@ -1760,6 +1907,7 @@ final class WritingPartnerSession {
         resetBandleaderSession()
         layers.removeAll()
         formattingDirty = []
+        shortSentenceDirty = []
         pendingPasteRanges = []
         onLayersChange?()
     }
