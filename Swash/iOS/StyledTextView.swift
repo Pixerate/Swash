@@ -1340,6 +1340,7 @@ final class StyledUITextView: MarkdownEditingTextView {
     /// Rich text (HTML, RTF) is converted to Markdown and Swash's own copies paste their raw
     /// Markdown; plain text also goes through `replaceSelection` so restyling stays in one undo step.
     override func paste(_ sender: Any?) {
+        guard enterWriting(.paste, focus: true) else { return }
         if let text = EditorClipboard.markdownForPaste(from: .general) ?? UIPasteboard.general.string,
            let coordinator = coordinator {
             coordinator.replaceSelection(with: text, in: self, actionName: "Paste")
@@ -1349,6 +1350,7 @@ final class StyledUITextView: MarkdownEditingTextView {
     }
 
     override func pasteAndMatchStyle(_ sender: Any?) {
+        guard enterWriting(.paste, focus: true) else { return }
         if let text = UIPasteboard.general.string, let coordinator = coordinator {
             coordinator.replaceSelection(with: text, in: self, actionName: "Paste")
             return
@@ -1391,6 +1393,7 @@ final class StyledUITextView: MarkdownEditingTextView {
         func action(_ title: String, _ value: String?) -> UIAction {
             UIAction(title: title, state: (value ?? "") == selected ? .on : .off) { [weak self] _ in
                 guard let self = self else { return }
+                guard self.enterWriting(.command, focus: true) else { return }
                 self.coordinator?.setCodeLanguage(value, atStorageLocation: location, in: self)
             }
         }
@@ -1523,7 +1526,19 @@ final class StyledUITextView: MarkdownEditingTextView {
 
     @objc private func handleTaskTap(_ recognizer: UITapGestureRecognizer) {
         guard let marker = taskMarkerRange(at: recognizer.location(in: self)) else { return }
-        coordinator?.toggleTask(markerRange: marker, in: self)
+        toggleTask(markerRange: marker)
+    }
+
+    /// Ticking a box is an edit: it enters writing, without the keyboard (READING_AND_WRITING_PLAN.md
+    /// open question 6).
+    func toggleTask(markerRange: NSRange) {
+        guard enterWriting(.checkbox, focus: false) else { return }
+        coordinator?.toggleTask(markerRange: markerRange, in: self)
+    }
+
+    /// Checkboxes have their own tap.
+    override func readingTapShouldBegin(at point: CGPoint) -> Bool {
+        taskMarkerRange(at: point) == nil && super.readingTapShouldBegin(at: point)
     }
 
     /// Storage range of the task checkbox marker under `point` (view coordinates), if any.
@@ -1569,7 +1584,9 @@ final class StyledUITextView: MarkdownEditingTextView {
         InteractiveTableView(
             tableData: table.tableData, flavor: table.flavor, isEditable: isEditable, reservesEditingSpace: true,
             fontSize: coordinator?.parent.typography.tableFontSize ?? CellTextField.defaultFontSize,
-            onChange: { [weak table] data in table?.onUpdate?(data) })
+            onChange: { [weak table] data in table?.onUpdate?(data) },
+            // A cell tapped while reading enters writing as it takes focus
+            onRequestEditing: { [weak self] in self?.enterWriting(.tableCell, focus: false) ?? false })
     }
 
     /// Reading has no insert affordance and read-only tables. A new root view keeps the hosted
@@ -1583,6 +1600,17 @@ final class StyledUITextView: MarkdownEditingTextView {
         for table in placedTables.values {
             table.host?.rootView = tableView(for: table)
         }
+    }
+
+    /// While reading, the read-only text view's own taps (selection, text items) win over the
+    /// hosted tables' SwiftUI taps, so a cell tapped to enter writing never heard it: they don't
+    /// start over a table. Scrolling and long presses still do.
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if !isEditable, gestureRecognizer is UITapGestureRecognizer, gestureRecognizer !== readingTapRecognizer {
+            let point = gestureRecognizer.location(in: self)
+            if placedTables.values.contains(where: { $0.host?.view.frame.contains(point) == true }) { return false }
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
 
     /// Removes every hosted table (before the storage is rebuilt).

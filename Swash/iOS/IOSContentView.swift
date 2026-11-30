@@ -583,7 +583,11 @@ struct IOSContentView: View {
 
     /// Formatting writes the document's flavour: Slack mrkdwn gets `*bold*`, `_italic_`, `~strike~`
     /// and `<url|text>` links (SlackMarkdown.swift).
+    ///
+    /// Every format and insert command enters writing first, focusing the editor and keeping the
+    /// selection (a caret on the first fully visible line when there's none to act on).
     private func handleFormatCommand(_ command: FormatCommand) {
+        guard editor.enterWriting(.command, focus: true) else { return }
         RecentFormatCommands.shared.record(command)
         let selection = editor.isAttached ? editor.selection : NSRange(location: (document.text as NSString).length, length: 0)
         if command == .link {
@@ -729,7 +733,8 @@ struct IOSDocumentChrome: Equatable {
 }
 
 /// Reading: no caret, keyboard, formatting bar or insert affordance, and read-only tables laid out
-/// as they are while writing.
+/// as they are while writing. A tap, a typed key, Paste, a Format command, a checkbox or a table
+/// cell enters writing; scrolling, selecting and Find don't.
 #Preview("iOS Editor - Reading") {
     @Previewable @State var document = SwashSampleDocument.tablesAndMath
     NavigationStack {
