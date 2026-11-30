@@ -63,6 +63,8 @@ xcodebuild archive \
 
 Export it with `xcodebuild -exportArchive` (method `app-store-connect`), then validate and upload it with Xcode Organizer, Transporter or `xcrun altool --upload-app`, using the same App Store Connect API keys as iOS (`APP_STORE_CONNECT_API_KEY`, `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`). App Store builds aren't notarized: `notarytool` is only for direct distribution.
 
+PRs don't build the App Store variants. The App Store Build workflow (`.github/workflows/app-store-build.yml`) builds both on every push to main; run it on a branch from the Actions tab to check a change before merging (GOTCHAS #133).
+
 To verify an App Store build locally before submission:
 ```bash
 scripts/verify_app_store_build.sh path/to/Swash.app
