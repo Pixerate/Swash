@@ -753,6 +753,16 @@ nonisolated struct PunctuateVoice: WritingPartner, Sendable {
                     merged = GrammarVoice.merge(baseEdits: merged, grammarEdits: properEdits)
                 }
             }
+            if flavor != .slack, isActive(.formatSpacing) {
+                let isFrench = PunctuationSpacing.isFrench(in: text)
+                let spacingEdits = PunctuationSpacing.typingEdits(
+                    at: boundary,
+                    ns: ns,
+                    document: document,
+                    isFrench: isFrench
+                )
+                merged = PunctuationSpacing.merge(spacingEdits, into: merged)
+            }
             if flavor != .slack,
                boundary >= 0,
                boundary < ns.length,
@@ -3676,5 +3686,402 @@ nonisolated enum ProperCapitals {
 
     private static func isApostrophe(_ c: unichar) -> Bool {
         c == 0x27 || c == 0x2019
+    }
+}
+
+/// Spacing around punctuation and doubled punctuation (#264): shared by `PunctuateVoice` (as you
+/// type) and `FormattingVoice` (`.formatSpacing` when leaving a block).
+nonisolated enum PunctuationSpacing {
+    private static let space: unichar = 0x20
+    private static let tab: unichar = 0x09
+    private static let newline: unichar = 0x0A
+    private static let comma: unichar = 0x2C
+    private static let period: unichar = 0x2E
+    private static let semicolon: unichar = 0x3B
+    private static let colon: unichar = 0x3A
+    private static let question: unichar = 0x3F
+    private static let exclamation: unichar = 0x21
+
+    private static let knownTLDs: Set<String> = [
+        "com", "org", "net", "edu", "gov", "io", "co", "uk", "de", "fr", "jp", "au", "ca",
+        "dev", "app", "ai", "me", "tv", "cc", "info", "biz", "xyz", "tech", "cloud", "site",
+        "online", "store", "blog", "news", "page", "link", "click", "top", "pro", "club",
+        "gg", "fm", "sh", "rs", "to", "ly", "it", "nl", "es", "se", "no", "fi", "dk", "ch",
+        "at", "be", "pl", "cz", "ru", "cn", "kr", "in", "br", "mx", "ar", "za", "nz", "ie",
+        "pt", "gr", "tr", "il", "ae", "sg", "hk", "tw", "id", "th", "vn", "ph", "my",
+    ]
+
+    private static let knownExtensions: Set<String> = [
+        "txt", "md", "markdown", "swift", "json", "html", "htm", "css", "scss", "js", "jsx",
+        "ts", "tsx", "mjs", "cjs", "py", "rb", "go", "rs", "java", "kt", "kts", "c", "h",
+        "cpp", "hpp", "cc", "m", "mm", "cs", "php", "pl", "sh", "bash", "zsh", "fish", "ps1",
+        "sql", "xml", "yml", "yaml", "toml", "ini", "cfg", "conf", "env", "log", "lock",
+        "csv", "tsv", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "png", "jpg",
+        "jpeg", "gif", "webp", "svg", "ico", "bmp", "tiff", "heic", "mp3", "mp4", "mov",
+        "avi", "mkv", "wav", "flac", "aac", "ogg", "webm", "zip", "tar", "gz", "bz2", "xz",
+        "7z", "rar", "dmg", "pkg", "app", "ipa", "apk", "deb", "rpm", "exe", "dll", "so",
+        "dylib", "framework", "xcodeproj", "xcworkspace", "pbxproj", "plist", "entitlements",
+        "storyboard", "xib", "wasm", "vue", "svelte", "astro", "mdx", "tex", "bib", "rtf",
+        "epub", "otf", "ttf", "woff", "woff2", "gitignore", "gitattributes", "eslintrc",
+        "prettierrc", "editorconfig", "dockerignore", "npmignore", "ds_store",
+    ]
+
+    private static let knownAbbreviations: Set<String> = [
+        "etc", "vs", "fig", "no", "approx", "est", "inc", "corp", "ltd", "jr", "sr",
+        "prof", "rev", "gen", "col", "lt", "sgt", "capt", "gov", "pres", "dept", "vol",
+        "ch", "sec", "pp", "ed", "trans", "jan", "feb", "mar", "apr", "aug", "sept",
+        "sep", "oct", "nov", "dec", "mon", "tue", "wed", "thu", "fri", "sat", "sun",
+        "st", "ave", "blvd", "rd",
+    ]
+
+    static func isFrench(in text: String) -> Bool {
+        if GrammarLanguageSupport.detectLanguage(in: text) == .french { return true }
+        guard text.count < 12 else { return false }
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        return recognizer.dominantLanguage == .french
+    }
+
+    private static func isTargetPunctuation(_ c: unichar) -> Bool {
+        c == comma || c == period || c == semicolon || c == colon || c == question || c == exclamation
+    }
+
+    private static func isCollapsibleDoubled(_ c: unichar) -> Bool {
+        c == comma || c == period || c == semicolon
+    }
+
+    private static func isFrenchSpacedPunctuation(_ c: unichar) -> Bool {
+        c == question || c == exclamation || c == colon || c == semicolon
+    }
+
+    private static func isLetter(_ c: unichar) -> Bool {
+        guard let scalar = Unicode.Scalar(c) else { return false }
+        return CharacterSet.letters.contains(scalar)
+    }
+
+    private static func isLowercaseLetter(_ c: unichar) -> Bool {
+        guard let scalar = Unicode.Scalar(c) else { return false }
+        return CharacterSet.lowercaseLetters.contains(scalar)
+    }
+
+    private static func isDigit(_ c: unichar) -> Bool {
+        c >= 0x30 && c <= 0x39
+    }
+
+    private static func isWordOrDigit(_ c: unichar) -> Bool {
+        isLetter(c) || isDigit(c) || c == 0x27 || c == 0x2019
+    }
+
+    private static func isPrecedingProseChar(_ c: unichar) -> Bool {
+        if isLetter(c) || isDigit(c) { return true }
+        switch c {
+        case 0x22, 0x201D, 0x27, 0x2019, 0x29, 0x5D, 0x2A, 0x5F, 0x7E, 0x60: // " ” ' ’ ) ] * _ ~ `
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Typing-tier fixes at `boundary` (raw-Markdown UTF-16 offset).
+    static func typingEdits(
+        at boundary: Int,
+        ns: NSString,
+        document: MarkdownDocument,
+        isFrench: Bool
+    ) -> [PunctuationEdit] {
+        guard boundary > 0, boundary < ns.length else { return [] }
+        let typed = ns.character(at: boundary)
+        guard PunctuateVoice.isWordBoundary(typed) || typed == newline else { return [] }
+
+        var cursor = boundary
+        while cursor > 0, isWordOrDigit(ns.character(at: cursor - 1)) { cursor -= 1 }
+        guard cursor > 0 else { return [] }
+        let punctEnd = cursor
+        let punctChar = ns.character(at: punctEnd - 1)
+        guard isTargetPunctuation(punctChar) else { return [] }
+        // Wait for a non-matching boundary so `..` can still become `...`.
+        if punctEnd == boundary && typed == punctChar { return [] }
+
+        var punctStart = punctEnd - 1
+        while punctStart > 0, ns.character(at: punctStart - 1) == punctChar { punctStart -= 1 }
+
+        let probe = NSRange(location: punctStart, length: punctEnd - punctStart)
+        guard isProseLocation(punctStart, ns: ns, document: document) else { return [] }
+        return edits(in: probe, ns: ns, isFrench: isFrench)
+    }
+
+    /// Merges spacing edits into `base`, combining adjacent zero-length space insertions with
+    /// word replacements at the same offset so right-to-left application stays unambiguous.
+    static func merge(_ spacingEdits: [PunctuationEdit], into base: [PunctuationEdit]) -> [PunctuationEdit] {
+        guard !spacingEdits.isEmpty else { return base }
+        var result = base
+        for edit in spacingEdits {
+            if edit.range.length == 0,
+               let index = result.firstIndex(where: { $0.range.location == edit.range.location && $0.range.length > 0 }) {
+                result[index].replacement = edit.replacement + result[index].replacement
+                for rule in edit.rules where !result[index].rules.contains(rule) {
+                    result[index].rules.append(rule)
+                }
+                continue
+            }
+            let overlaps = result.contains { existing in
+                let maxExisting = NSMaxRange(existing.range)
+                let maxEdit = NSMaxRange(edit.range)
+                return edit.range.location < maxExisting && existing.range.location < maxEdit
+                    || (edit.range.length == 0 && existing.range.length == 0 && edit.range.location == existing.range.location)
+            }
+            if !overlaps {
+                result.append(edit)
+            }
+        }
+        return result
+    }
+
+    private static func isProseLocation(_ location: Int, ns: NSString, document: MarkdownDocument) -> Bool {
+        guard !GrammarVoice.insideUnclosedSpan(before: location, ns: ns) else { return false }
+        var current: MarkdownNode? = FormattingVoice.node(at: location, under: document.root)
+        guard current?.kind == .text else { return false }
+        while let node = current {
+            switch node.kind {
+            case .code, .codeBlock, .math, .htmlInline, .htmlBlock, .frontMatter, .image, .link, .table, .linkReferenceDefinition:
+                return false
+            default:
+                current = node.parent
+            }
+        }
+        return true
+    }
+
+    /// Scans `range` (within a plain-text prose node) for punctuation spacing and doubled
+    /// punctuation fixes.
+    static func edits(in range: NSRange, ns: NSString, isFrench: Bool) -> [PunctuationEdit] {
+        var out: [PunctuationEdit] = []
+        var i = range.location
+        let limit = min(NSMaxRange(range), ns.length)
+
+        while i < limit {
+            let c = ns.character(at: i)
+            guard isTargetPunctuation(c) else {
+                i += 1
+                continue
+            }
+            // Only process each punctuation run from its first character.
+            if i > 0 && ns.character(at: i - 1) == c {
+                i += 1
+                continue
+            }
+            var runEnd = i + 1
+            while runEnd < ns.length, ns.character(at: runEnd) == c { runEnd += 1 }
+            let runLen = runEnd - i
+
+            // Skip if part of a URL, path, email, query string, hashtag, or snake_case token.
+            if isSpecialToken(around: i, runEnd: runEnd, ns: ns) {
+                i = runEnd
+                continue
+            }
+            // Skip `:shortcode:` emoji (`:smile:`).
+            if c == colon && runLen == 1 && isShortcodeAfter(runEnd, ns: ns) {
+                i = runEnd
+                continue
+            }
+
+            // 1. Space before punctuation.
+            var spaceStart = i
+            while spaceStart > 0, ns.character(at: spaceStart - 1) == space { spaceStart -= 1 }
+            var removeSpaceBefore = spaceStart < i
+            if removeSpaceBefore {
+                if spaceStart == 0 || !isPrecedingProseChar(ns.character(at: spaceStart - 1)) {
+                    removeSpaceBefore = false
+                } else if isFrench && isFrenchSpacedPunctuation(c) {
+                    removeSpaceBefore = false
+                } else if c == period && runLen >= 3 {
+                    removeSpaceBefore = false
+                } else if c == exclamation && runEnd < ns.length && ns.character(at: runEnd) == 0x5B { // ![
+                    removeSpaceBefore = false
+                } else if (c == colon || c == semicolon) && isEmoticonAfter(runEnd, ns: ns) {
+                    removeSpaceBefore = false
+                } else if c == period && runLen == 1 && isDotfileOrExtensionAfter(runEnd, ns: ns) {
+                    removeSpaceBefore = false
+                }
+            }
+
+            // 2. Doubled punctuation (`,,`, `..`, `;;`).
+            let collapseDoubled = runLen == 2 && isCollapsibleDoubled(c)
+                && (spaceStart > 0 && isPrecedingProseChar(ns.character(at: spaceStart - 1)))
+
+            // 3. Space after punctuation when a letter follows.
+            var insertSpaceAfter = false
+            if runLen == 1 || collapseDoubled {
+                if runEnd < ns.length, isLetter(ns.character(at: runEnd)) {
+                    if spaceStart > 0 && isPrecedingProseChar(ns.character(at: spaceStart - 1)) {
+                        insertSpaceAfter = shouldInsertSpaceAfter(
+                            punct: c,
+                            punctStart: i,
+                            runEnd: runEnd,
+                            ns: ns
+                        )
+                    }
+                }
+            }
+
+            if removeSpaceBefore || collapseDoubled || insertSpaceAfter {
+                let editStart = removeSpaceBefore ? spaceStart : i
+                let editRange = NSRange(location: editStart, length: runEnd - editStart)
+                let punctStr = String(UnicodeScalar(c)!)
+                let replacementBase = (collapseDoubled || runLen == 1)
+                    ? punctStr
+                    : String(repeating: punctStr, count: runLen)
+                let replacement = insertSpaceAfter ? replacementBase + " " : replacementBase
+                if replacement != ns.substring(with: editRange) {
+                    out.append(PunctuationEdit(range: editRange, replacement: replacement, rules: [.formatSpacing]))
+                }
+            }
+
+            i = runEnd
+        }
+
+        return out
+    }
+
+    private static func isEmoticonAfter(_ pos: Int, ns: NSString) -> Bool {
+        guard pos < ns.length else { return false }
+        switch ns.character(at: pos) {
+        case 0x29, 0x28, 0x2D, 0x33, 0x2F, 0x7C: // ) ( - 3 / |
+            return true
+        case 0x44, 0x50, 0x70, 0x4F, 0x6F: // D P p O o (only when not starting a word)
+            return pos + 1 >= ns.length || !isLetter(ns.character(at: pos + 1))
+        default:
+            return false
+        }
+    }
+
+    private static func isShortcodeAfter(_ pos: Int, ns: NSString) -> Bool {
+        var end = pos
+        while end < ns.length {
+            let ch = ns.character(at: end)
+            if isLetter(ch) || isDigit(ch) || ch == 0x5F || ch == 0x2D || ch == 0x2B { // _ - +
+                end += 1
+            } else {
+                break
+            }
+        }
+        return end > pos && end < ns.length && ns.character(at: end) == colon
+    }
+
+    private static func isDotfileOrExtensionAfter(_ pos: Int, ns: NSString) -> Bool {
+        guard pos < ns.length, isLowercaseLetter(ns.character(at: pos)) else { return false }
+        var end = pos
+        while end < ns.length, isLetter(ns.character(at: end)) || isDigit(ns.character(at: end)) { end += 1 }
+        let word = ns.substring(with: NSRange(location: pos, length: end - pos)).lowercased()
+        return knownExtensions.contains(word)
+    }
+
+    private static func isSpecialToken(around punctStart: Int, runEnd: Int, ns: NSString) -> Bool {
+        var tokenStart = punctStart
+        while tokenStart > 0 {
+            let c = ns.character(at: tokenStart - 1)
+            if c == space || c == tab || c == newline { break }
+            tokenStart -= 1
+        }
+        var tokenEnd = runEnd
+        while tokenEnd < ns.length {
+            let c = ns.character(at: tokenEnd)
+            if c == space || c == tab || c == newline { break }
+            tokenEnd += 1
+        }
+        let token = ns.substring(with: NSRange(location: tokenStart, length: tokenEnd - tokenStart))
+        if token.contains("://") || token.lowercased().hasPrefix("www.") { return true }
+        if token.contains("/") || token.contains("\\") || token.contains("@") || token.contains("=")
+            || token.contains("&") || token.contains("_") || token.contains("#")
+            || token.contains("<") || token.contains(">") {
+            return true
+        }
+        // Inside an unclosed `<tag ...>` spanning multiple lines/tokens (e.g. `<foo bar=baz\nbim!bop />`).
+        var scan = tokenStart
+        while scan > 0 {
+            let ch = ns.character(at: scan - 1)
+            if ch == 0x3E { break } // '>'
+            if ch == 0x3C { // '<'
+                if scan < ns.length && isLetter(ns.character(at: scan)) {
+                    return true
+                }
+                break
+            }
+            if ch == newline && scan >= 2 && ns.character(at: scan - 2) == newline { break }
+            scan -= 1
+        }
+        return false
+    }
+
+    private static func shouldInsertSpaceAfter(
+        punct: unichar,
+        punctStart: Int,
+        runEnd: Int,
+        ns: NSString
+    ) -> Bool {
+        if punct == exclamation && ns.character(at: runEnd) == 0x5B { return false }
+        if (punct == colon || punct == semicolon) && isEmoticonAfter(runEnd, ns: ns) { return false }
+        // Keep `:shortcode:` emoji intact.
+        if punct == colon && punctStart > 0 && isLetter(ns.character(at: punctStart - 1)) {
+            var afterEnd = runEnd
+            while afterEnd < ns.length, isLetter(ns.character(at: afterEnd)) || isDigit(ns.character(at: afterEnd)) {
+                afterEnd += 1
+            }
+            if afterEnd < ns.length && ns.character(at: afterEnd) == colon { return false }
+        }
+        guard punct == period else { return true }
+
+        // Digit before `.` followed by lowercase letter (e.g. `v1.a` or `3.a`) is a version/section, not prose.
+        if punctStart > 0 && isDigit(ns.character(at: punctStart - 1)) && isLowercaseLetter(ns.character(at: runEnd)) {
+            return false
+        }
+
+        // Inspect contiguous word/dot segments around the period.
+        var leftStart = punctStart
+        while leftStart > 0 {
+            let ch = ns.character(at: leftStart - 1)
+            if isLetter(ch) || isDigit(ch) || ch == period { leftStart -= 1 } else { break }
+        }
+        let left = ns.substring(with: NSRange(location: leftStart, length: punctStart - leftStart))
+
+        // Broken ordered list marker at line start (`1.First`), handled by `.formatLists`.
+        if !left.isEmpty && left.allSatisfy({ $0.isASCII && $0.isNumber }) {
+            var linePos = leftStart
+            while linePos > 0 {
+                let ch = ns.character(at: linePos - 1)
+                if ch == newline { break }
+                if ch != space && ch != tab && ch != 0x3E { break } // space, tab, >
+                linePos -= 1
+            }
+            if linePos == 0 || ns.character(at: linePos - 1) == newline {
+                return false
+            }
+        }
+
+        var rightEnd = runEnd
+        while rightEnd < ns.length {
+            let ch = ns.character(at: rightEnd)
+            if isLetter(ch) || isDigit(ch) || ch == period { rightEnd += 1 } else { break }
+        }
+        let right = ns.substring(with: NSRange(location: runEnd, length: rightEnd - runEnd))
+
+        // Multi-dot tokens (`e.g.`, `i.e.`, `U.S.`, `a.m.`, `sub.domain.com`) stay intact.
+        if left.contains(".") || right.contains(".") { return false }
+
+        // Known abbreviations (`etc.next`, `vs.other`) followed by lowercase stay intact.
+        if isLowercaseLetter(ns.character(at: runEnd)) && knownAbbreviations.contains(left.lowercased()) {
+            return false
+        }
+
+        // Domains and file names (`example.com`, `README.md`, `Package.swift`, `EXAMPLE.COM`).
+        let isUniformCase = right == right.lowercased() || right == right.uppercased()
+        if isUniformCase {
+            let lowerRight = right.lowercased()
+            if knownTLDs.contains(lowerRight) || knownExtensions.contains(lowerRight) {
+                return false
+            }
+        }
+
+        return true
     }
 }
