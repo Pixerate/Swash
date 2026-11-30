@@ -238,6 +238,19 @@ enum Stripper {
         "wouldn't", "shouldn't", "couldn't",
     ]
 
+    private static let properCapitalsWords: Set<String> = [
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+        "mondays", "tuesdays", "wednesdays", "thursdays", "fridays", "saturdays", "sundays",
+        "january", "february", "march", "april", "may", "june",
+        "july", "august", "september", "october", "november", "december",
+        "english", "french", "german", "spanish", "italian", "portuguese", "dutch",
+        "japanese", "chinese", "korean", "arabic", "russian", "hindi", "greek",
+        "turkish", "swedish", "norwegian", "finnish", "irish", "scottish", "welsh",
+        "british", "american", "canadian", "australian", "european", "asian", "african",
+        "latin", "hebrew", "ukrainian", "czech", "hungarian", "vietnamese", "thai",
+        "polish", "china", "danish", "mandarin",
+    ]
+
     static func strip(
         name: String,
         original: String,
@@ -309,6 +322,12 @@ enum Stripper {
             // "OK" (non-Slack)
             if flavor != .slack, normalizedWord == "OK" {
                 rawEdits.append(RawEdit(range: wordRange, originalText: rawWord, replacement: "ok", rules: [.capitals]))
+                continue
+            }
+
+            // Days, months, languages/nationalities (non-Slack, mid-sentence title case)
+            if flavor != .slack, !atSentenceStart, isTitleCase, properCapitalsWords.contains(lower) {
+                rawEdits.append(RawEdit(range: wordRange, originalText: rawWord, replacement: lower, rules: [.properCapitals]))
                 continue
             }
 
@@ -906,7 +925,7 @@ nonisolated enum Scorer {
                         isRestored = finalNorm.first == origNorm.first
                     case .contraction, .spelling:
                         isRestored = finalNorm.lowercased() == origNorm.lowercased()
-                    case .pronounI, .capitals, .terminalPunctuation, .clauseComma, .curlyQuotes, .dashes, .ellipses,
+                    case .pronounI, .capitals, .properCapitals, .terminalPunctuation, .clauseComma, .curlyQuotes, .dashes, .ellipses,
                          .doubledWords, .aAndAn, .agreementAndTense, .missingWords,
                          .formatLists, .formatHeadings, .formatSpacing, .formatSpans, .formatEmphasis, .formatTasks, .formatTables, .formatLinks, .formatTitleLines:
                         isRestored = finalNorm == origNorm
@@ -927,7 +946,7 @@ nonisolated enum Scorer {
                         isWrong = finalNorm.first != origNorm.first
                     case .contraction, .spelling:
                         isWrong = finalNorm.lowercased() != origNorm.lowercased()
-                    case .pronounI, .capitals, .terminalPunctuation, .clauseComma, .curlyQuotes, .dashes, .ellipses,
+                    case .pronounI, .capitals, .properCapitals, .terminalPunctuation, .clauseComma, .curlyQuotes, .dashes, .ellipses,
                          .doubledWords, .aAndAn, .agreementAndTense, .missingWords,
                          .formatLists, .formatHeadings, .formatSpacing, .formatSpans, .formatEmphasis, .formatTasks, .formatTables, .formatLinks, .formatTitleLines:
                         isWrong = finalNorm != origNorm

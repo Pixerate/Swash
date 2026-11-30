@@ -993,6 +993,8 @@ nonisolated struct ParagraphVoiceSettings: Sendable, Equatable {
             return .spelling
         case "capitals", "ok":
             return .capitals
+        case "proper-capitals", "propercapitals":
+            return .properCapitals
         case "clause-comma", "clausecomma":
             return .clauseComma
         case "doubled-words", "doubledwords", "doubled-word", "doubledword":
@@ -3000,6 +3002,274 @@ nonisolated extension GrammarVoice {
             return replacement
         }
         return replacement.prefix(1).uppercased() + replacement.dropFirst()
+    }
+}
+
+// MARK: - Proper Capitals Pause Tier (Proper Nouns via NLTagger)
+
+nonisolated extension ProperCapitals {
+    typealias NameTagger = (_ text: String) -> [(range: NSRange, tag: NLTag?)]
+
+    private static let commonHomographExclusions: Set<String> = [
+        "may", "march", "august", "polish", "will", "can", "might", "must",
+    ]
+
+    private static let appleFoodBefore: Set<String> = [
+        "an", "the", "eat", "ate", "eating", "red", "green", "fresh", "sweet",
+        "sour", "baked", "sliced", "rotten", "one", "two", "another",
+    ]
+
+    private static let appleFoodAfter: Set<String> = [
+        "pie", "pies", "juice", "cider", "tree", "trees", "orchard", "sauce",
+        "crisp", "tart", "core", "seed", "seeds", "slice", "slices", "butter",
+    ]
+
+    private static let chinaMaterialBefore: Set<String> = [
+        "fine", "bone", "broken", "old", "antique", "delicate", "white", "blue",
+        "painted", "chipped", "the", "some", "real", "good", "best",
+    ]
+
+    private static let chinaMaterialAfter: Set<String> = [
+        "cup", "cups", "plate", "plates", "bowl", "bowls", "tea", "teapot", "teapots",
+        "set", "sets", "cabinet", "cabinets", "shop", "shops", "clay", "doll", "dolls",
+        "vase", "vases", "dish", "dishes", "ware", "saucer", "saucers", "mug", "mugs",
+    ]
+
+    private static let probeStopwords: Set<String> = [
+        "a", "an", "the", "in", "on", "at", "to", "for", "of", "with", "by", "from", "as",
+        "and", "or", "but", "is", "are", "was", "were", "be", "been", "being", "it", "its",
+        "we", "they", "he", "she", "you", "my", "our", "their", "his", "her", "this", "that",
+        "these", "those", "i", "have", "has", "had", "do", "does", "did", "not", "no", "so",
+    ]
+
+    static func defaultNameTagger(_ text: String) -> [(range: NSRange, tag: NLTag?)] {
+        let probe = titleCaseProbe(for: text)
+        let tagger = NLTagger(tagSchemes: [.nameType])
+        tagger.string = probe
+        let fullRange = probe.startIndex..<probe.endIndex
+        var results: [(range: NSRange, tag: NLTag?)] = []
+        tagger.enumerateTags(
+            in: fullRange,
+            unit: .word,
+            scheme: .nameType,
+            options: [.omitWhitespace, .omitPunctuation, .joinNames]
+        ) { tag, tokenRange in
+            let nsRange = NSRange(tokenRange, in: probe)
+            results.append((nsRange, tag))
+            return true
+        }
+        return results
+    }
+
+    /// Title-cases non-stopword lowercase tokens in a copy of `text` (preserving UTF-16 offsets)
+    /// so `NLTagger` `.nameType` can recognize lowercase proper nouns (`paris`, `google`, `sarah`).
+    private static func titleCaseProbe(for text: String) -> String {
+        let ns = text as NSString
+        let mutable = NSMutableString(string: text)
+        var i = 0
+        let length = ns.length
+        while i < length {
+            let c = ns.character(at: i)
+            if !PunctuateVoice.isWordCharacter(c) {
+                i += 1
+                continue
+            }
+            let start = i
+            while i < length && PunctuateVoice.isWordCharacter(ns.character(at: i)) {
+                i += 1
+            }
+            let range = NSRange(location: start, length: i - start)
+            let token = ns.substring(with: range)
+            let lower = token.lowercased()
+            if token == lower, !probeStopwords.contains(lower), lower.count >= 2,
+               let firstScalar = token.unicodeScalars.first,
+               CharacterSet.lowercaseLetters.contains(firstScalar) {
+                let firstRange = NSRange(location: start, length: 1)
+                let firstStr = ns.substring(with: firstRange)
+                let upper = firstStr.uppercased()
+                if (upper as NSString).length == 1 {
+                    mutable.replaceCharacters(in: firstRange, with: upper)
+                }
+            }
+        }
+        return mutable as String
+    }
+
+    static func pauseEdits(
+        paragraph: String,
+        paragraphRange: NSRange,
+        documentText: String,
+        caret: Int,
+        flavor: MarkdownFlavor,
+        mode: WritingPartnerMode,
+        voiceSettings: ParagraphVoiceSettings? = nil,
+        memory: BandleaderSessionMemory? = nil,
+        isActive: (PunctuationRule) -> Bool = { _ in true },
+        nameTagger: NameTagger = defaultNameTagger
+    ) -> [PartnerEdit] {
+        guard mode != .off, flavor != .slack, isActive(.properCapitals) else { return [] }
+        if let voiceSettings {
+            guard !voiceSettings.isPunctuateDisabled,
+                  !voiceSettings.disabledRules.contains(.properCapitals) else {
+                return []
+            }
+        }
+        guard !GrammarVoice.isVerseDialogueOrQuotation(
+            paragraph: paragraph,
+            in: documentText,
+            paragraphRange: paragraphRange,
+            genre: voiceSettings?.genre ?? .prose
+        ) else {
+            return []
+        }
+
+        let paraNS = paragraph as NSString
+        let docNS = documentText as NSString
+        let document = MarkdownDocument.parse(documentText, flavor: flavor)
+        let tags = nameTagger(paragraph)
+        var edits: [PartnerEdit] = []
+
+        for (localRange, tag) in tags {
+            guard let tag,
+                  tag == .personalName || tag == .placeName || tag == .organizationName else {
+                continue
+            }
+            guard localRange.location >= 0, NSMaxRange(localRange) <= paraNS.length, localRange.length > 0 else {
+                continue
+            }
+            let original = paraNS.substring(with: localRange)
+            guard original == original.lowercased(),
+                  original.contains(where: \.isLetter) else {
+                continue
+            }
+
+            let lower = original.lowercased()
+            if commonHomographExclusions.contains(lower) { continue }
+
+            let docRange = NSRange(location: paragraphRange.location + localRange.location, length: localRange.length)
+            guard docRange.location >= 0, NSMaxRange(docRange) <= docNS.length else { continue }
+
+            // Never edit or mark the word the caret is currently inside or touching.
+            if caret >= docRange.location && caret <= NSMaxRange(docRange) {
+                continue
+            }
+
+            guard GrammarVoice.isProseRange(docRange, in: docNS, document: document) else { continue }
+            guard !isIdentifierOrDomainToken(wordRange: docRange, in: docNS) else { continue }
+
+            if lower == "apple", isMaterialOrFoodContext(docRange, in: docNS, before: appleFoodBefore, after: appleFoodAfter) {
+                continue
+            }
+            if lower == "china", isMaterialOrFoodContext(docRange, in: docNS, before: chinaMaterialBefore, after: chinaMaterialAfter) {
+                continue
+            }
+
+            let replacement = titleCasedName(original)
+            guard replacement != original else { continue }
+
+            if let memory {
+                if memory.isKnownWord(original) || memory.isWordReplacementDismissed(original: original, replacement: replacement) {
+                    continue
+                }
+            }
+
+            if isRepeatedLowercasePhrase(original, in: docNS, document: document) {
+                continue
+            }
+
+            edits.append(PartnerEdit(
+                range: docRange,
+                original: original,
+                replacement: replacement,
+                rules: [.properCapitals],
+                spellingWords: [],
+                confidence: 0.65
+            ))
+        }
+
+        return edits.sorted { $0.range.location < $1.range.location }
+    }
+
+    private static func isRepeatedLowercasePhrase(_ phrase: String, in ns: NSString, document: MarkdownDocument) -> Bool {
+        if !phrase.contains(" ") {
+            return isRepeatedLowercase(word: phrase, in: ns, document: document)
+        }
+        let target = phrase.lowercased()
+        var count = 0
+        var searchLocation = 0
+        while searchLocation < ns.length {
+            let found = ns.range(
+                of: target,
+                options: [],
+                range: NSRange(location: searchLocation, length: ns.length - searchLocation)
+            )
+            guard found.location != NSNotFound else { break }
+            searchLocation = NSMaxRange(found)
+            let beforeOK = found.location == 0 || !PunctuateVoice.isWordCharacter(ns.character(at: found.location - 1))
+            let afterOK = NSMaxRange(found) == ns.length || !PunctuateVoice.isWordCharacter(ns.character(at: NSMaxRange(found)))
+            guard beforeOK && afterOK else { continue }
+            guard !isIdentifierOrDomainToken(wordRange: found, in: ns) else { continue }
+            guard GrammarVoice.isProseRange(found, in: ns, document: document) else { continue }
+            count += 1
+            if count > 1 { return true }
+        }
+        return false
+    }
+
+    private static func isMaterialOrFoodContext(
+        _ range: NSRange,
+        in ns: NSString,
+        before: Set<String>,
+        after: Set<String>
+    ) -> Bool {
+        if let prev = adjacentWord(before: range.location, in: ns), before.contains(prev.lowercased()) {
+            return true
+        }
+        if let next = adjacentWord(after: NSMaxRange(range), in: ns), after.contains(next.lowercased()) {
+            return true
+        }
+        return false
+    }
+
+    private static func adjacentWord(before location: Int, in ns: NSString) -> String? {
+        var i = location
+        while i > 0 {
+            let c = ns.character(at: i - 1)
+            if c == 0x0A || c == 0x0D { return nil }
+            if PunctuateVoice.isWordCharacter(c) { break }
+            i -= 1
+        }
+        guard i > 0 else { return nil }
+        let end = i
+        var start = end
+        while start > 0 && PunctuateVoice.isWordCharacter(ns.character(at: start - 1)) {
+            start -= 1
+        }
+        return ns.substring(with: NSRange(location: start, length: end - start))
+    }
+
+    private static func adjacentWord(after location: Int, in ns: NSString) -> String? {
+        var i = location
+        while i < ns.length {
+            let c = ns.character(at: i)
+            if c == 0x0A || c == 0x0D { return nil }
+            if PunctuateVoice.isWordCharacter(c) { break }
+            i += 1
+        }
+        guard i < ns.length else { return nil }
+        let start = i
+        var end = start
+        while end < ns.length && PunctuateVoice.isWordCharacter(ns.character(at: end)) {
+            end += 1
+        }
+        return ns.substring(with: NSRange(location: start, length: end - start))
+    }
+
+    private static func titleCasedName(_ text: String) -> String {
+        text.split(separator: " ", omittingEmptySubsequences: false).map { part in
+            guard let first = part.first else { return String(part) }
+            return String(first).uppercased() + part.dropFirst()
+        }.joined(separator: " ")
     }
 }
 

@@ -154,6 +154,7 @@ nonisolated enum WritingPartnerDefaults {
     static let aAndAn = "writingPartnerAAndAn"
     static let agreementAndTense = "writingPartnerAgreementAndTense"
     static let missingWords = "writingPartnerMissingWords"
+    static let properCapitals = "writingPartnerProperCapitals"
     /// The undo action name of the partner's edits.
     static let actionName = "Punctuation"
     /// The undo action name of the Formatting voice's tidies (#113).
@@ -223,6 +224,7 @@ nonisolated enum WritingPartnerDefaults {
         case .aAndAn: return hiddenSwitch(aAndAn, defaults)
         case .agreementAndTense: return hiddenSwitch(agreementAndTense, defaults)
         case .missingWords: return hiddenSwitch(missingWords, defaults)
+        case .properCapitals: return hiddenSwitch(properCapitals, defaults)
         default:
             return rule.isFormatting ? hiddenSwitch(formattingKey(rule), defaults) : true
         }
@@ -367,6 +369,8 @@ nonisolated enum PunctuationRule: String, CaseIterable, Codable, Sendable {
     case spelling
     /// Words always written in capitals: `ok` → `OK`.
     case capitals
+    /// Days, months, languages/nationalities, and proper nouns: `monday` → `Monday`, `paris` → `Paris`.
+    case properCapitals
     /// A comma before `but` when it joins two clauses: "It works, but it's slow".
     case clauseComma
     /// Accidental doubled words (`the the` → `the`), keeping deliberate ones (`had had`, `that that`).
@@ -430,6 +434,7 @@ nonisolated enum PunctuationRule: String, CaseIterable, Codable, Sendable {
         case .terminalPunctuation: return "Full stops and question marks"
         case .spelling: return "Spelling"
         case .capitals: return "Capitals in OK"
+        case .properCapitals: return "Capitals in names, days and months"
         case .clauseComma: return "Commas before “but”"
         case .doubledWords: return "Doubled words"
         case .aAndAn: return "A and an"
@@ -548,6 +553,7 @@ nonisolated struct WritingPartnerStats: Codable, Equatable, Sendable {
         case .terminalPunctuation: return "end-stop"
         case .spelling: return "spelling"
         case .capitals: return "capitals"
+        case .properCapitals: return "proper-capitals"
         case .clauseComma: return "clause-comma"
         case .doubledWords: return "doubled-words"
         case .aAndAn: return "a-and-an"
@@ -703,6 +709,20 @@ nonisolated struct PunctuateVoice: WritingPartner, Sendable {
                 isActive: isActive
             )
             var merged = GrammarVoice.merge(baseEdits: baseEdits, grammarEdits: grammarEdits)
+            if flavor != .slack, isActive(.properCapitals), boundary >= 0, boundary < ns.length {
+                let properEdits = ProperCapitals.edits(
+                    ns: ns,
+                    boundary: boundary,
+                    document: document,
+                    flavor: flavor,
+                    priorEdits: merged,
+                    curlyQuotes: isActive(.curlyQuotes),
+                    tagger: tagger
+                )
+                if !properEdits.isEmpty {
+                    merged = GrammarVoice.merge(baseEdits: merged, grammarEdits: properEdits)
+                }
+            }
             if flavor != .slack,
                boundary >= 0,
                boundary < ns.length,
@@ -2528,5 +2548,777 @@ nonisolated enum GrammarVoice {
         let lines = ns.substring(with: NSRange(location: first, length: end - first)).components(separatedBy: "\n")
         guard let firstLine = lines.first, firstLine.range(of: "^[A-Za-z0-9_-]+[ \\t]*:", options: .regularExpression) != nil else { return false }
         return !lines.dropFirst().contains { $0.trimmingCharacters(in: .whitespaces) == "---" || $0.trimmingCharacters(in: .whitespaces) == "..." }
+    }
+}
+
+// MARK: - Proper Capitals (Days, Months, Languages, Names)
+
+/// Typing-tier capitalization for days, months, and languages/nationalities, plus shared
+/// document-wide lowercase-recurrence and identifier-token guards (#266).
+nonisolated enum ProperCapitals {
+    private static let englishDays: Set<String> = [
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+        "mondays", "tuesdays", "wednesdays", "thursdays", "fridays", "saturdays", "sundays",
+    ]
+
+    private static let englishMonthsUnambiguous: Set<String> = [
+        "january", "february", "april", "june", "july",
+        "september", "october", "november", "december",
+    ]
+
+    private static let englishLanguagesUnambiguous: Set<String> = [
+        "english", "french", "german", "spanish", "italian", "portuguese", "dutch",
+        "japanese", "chinese", "korean", "arabic", "russian", "hindi", "greek",
+        "turkish", "swedish", "norwegian", "finnish", "irish", "scottish", "welsh",
+        "british", "american", "canadian", "australian", "european", "asian", "african",
+        "latin", "hebrew", "ukrainian", "czech", "hungarian", "vietnamese", "thai",
+        "icelandic", "flemish", "catalan", "basque", "persian", "farsi", "urdu",
+        "bengali", "tamil", "swahili", "brazilian", "mexican", "argentinian", "swiss",
+        "austrian", "belgian", "egyptian", "israeli", "saudi", "iranian", "iraqi",
+        "pakistani", "indian", "indonesian", "malaysian", "filipino", "taiwanese",
+        "nigerian", "kenyan", "ethiopian", "moroccan",
+    ]
+
+    private static let germanDays: Set<String> = [
+        "montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonnabend", "sonntag",
+    ]
+
+    private static let germanMonthsUnambiguous: Set<String> = [
+        "januar", "jänner", "februar", "märz", "april", "mai", "juni", "juli",
+        "september", "oktober", "november", "dezember",
+    ]
+
+    private static let dutchLanguages: Set<String> = [
+        "nederlands", "engels", "frans", "duits", "spaans", "italiaans", "portugees",
+        "russisch", "chinees", "japans", "arabisch", "turks", "grieks", "zweeds",
+        "noors", "deens", "fins", "pools", "hongaars", "tsjechisch", "oekraïens",
+        "hebreeuws", "hindi", "koreaans", "vietnamees", "thais", "indonesisch",
+    ]
+
+    private static let englishCalendarPrepositions: Set<String> = [
+        "in", "since", "until", "till", "during", "through", "by", "before", "after",
+        "early", "mid", "late", "last", "next", "this", "every", "come",
+    ]
+
+    private static let englishMonthsAll: Set<String> = [
+        "january", "february", "march", "april", "may", "june",
+        "july", "august", "september", "october", "november", "december",
+    ]
+
+    private static let englishPolishVerbs: Set<String> = [
+        "speak", "speaks", "spoke", "spoken", "speaking",
+        "learn", "learns", "learned", "learnt", "learning",
+        "study", "studies", "studied", "studying",
+        "read", "reads", "reading",
+        "write", "writes", "wrote", "written", "writing",
+        "translate", "translates", "translated", "translating",
+        "understand", "understands", "understood", "understanding",
+    ]
+
+    private static let englishPolishCivicNouns: Set<String> = [
+        "language", "languages", "speaker", "speakers", "translation", "translations",
+        "government", "parliament", "citizen", "citizens", "embassy", "border",
+        "city", "cities", "town", "village", "history", "culture", "literature",
+        "music", "cinema", "cuisine", "author", "writer", "poet", "teacher",
+    ]
+
+    private static let englishChinaCountryMarkers: Set<String> = [
+        "in", "from", "to", "visit", "visited", "visiting", "across", "around",
+        "mainland", "northern", "southern", "eastern", "western", "central",
+        "rural", "modern", "ancient",
+    ]
+
+    private static let englishChinaMaterialBefore: Set<String> = [
+        "fine", "bone", "broken", "old", "antique", "delicate", "white", "blue",
+        "painted", "chipped", "the", "some", "real", "good", "best",
+    ]
+
+    private static let englishChinaMaterialAfter: Set<String> = [
+        "cup", "cups", "plate", "plates", "bowl", "bowls", "tea", "teapot", "teapots",
+        "set", "sets", "cabinet", "cabinets", "shop", "shops", "clay", "doll", "dolls",
+        "vase", "vases", "dish", "dishes", "ware", "saucer", "saucers", "mug", "mugs",
+    ]
+
+    private static let englishPolishMaterialBefore: Set<String> = [
+        "nail", "shoe", "floor", "furniture", "silver", "metal", "brass", "car",
+        "wax", "high", "more", "some", "fresh", "clear", "red", "black", "white",
+    ]
+
+    private static let englishNonCalendarBeforeIn: Set<String> = [
+        "logging", "log", "logs", "logged", "sign", "signs", "signed", "signing",
+        "check", "checks", "checked", "checking", "step", "steps", "stepped", "stepping",
+        "walk", "walks", "walked", "walking", "come", "comes", "came", "coming",
+        "go", "goes", "went", "going", "drop", "drops", "dropped", "dropping",
+        "jump", "jumps", "jumped", "jumping", "move", "moves", "moved", "moving",
+        "plug", "plugs", "plugged", "plugging", "tune", "tunes", "tuned", "tuning",
+        "join", "joins", "joined", "joining", "break", "breaks", "broke", "breaking",
+        "let", "lets", "letting", "stay", "stays", "stayed", "staying",
+        "opt", "opts", "opted", "opting", "trade", "trades", "traded", "trading",
+        "fill", "fills", "filled", "filling", "turn", "turns", "turned", "turning",
+        "bring", "brings", "brought", "bringing", "put", "puts", "putting",
+    ]
+
+    private static let englishOrdinalWords: Set<String> = [
+        "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth",
+        "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth",
+        "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth",
+        "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth",
+        "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth", "thirty-first",
+    ]
+
+    private static let englishAdjacentCountries: Set<String> = [
+        "japan", "korea", "india", "russia", "vietnam", "taiwan", "france",
+        "germany", "america", "britain", "europe", "asia", "thailand", "mongolia",
+    ]
+
+    private struct WordToken {
+        var range: NSRange
+        var text: String
+    }
+
+    /// Typing-tier capitalization at `boundary` (raw-Markdown UTF-16 offset).
+    static func edits(
+        ns: NSString,
+        boundary: Int,
+        document: MarkdownDocument,
+        flavor: MarkdownFlavor,
+        priorEdits: [PunctuationEdit],
+        curlyQuotes: Bool,
+        tagger: TextMechanicsTagger
+    ) -> [PunctuationEdit] {
+        guard flavor != .slack, boundary >= 0, boundary < ns.length else { return [] }
+        let typed = ns.character(at: boundary)
+        // Defer `.` boundaries so domain/file tokens like `monday.com` aren't capitalized before `com` is typed.
+        guard typed != 0x2E, PunctuateVoice.isWordBoundary(typed) || typed == 0x0A else { return [] }
+
+        let current: WordToken
+        if let direct = tokenBefore(boundary, in: ns) {
+            current = direct
+        } else if (typed == 0x20 || typed == 0x09 || typed == 0x0A),
+                  boundary > 0,
+                  ns.character(at: boundary - 1) == 0x2E,
+                  let beforePeriod = tokenBefore(boundary - 1, in: ns) {
+            // Sentence-ending `.` followed by whitespace/newline: check the word before `.` now that we know it isn't `.com`.
+            current = beforePeriod
+        } else if let numericOrWord = previousToken(before: boundary, in: ns) {
+            current = numericOrWord
+        } else {
+            return []
+        }
+        let language = GrammarLanguageSupport.detectLanguage(in: ns as String)
+
+        // Only run fixed typing-tier lists for English, German, and Dutch.
+        guard language == .english || language == .german || language == .dutch else {
+            return []
+        }
+
+        var results: [PunctuationEdit] = []
+
+        // 1. Check the immediate word at the boundary.
+        if let edit = checkToken(
+            current,
+            ns: ns,
+            document: document,
+            language: language,
+            priorEdits: priorEdits,
+            curlyQuotes: curlyQuotes,
+            tagger: tagger,
+            nextToken: nil
+        ) {
+            results.append(edit)
+        }
+
+        // 2. One-word lookback for ambiguous words resolved by the following word
+        // (e.g. "may 2026", "march 15", "august 12", "danish language", "mandarin chinese").
+        if let prev = previousToken(before: current.range.location, in: ns),
+           results.allSatisfy({ NSIntersectionRange($0.range, prev.range).length == 0 }) {
+            if let lookbackEdit = checkToken(
+                prev,
+                ns: ns,
+                document: document,
+                language: language,
+                priorEdits: priorEdits,
+                curlyQuotes: curlyQuotes,
+                tagger: tagger,
+                nextToken: current
+            ) {
+                results.append(lookbackEdit)
+            } else if ["and", "or", "to"].contains(prev.text.lowercased()),
+                      englishMonthsAll.contains(current.text.lowercased()),
+                      let prev2 = previousToken(before: prev.range.location, in: ns),
+                      ["may", "march", "august"].contains(prev2.text.lowercased()),
+                      results.allSatisfy({ NSIntersectionRange($0.range, prev2.range).length == 0 }),
+                      let conjEdit = checkToken(
+                        prev2,
+                        ns: ns,
+                        document: document,
+                        language: language,
+                        priorEdits: priorEdits,
+                        curlyQuotes: curlyQuotes,
+                        tagger: tagger,
+                        nextToken: current
+                      ) {
+                results.append(conjEdit)
+            }
+        }
+
+        return results.sorted { $0.range.location < $1.range.location }
+    }
+
+    private static func checkToken(
+        _ token: WordToken,
+        ns: NSString,
+        document: MarkdownDocument,
+        language: NLLanguage,
+        priorEdits: [PunctuationEdit],
+        curlyQuotes: Bool,
+        tagger: TextMechanicsTagger,
+        nextToken: WordToken?
+    ) -> PunctuationEdit? {
+        guard priorEdits.allSatisfy({ NSIntersectionRange($0.range, token.range).length == 0 }) else {
+            return nil
+        }
+        guard token.text == token.text.lowercased() else { return nil }
+        guard GrammarVoice.isProseRange(token.range, in: ns, document: document) else { return nil }
+        guard !isIdentifierOrDomainToken(wordRange: token.range, in: ns) else { return nil }
+
+        let (base, suffix) = splitPossessiveSuffix(token.text)
+        guard !base.isEmpty else { return nil }
+        guard !isRepeatedLowercase(word: base, in: ns, document: document) else { return nil }
+
+        let shouldCapitalize: Bool
+        switch language {
+        case .english:
+            shouldCapitalize = shouldCapitalizeEnglish(
+                base: base,
+                hasPossessive: !suffix.isEmpty,
+                token: token,
+                nextToken: nextToken,
+                ns: ns,
+                tagger: tagger
+            )
+        case .german:
+            shouldCapitalize = shouldCapitalizeGerman(
+                base: base,
+                hasPossessive: !suffix.isEmpty,
+                token: token,
+                nextToken: nextToken,
+                ns: ns
+            )
+        case .dutch:
+            shouldCapitalize = suffix.isEmpty && dutchLanguages.contains(base)
+        default:
+            shouldCapitalize = false
+        }
+
+        guard shouldCapitalize else { return nil }
+
+        var replacement = capitalizedWord(base) + suffix
+        var rules: [PunctuationRule] = [.properCapitals]
+        if curlyQuotes, replacement.contains("'") {
+            replacement = replacement.replacingOccurrences(of: "'", with: "’")
+            rules.append(.curlyQuotes)
+        }
+        guard replacement != token.text else { return nil }
+        return PunctuationEdit(range: token.range, replacement: replacement, rules: rules)
+    }
+
+    // MARK: - Language Rules
+
+    private static func shouldCapitalizeEnglish(
+        base: String,
+        hasPossessive: Bool,
+        token: WordToken,
+        nextToken: WordToken?,
+        ns: NSString,
+        tagger: TextMechanicsTagger
+    ) -> Bool {
+        if englishDays.contains(base) || englishMonthsUnambiguous.contains(base) {
+            return true
+        }
+        if !hasPossessive, englishLanguagesUnambiguous.contains(base) {
+            if base == "english",
+               let prev = previousToken(before: token.range.location, in: ns),
+               prev.text.lowercased() == "some",
+               let prev2 = previousToken(before: prev.range.location, in: ns),
+               ["put", "puts", "putting", "with"].contains(prev2.text.lowercased()) {
+                return false
+            }
+            return true
+        }
+
+        guard !hasPossessive else { return false }
+
+        switch base {
+        case "may":
+            return isEnglishCalendarMonth(
+                token: token,
+                nextToken: nextToken,
+                prevMonth: "april",
+                nextMonth: "june",
+                ns: ns,
+                tagger: tagger
+            )
+        case "march":
+            return isEnglishCalendarMonth(
+                token: token,
+                nextToken: nextToken,
+                prevMonth: "february",
+                nextMonth: "april",
+                ns: ns,
+                tagger: tagger
+            )
+        case "august":
+            return isEnglishCalendarMonth(
+                token: token,
+                nextToken: nextToken,
+                prevMonth: "july",
+                nextMonth: "september",
+                ns: ns,
+                tagger: tagger
+            )
+        case "polish":
+            return isEnglishPolishLanguageOrNationality(
+                token: token,
+                nextToken: nextToken,
+                ns: ns,
+                tagger: tagger
+            )
+        case "china":
+            return isEnglishChinaCountry(
+                token: token,
+                nextToken: nextToken,
+                ns: ns
+            )
+        case "danish":
+            return isEnglishDanishLanguageOrNationality(token: token, nextToken: nextToken, ns: ns)
+        case "mandarin":
+            return isEnglishMandarinLanguage(token: token, nextToken: nextToken, ns: ns)
+        default:
+            return false
+        }
+    }
+
+    private static func isEnglishCalendarMonth(
+        token: WordToken,
+        nextToken: WordToken?,
+        prevMonth: String,
+        nextMonth: String,
+        ns: NSString,
+        tagger: TextMechanicsTagger
+    ) -> Bool {
+        let prev = previousToken(before: token.range.location, in: ns)
+        let prevLower = prev?.text.lowercased()
+
+        // Following token disambiguation (lookback path): "may 15", "may 15th", "may 2026", "may and june"
+        if let nextToken {
+            let nextLower = nextToken.text.lowercased()
+            if isCalendarDayOrYear(nextLower) {
+                // Guard against modal + number if any, though "may 15" / "march 2026" is calendar.
+                if let prevLower, ["a", "the", "to", "will", "would", "can", "could", "should", "must", "we", "they", "you", "it", "she", "he"].contains(prevLower) {
+                    return false
+                }
+                return true
+            }
+            if nextLower == "and" || nextLower == "or" {
+                // Wait for the token after "and" or check if there is a month after it already
+                return false
+            }
+            if englishMonthsAll.contains(nextLower) {
+                return nextLower == nextMonth || nextLower == prevMonth
+            }
+            // "an august gathering", "his august presence" -> adjective modifying noun, never capitalize
+            if token.text == "august", let prevLower, ["an", "most", "very", "his", "her", "their", "its", "this", "that"].contains(prevLower) {
+                return false
+            }
+            return false
+        }
+
+        // Immediate boundary path (no nextToken yet):
+        guard let prev, let prevLower else { return false }
+
+        // "<day/ordinal> [of] <month>"
+        if prevLower == "of", let beforeOf = previousToken(before: prev.range.location, in: ns),
+           isCalendarDayOrOrdinal(beforeOf.text.lowercased()) {
+            return true
+        }
+        if isCalendarDayOrOrdinal(prevLower) {
+            return true
+        }
+
+        // "<prevMonth> and <month>" or "<month> and <nextMonth>"
+        if prevLower == "and" || prevLower == "or" || prevLower == "to",
+           let beforeConj = previousToken(before: prev.range.location, in: ns) {
+            let bLower = beforeConj.text.lowercased()
+            if englishMonthsAll.contains(bLower) || bLower == prevMonth || bLower == nextMonth {
+                return true
+            }
+        }
+
+        // Calendar preposition: "in/since/until/during/early/late/last/next/every <month>"
+        if englishCalendarPrepositions.contains(prevLower) {
+            if prevLower == "in" {
+                if let beforeIn = previousToken(before: prev.range.location, in: ns) {
+                    let bLower = beforeIn.text.lowercased()
+                    if englishNonCalendarBeforeIn.contains(bLower) {
+                        return false
+                    }
+                }
+                return true
+            }
+            // "a march", "the march" -> common noun, not calendar; "last/next/early/late/every march" -> calendar
+            if prevLower == "this" && token.text == "march" {
+                return false
+            }
+            return true
+        }
+
+        return false
+    }
+
+    private static func isEnglishPolishLanguageOrNationality(
+        token: WordToken,
+        nextToken: WordToken?,
+        ns: NSString,
+        tagger: TextMechanicsTagger
+    ) -> Bool {
+        let prev = previousToken(before: token.range.location, in: ns)
+        let prevLower = prev?.text.lowercased()
+
+        if let nextToken {
+            let nextLower = nextToken.text.lowercased()
+            if englishPolishCivicNouns.contains(nextLower) {
+                if let prevLower, englishPolishMaterialBefore.contains(prevLower) {
+                    return false
+                }
+                return true
+            }
+            // Tag-confirmed noun/proper context when NLTagger is available (fails closed on Simulator)
+            if let prevLower, ["a", "the", "of", "with"].contains(prevLower) {
+                return false
+            }
+            let tags = tagTokens(in: ns, range: NSUnionRange(token.range, nextToken.range), tagger: tagger)
+            if let nextTag = tags.last?.tag, nextTag == .noun {
+                if let prevLower, ["to", "will", "must", "can", "could", "would", "should", "and"].contains(prevLower) {
+                    return false
+                }
+                if ["the", "a", "an", "it", "off", "up", "my", "your", "his", "her", "their", "this", "that"].contains(nextLower) {
+                    return false
+                }
+                return englishPolishCivicNouns.contains(nextLower)
+            }
+            return false
+        }
+
+        guard let prev, let prevLower else { return false }
+        if englishPolishMaterialBefore.contains(prevLower) { return false }
+        if ["to", "will", "must", "can", "could", "would", "should", "dont", "don't"].contains(prevLower) {
+            return false
+        }
+        if englishPolishVerbs.contains(prevLower) {
+            return true
+        }
+        if ["in", "into", "from"].contains(prevLower) {
+            if let beforePrep = previousToken(before: prev.range.location, in: ns),
+               ["covered", "coated", "dipped", "painted", "stained"].contains(beforePrep.text.lowercased()) {
+                return false
+            }
+            return true
+        }
+        return false
+    }
+
+    private static func isEnglishChinaCountry(
+        token: WordToken,
+        nextToken: WordToken?,
+        ns: NSString
+    ) -> Bool {
+        let prev = previousToken(before: token.range.location, in: ns)
+        let prevLower = prev?.text.lowercased()
+
+        if let nextToken {
+            let nextLower = nextToken.text.lowercased()
+            if englishChinaMaterialAfter.contains(nextLower) {
+                return false
+            }
+            if ["government", "economy", "trade", "policy", "border", "history"].contains(nextLower) {
+                return true
+            }
+            return false
+        }
+
+        guard let prev, let prevLower else { return false }
+        if englishChinaMaterialBefore.contains(prevLower) {
+            return false
+        }
+        if prevLower == "of",
+           let beforeOf = previousToken(before: prev.range.location, in: ns),
+           ["piece", "pieces", "set", "sets", "cup", "cups", "bowl", "bowls", "plate", "plates", "shard", "shards"].contains(beforeOf.text.lowercased()) {
+            return false
+        }
+        if prevLower == "and",
+           let beforeAnd = previousToken(before: prev.range.location, in: ns),
+           englishAdjacentCountries.contains(beforeAnd.text.lowercased()) {
+            return true
+        }
+        if englishChinaCountryMarkers.contains(prevLower) {
+            return true
+        }
+        return false
+    }
+
+    private static func isEnglishDanishLanguageOrNationality(
+        token: WordToken,
+        nextToken: WordToken?,
+        ns: NSString
+    ) -> Bool {
+        let prevLower = previousToken(before: token.range.location, in: ns)?.text.lowercased()
+        if let nextToken {
+            let nextLower = nextToken.text.lowercased()
+            if ["pastry", "pastries", "roll", "rolls"].contains(nextLower) { return false }
+            if ["language", "speaker", "speakers", "author", "writer", "government", "design"].contains(nextLower) {
+                return prevLower != "a" && prevLower != "an"
+            }
+            return false
+        }
+        guard let prevLower else { return false }
+        if ["a", "an", "cheese", "apple", "cherry", "cinnamon", "the", "eat", "ate", "eating"].contains(prevLower) {
+            return false
+        }
+        return englishPolishVerbs.contains(prevLower) || ["in", "into", "from"].contains(prevLower)
+    }
+
+    private static func isEnglishMandarinLanguage(
+        token: WordToken,
+        nextToken: WordToken?,
+        ns: NSString
+    ) -> Bool {
+        let prevLower = previousToken(before: token.range.location, in: ns)?.text.lowercased()
+        if let nextToken {
+            let nextLower = nextToken.text.lowercased()
+            if ["orange", "oranges", "collar", "collars", "duck", "ducks"].contains(nextLower) { return false }
+            if ["chinese", "language", "speaker", "speakers"].contains(nextLower) {
+                return prevLower != "a" && prevLower != "an"
+            }
+            return false
+        }
+        guard let prevLower else { return false }
+        if ["a", "an", "the", "eat", "ate", "eating", "peel", "peeled", "peeling", "sweet"].contains(prevLower) {
+            return false
+        }
+        return englishPolishVerbs.contains(prevLower) || ["in", "into", "from"].contains(prevLower)
+    }
+
+    private static func shouldCapitalizeGerman(
+        base: String,
+        hasPossessive: Bool,
+        token: WordToken,
+        nextToken: WordToken?,
+        ns: NSString
+    ) -> Bool {
+        guard !hasPossessive else { return false }
+        if germanDays.contains(base) || germanMonthsUnambiguous.contains(base) {
+            return true
+        }
+        if base == "august" {
+            if let nextToken, isCalendarDayOrYear(nextToken.text.lowercased()) {
+                return true
+            }
+            if let prev = previousToken(before: token.range.location, in: ns) {
+                let p = prev.text.lowercased()
+                if ["im", "am", "seit", "bis", "ab", "ende", "anfang", "mitte", "letzten", "nächsten"].contains(p) {
+                    return true
+                }
+                if isCalendarDayOrOrdinal(p) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    // MARK: - Shared Guards & Scanning Helpers
+
+    /// True when `word` appears all-lowercase more than once (`count > 1`) in prose outside
+    /// code, math, HTML, front matter, tables, and link destinations/autolinks.
+    static func isRepeatedLowercase(word: String, in ns: NSString, document: MarkdownDocument) -> Bool {
+        let target = splitPossessiveSuffix(word.lowercased()).base
+        guard !target.isEmpty else { return false }
+        var count = 0
+        var i = 0
+        let length = ns.length
+        while i < length {
+            let c = ns.character(at: i)
+            if !PunctuateVoice.isWordCharacter(c) {
+                i += 1
+                continue
+            }
+            let start = i
+            while i < length && PunctuateVoice.isWordCharacter(ns.character(at: i)) {
+                i += 1
+            }
+            let range = NSRange(location: start, length: i - start)
+            let token = ns.substring(with: range)
+            guard token == token.lowercased() else { continue }
+            let tokenBase = splitPossessiveSuffix(token).base
+            guard tokenBase == target else { continue }
+            guard !isIdentifierOrDomainToken(wordRange: range, in: ns) else { continue }
+            guard GrammarVoice.isProseRange(range, in: ns, document: document) else { continue }
+            count += 1
+            if count > 1 { return true }
+        }
+        return false
+    }
+
+    /// True when `wordRange` is part of a domain name, file path, or identifier (`monday.com`, `paris.md`).
+    static func isIdentifierOrDomainToken(wordRange: NSRange, in ns: NSString) -> Bool {
+        let end = NSMaxRange(wordRange)
+        if end < ns.length {
+            let after = ns.character(at: end)
+            if after == 0x2E, end + 1 < ns.length, isASCIIAlphaNumeric(ns.character(at: end + 1)) {
+                return true
+            }
+            if after == 0x40 || after == 0x2F || after == 0x5F {
+                return true
+            }
+        }
+        if wordRange.location > 0 {
+            let before = ns.character(at: wordRange.location - 1)
+            if before == 0x40 || before == 0x2F || before == 0x5F {
+                return true
+            }
+            if before == 0x2E, wordRange.location >= 2, isASCIIAlphaNumeric(ns.character(at: wordRange.location - 2)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func tokenBefore(_ boundary: Int, in ns: NSString) -> WordToken? {
+        var end = boundary
+        guard end > 0 else { return nil }
+        // Trim trailing apostrophe if any
+        if !PunctuateVoice.isWordCharacter(ns.character(at: end - 1)) {
+            return nil
+        }
+        var start = end
+        while start > 0 && PunctuateVoice.isWordCharacter(ns.character(at: start - 1)) {
+            start -= 1
+        }
+        // Trim leading apostrophes
+        while start < end && isApostrophe(ns.character(at: start)) { start += 1 }
+        while end > start && isApostrophe(ns.character(at: end - 1)) { end -= 1 }
+        guard end > start else { return nil }
+        let range = NSRange(location: start, length: end - start)
+        return WordToken(range: range, text: ns.substring(with: range))
+    }
+
+    private static func previousToken(before location: Int, in ns: NSString) -> WordToken? {
+        var i = location
+        while i > 0 {
+            let c = ns.character(at: i - 1)
+            if c == 0x0A || c == 0x0D { return nil }
+            if c == 0x2E {
+                // Allow German ordinal dots like "5." before a space, otherwise treat as sentence boundary.
+                if i >= 2, isASCIIDigit(ns.character(at: i - 2)) {
+                    i -= 1
+                    continue
+                }
+                return nil
+            }
+            if c == 0x21 || c == 0x3F || c == 0x3B || c == 0x3A {
+                // Sentence boundary punctuation
+                return nil
+            }
+            if PunctuateVoice.isWordCharacter(c) || isASCIIDigit(c) {
+                break
+            }
+            i -= 1
+        }
+        guard i > 0 else { return nil }
+        let end = i
+        var start = end
+        while start > 0 {
+            let c = ns.character(at: start - 1)
+            if PunctuateVoice.isWordCharacter(c) || isASCIIDigit(c) || c == 0x2D {
+                start -= 1
+            } else {
+                break
+            }
+        }
+        guard end > start else { return nil }
+        let range = NSRange(location: start, length: end - start)
+        return WordToken(range: range, text: ns.substring(with: range))
+    }
+
+    private static func splitPossessiveSuffix(_ word: String) -> (base: String, suffix: String) {
+        if word.hasSuffix("'s") {
+            return (String(word.dropLast(2)), "'s")
+        }
+        if word.hasSuffix("’s") {
+            return (String(word.dropLast(2)), "’s")
+        }
+        return (word, "")
+    }
+
+    private static func capitalizedWord(_ word: String) -> String {
+        guard let first = word.first else { return word }
+        return String(first).uppercased() + word.dropFirst()
+    }
+
+    private static func isCalendarDayOrYear(_ token: String) -> Bool {
+        if let n = Int(token), (1...31).contains(n) || (1900...2100).contains(n) {
+            return true
+        }
+        return isCalendarDayOrOrdinal(token)
+    }
+
+    private static func isCalendarDayOrOrdinal(_ token: String) -> Bool {
+        if let n = Int(token), (1...31).contains(n) {
+            return true
+        }
+        if englishOrdinalWords.contains(token) {
+            return true
+        }
+        for suffix in ["st", "nd", "rd", "th"] where token.hasSuffix(suffix) {
+            let prefix = String(token.dropLast(2))
+            if let n = Int(prefix), (1...31).contains(n) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func isVerbTag(at token: WordToken, in ns: NSString, tagger: TextMechanicsTagger) -> Bool {
+        // Check a short sentence window around the token
+        let start = max(0, token.range.location - 40)
+        let end = min(ns.length, NSMaxRange(token.range) + 20)
+        let window = NSRange(location: start, length: end - start)
+        let tags = tagTokens(in: ns, range: window, tagger: tagger)
+        return tags.contains { NSIntersectionRange($0.range, token.range).length > 0 && $0.tag == .verb }
+    }
+
+    private static func tagTokens(
+        in ns: NSString,
+        range: NSRange,
+        tagger: TextMechanicsTagger
+    ) -> [(range: NSRange, tag: TextMechanicsWordClass)] {
+        guard range.location >= 0, NSMaxRange(range) <= ns.length, range.length > 0 else { return [] }
+        let substring = ns.substring(with: range)
+        return tagger(substring).map { item in
+            (NSRange(location: range.location + item.range.location, length: item.range.length), item.tag)
+        }
+    }
+
+    private static func isASCIIAlphaNumeric(_ c: unichar) -> Bool {
+        (c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A)
+    }
+
+    private static func isASCIIDigit(_ c: unichar) -> Bool {
+        c >= 0x30 && c <= 0x39
+    }
+
+    private static func isApostrophe(_ c: unichar) -> Bool {
+        c == 0x27 || c == 0x2019
     }
 }

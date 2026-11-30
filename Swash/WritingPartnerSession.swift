@@ -251,7 +251,9 @@ final class WritingPartnerSession {
     private let sessionMemory: BandleaderSessionMemory = BandleaderSessionMemory()
     private var paragraphVoiceSettings: ParagraphVoiceSettings?
     private var pauseTask: Task<Void, Never>?
+    private var isWaitingForPauseDelay = false
     private var leadTask: Task<Void, Never>?
+    var properCapitalsNameTaggerForTesting: ProperCapitals.NameTagger?
     private var pendingFeedbackCount = 0
     private(set) var activeSuggestion: (suggestion: JazzTextSuggestion, paragraph: String, paragraphRange: NSRange)?
     private var lastKnownParagraphRange: NSRange?
@@ -307,7 +309,7 @@ final class WritingPartnerSession {
             && pendingPasteRanges.isEmpty
             && !isScheduled
             && !isTidyScheduled
-            && pauseTask == nil
+            && (pauseTask == nil || isWaitingForPauseDelay)
             && leadTask == nil
             && pendingFeedbackCount == 0
     }
@@ -606,7 +608,7 @@ final class WritingPartnerSession {
         }
 
         // Pause detection: record typing and back off while editing continues
-        if isOn, hasPauseProvider {
+        if isOn, hasPauseProvider || host.partnerFlavor != .slack {
             let rawText = host.partnerRawText
             MainActor.assumeIsolated { WritingPartnerActiveVoice.shared.updateLanguage(for: rawText) }
             if let extracted = BandleaderContextExtractor.extract(from: rawText, caret: raw.location, flavor: host.partnerFlavor) {
@@ -639,7 +641,20 @@ final class WritingPartnerSession {
     /// published and styled the change, and one at a time: while the partner's cursor is playing a
     /// fix, new boundaries wait for it.
     func didChange(in host: any WritingPartnerHost) {
-        if WritingPartnerDefaults.mode(defaults) != .off && !isPaused && !hasActiveIntroduction && hasPauseProvider {
+        if !marks.isEmpty && marks.contains(where: { $0.edit.rules.contains(.properCapitals) }) {
+            let rawText = host.partnerRawText
+            let docNS = rawText as NSString
+            let document = MarkdownDocument.parse(rawText, flavor: host.partnerFlavor)
+            let beforeCount = marks.count
+            marks.removeAll { mark in
+                mark.edit.rules.contains(.properCapitals)
+                    && ProperCapitals.isRepeatedLowercase(word: mark.original, in: docNS, document: document)
+            }
+            if marks.count != beforeCount {
+                refreshMarks(in: host)
+            }
+        }
+        if WritingPartnerDefaults.mode(defaults) != .off && !isPaused && !hasActiveIntroduction && (hasPauseProvider || host.partnerFlavor != .slack) {
             let rawText = host.partnerRawText
             let rawSelection = host.partnerRawSelection
             if let current = BandleaderContextExtractor.extract(from: rawText, caret: rawSelection.location, flavor: host.partnerFlavor) {
@@ -1365,6 +1380,7 @@ final class WritingPartnerSession {
     /// Stops the fix being played (undo, redo, the partner turned off); nothing partial is left.
     private func cancelFix() {
         pauseTask?.cancel()
+        isWaitingForPauseDelay = false
         pauseTask = nil
         leadTask?.cancel()
         leadTask = nil
@@ -1462,12 +1478,15 @@ final class WritingPartnerSession {
     private func schedulePauseCheck(in host: any WritingPartnerHost) {
         pauseTask?.cancel()
         let delay = pauseDetector.pauseDelay
+        isWaitingForPauseDelay = true
         pauseTask = Task { @MainActor [weak self, weak host] in
             do {
                 try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             } catch {
+                self?.isWaitingForPauseDelay = false
                 return
             }
+            self?.isWaitingForPauseDelay = false
             guard let self, let host else { return }
             self.evaluatePause(in: host)
         }
@@ -1475,6 +1494,7 @@ final class WritingPartnerSession {
 
     private func triggerImmediatePause(in host: any WritingPartnerHost) {
         pauseTask?.cancel()
+        isWaitingForPauseDelay = false
         pauseTask = Task { @MainActor [weak self, weak host] in
             guard let self, let host else { return }
             self.evaluatePause(in: host)
@@ -1516,16 +1536,21 @@ final class WritingPartnerSession {
     @MainActor
     private func evaluatePause(in host: any WritingPartnerHost) {
         pauseTask = nil
+        isWaitingForPauseDelay = false
         guard WritingPartnerDefaults.mode(defaults) != .off, !isPaused, !hasActiveIntroduction else { return }
         let provider = WritingPartnerDefaults.provider(defaults)
         let override = testingBandleader ?? WritingBandleaderFactory.overrideBandleader
-        guard override != nil || provider != .none else { return }
 
         guard let pause = pauseDetector.checkPause() else { return }
         let rawText = host.partnerRawText
         let detectedLanguage = GrammarLanguageSupport.detectLanguage(in: rawText)
         WritingPartnerActiveVoice.shared.documentLanguage = detectedLanguage
         guard let extracted = BandleaderContextExtractor.extract(from: rawText, caret: pause.caret, flavor: host.partnerFlavor) else { return }
+
+        guard override != nil || provider != .none else {
+            applyLocalProperCapitalsPauseEdits(for: extracted.paragraph, paragraphRange: extracted.range, in: host)
+            return
+        }
 
         let stats = WritingPartnerStats.load(defaults)
         let spellingOn = WritingPartnerDefaults.spelling(defaults)
@@ -1552,6 +1577,11 @@ final class WritingPartnerSession {
                 override: override,
                 existing: self.activeBandleader
             ) else {
+                self.applyLocalProperCapitalsPauseEdits(
+                    for: extracted.paragraph,
+                    paragraphRange: extracted.range,
+                    in: host
+                )
                 return
             }
             self.activeBandleader = result.bandleader
@@ -1561,6 +1591,41 @@ final class WritingPartnerSession {
                 paragraphRange: extracted.range,
                 in: host
             )
+        }
+    }
+
+    @MainActor
+    private func applyLocalProperCapitalsPauseEdits(
+        for paragraph: String,
+        paragraphRange: NSRange,
+        in host: any WritingPartnerHost,
+        voiceSettings: ParagraphVoiceSettings? = nil,
+        excluding occupiedRanges: [NSRange] = []
+    ) {
+        let mode = WritingPartnerDefaults.mode(defaults)
+        guard mode != .off, !isPaused, !hasActiveIntroduction else { return }
+        guard WritingPartnerDefaults.suggestions(defaults) else { return }
+        let flavor = host.partnerFlavor
+        let stats = WritingPartnerStats.load(defaults, voice: WritingPartnerVoice(flavor: flavor))
+        let isActive: (PunctuationRule) -> Bool = { [defaults = self.defaults] rule in
+            WritingPartnerDefaults.isRuleEnabled(rule, defaults) && stats.isActive(rule)
+        }
+        let edits = ProperCapitals.pauseEdits(
+            paragraph: paragraph,
+            paragraphRange: paragraphRange,
+            documentText: host.partnerRawText,
+            caret: host.partnerRawSelection.location,
+            flavor: flavor,
+            mode: mode,
+            voiceSettings: voiceSettings,
+            memory: sessionMemory,
+            isActive: isActive,
+            nameTagger: properCapitalsNameTaggerForTesting ?? ProperCapitals.defaultNameTagger
+        ).filter { edit in
+            occupiedRanges.allSatisfy { NSIntersectionRange($0, edit.range).length == 0 }
+        }
+        if !edits.isEmpty {
+            addMarks(edits, in: host)
         }
     }
 
@@ -1637,6 +1702,14 @@ final class WritingPartnerSession {
         if !offeredEdits.isEmpty, marking {
             addMarks(offeredEdits, in: host)
         }
+        let occupiedByPlan = (automaticEdits + offeredEdits).map(\.range)
+        applyLocalProperCapitalsPauseEdits(
+            for: paragraph,
+            paragraphRange: paragraphRange,
+            in: host,
+            voiceSettings: plan.voiceSettings,
+            excluding: occupiedByPlan
+        )
 
         // Apply high-confidence inline suggestions at once through the partner's cursor (#120).
         if !automaticEdits.isEmpty {

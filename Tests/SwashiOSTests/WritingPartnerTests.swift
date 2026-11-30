@@ -547,6 +547,67 @@ final class WritingPartnerTests: XCTestCase {
         XCTAssertEqual(harness.text, "#Heading\n\nBody updated")
     }
 
+    func testProperCapitalsTypingUndoAndPauseMarks() throws {
+        let harness = try EditorHarness()
+        defer { harness.tearDown() }
+        harness.textView.becomeFirstResponder()
+
+        harness.type("meet on monday ")
+        harness.waitForPartner()
+        XCTAssertEqual(harness.text, "Meet on Monday ")
+
+        harness.textView.undoManager?.undo()
+        harness.pump(0.15)
+        harness.waitForPartner()
+        XCTAssertEqual(harness.text, "Meet on monday ")
+        let stats = WritingPartnerStats.load(UserDefaults.standard)
+        XCTAssertEqual(stats.weight(.properCapitals), 0.5, accuracy: 0.001)
+
+        // Pause-tier proper noun marks using injected tagger (works deterministically on Simulator)
+        let pauseHarness = try EditorHarness("I visited paris yesterday.")
+        defer { pauseHarness.tearDown() }
+        let host = pauseHarness.coordinator.writingPartnerHost(for: pauseHarness.textView)
+        pauseHarness.coordinator.writingPartner.properCapitalsNameTaggerForTesting = { text in
+            let ns = text as NSString
+            let r = ns.range(of: "paris")
+            return r.location == NSNotFound ? [] : [(r, .placeName)]
+        }
+        let detector = WritingPauseDetector(pauseDelay: 0)
+        detector.noteTyping(
+            character: 0x2E,
+            paragraph: pauseHarness.text,
+            range: NSRange(location: 0, length: (pauseHarness.text as NSString).length),
+            caret: (pauseHarness.text as NSString).length,
+            enterEndedSentence: false
+        )
+        pauseHarness.coordinator.writingPartner.setPauseDetectorForTesting(detector)
+        pauseHarness.coordinator.writingPartner.triggerPauseCheckForTesting(in: host)
+        pauseHarness.pump(0.1)
+        XCTAssertEqual(pauseHarness.coordinator.writingPartner.marks.map(\.original), ["paris"])
+
+        // Typing a second lowercase occurrence clears the mark automatically
+        pauseHarness.textView.selectedRange = NSRange(location: (pauseHarness.text as NSString).length, length: 0)
+        pauseHarness.type(" Love paris ")
+        pauseHarness.waitForPartner()
+        XCTAssertTrue(pauseHarness.coordinator.writingPartner.marks.isEmpty)
+    }
+
+    func testProperCapitalsNLTaggerOnDevice() throws {
+        let sample = "I flew to paris to meet sarah."
+        let nlTags = ProperCapitals.defaultNameTagger(sample)
+        let hasNameTag = nlTags.contains { $0.tag == .placeName || $0.tag == .personalName }
+        try XCTSkipUnless(hasNameTag, "NLTagger .nameType returns no tags on this Simulator (GOTCHAS #102)")
+        let edits = ProperCapitals.pauseEdits(
+            paragraph: sample,
+            paragraphRange: NSRange(location: 0, length: (sample as NSString).length),
+            documentText: sample,
+            caret: (sample as NSString).length,
+            flavor: .github,
+            mode: .copyedit
+        )
+        XCTAssertFalse(edits.isEmpty)
+    }
+
     /// Types `string` through `UITextInput.replace(_:withText:)` so UIKit registers an undoable edit.
     private func typeUndoably(_ string: String, in textView: MarkdownEditingTextView) {
         for character in string {
