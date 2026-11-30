@@ -227,6 +227,32 @@ final class StyledTextViewTests: XCTestCase {
         XCTAssertEqual(e.text, "Title")
     }
 
+    func testKeyboardBarPairsBracketsAndParentheses() throws {
+        let e = try editor("A ![img](x.png) hello")
+        // Caret insertion after an attachment verifies raw-offset mapping
+        e.caret(after: "hello")
+        e.textView.typeFromBar("(")
+        e.pump()
+        XCTAssertEqual(e.text, "A ![img](x.png) hello()")
+        XCTAssertEqual(e.rawSelection, NSRange(location: 22, length: 0))
+
+        let undoManager = try XCTUnwrap(e.textView.undoManager)
+        undoManager.undo()
+        e.pump()
+        XCTAssertEqual(e.text, "A ![img](x.png) hello")
+
+        // Wrapping a selection keeps the wrapped text selected inside the pair
+        e.select(raw: NSRange(location: 16, length: 5))
+        e.textView.typeFromBar("[")
+        e.pump()
+        XCTAssertEqual(e.text, "A ![img](x.png) [hello]")
+        XCTAssertEqual(e.rawSelection, NSRange(location: 17, length: 5))
+
+        undoManager.undo()
+        e.pump()
+        XCTAssertEqual(e.text, "A ![img](x.png) hello")
+    }
+
     func testReturnContinuesAList() throws {
         let e = try editor("- one")
         e.caret(after: "one")
