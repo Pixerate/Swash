@@ -1054,6 +1054,332 @@ nonisolated extension PunctuateVoice {
         return PunctuationEdit(range: NSRange(location: lineEnd, length: 0), replacement: replacement, rules: [.terminalPunctuation])
     }
 
+    // MARK: - Short-Sentence Pause Punctuation (#263)
+
+    private enum ShortSentenceClassification: Equatable {
+        case excluded
+        case highConfidence(isQuestion: Bool)
+        case lowConfidence(isQuestion: Bool)
+    }
+
+    static func endsWithSentencePunctuation(_ text: String) -> Bool {
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trailingClosers: Set<Character> = ["\"", "'", "”", "’", ")", "]", "*", "_", "~"]
+        while let last = trimmed.last, trailingClosers.contains(last) {
+            trimmed.removeLast()
+        }
+        guard let last = trimmed.last else { return false }
+        return last == "." || last == "?" || last == "!" || last == "…"
+    }
+
+    static func isGreetingOrSignOff(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: ",.!"))
+            .lowercased()
+        let normalized = trimmed.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        guard !normalized.isEmpty else { return false }
+        if greetingAndSignOffPhrases.contains(normalized) { return true }
+        let words = normalized.split(separator: " ")
+        guard (1...3).contains(words.count), let first = words.first else { return false }
+        return greetingAndSignOffOpeners.contains(String(first))
+    }
+
+    static func isShortSentenceCandidate(
+        _ text: String,
+        taggerOverride: (([ClauseToken], String) -> [NLTag?])? = nil
+    ) -> Bool {
+        classifyShortSentence(text, taggerOverride: taggerOverride) != .excluded
+    }
+
+    /// Evaluates 1–3 word unpunctuated prose paragraphs bounded by blank lines and punctuated
+    /// prose paragraphs on both sides (#263). Only runs after Enter or moving the caret off the line.
+    static func shortSentencePauseEdits(
+        text: String,
+        document: MarkdownDocument,
+        flavor: MarkdownFlavor = .github,
+        caret: Int? = nil,
+        targetRanges: [NSRange]? = nil,
+        isActive: (PunctuationRule) -> Bool = { _ in true },
+        taggerOverride: (([ClauseToken], String) -> [NLTag?])? = nil
+    ) -> (automatic: [PartnerEdit], suggestions: [PartnerEdit]) {
+        guard flavor != .slack, isActive(.terminalPunctuation) else { return ([], []) }
+        let ns = text as NSString
+        let blocks = document.root.children
+        guard blocks.count >= 3 else { return ([], []) }
+
+        var automatic: [PartnerEdit] = []
+        var suggestions: [PartnerEdit] = []
+
+        for index in 1 ..< (blocks.count - 1) {
+            let block = blocks[index]
+            guard case .paragraph = block.kind else { continue }
+            let prev = blocks[index - 1]
+            let next = blocks[index + 1]
+            guard case .paragraph = prev.kind, case .paragraph = next.kind else { continue }
+
+            let lineRange = FormattingVoice.lineSpan(of: block.range, in: ns)
+            if let targetRanges {
+                let touched = targetRanges.contains { r in
+                    if r.length == 0 {
+                        return r.location >= lineRange.location && r.location <= NSMaxRange(lineRange)
+                    }
+                    return NSIntersectionRange(r, lineRange).length > 0
+                }
+                guard touched else { continue }
+            }
+
+            // Only punctuate after Enter or moving the caret off the candidate line
+            if let caret, caret >= lineRange.location && caret <= NSMaxRange(lineRange) {
+                continue
+            }
+
+            guard FormattingVoice.hasBlankLine(between: prev, and: block, ns: ns),
+                  FormattingVoice.hasBlankLine(between: block, and: next, ns: ns) else { continue }
+
+            guard endsWithSentencePunctuation(ns.substring(with: prev.range)),
+                  endsWithSentencePunctuation(ns.substring(with: next.range)) else { continue }
+
+            let rawLine = ns.substring(with: lineRange)
+            guard !rawLine.contains("\n") else { continue }
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty,
+                  !FormattingVoice.isBrokenListOrTaskLine(lineRange, in: ns, under: block) else { continue }
+
+            // Find the end of the last non-whitespace character on the line
+            var lineEnd = NSMaxRange(lineRange)
+            while lineEnd > lineRange.location {
+                let c = ns.character(at: lineEnd - 1)
+                if c == 0x20 || c == 0x09 { lineEnd -= 1 } else { break }
+            }
+            guard lineEnd > lineRange.location,
+                  let lastScalar = Unicode.Scalar(ns.character(at: lineEnd - 1)),
+                  CharacterSet.alphanumerics.contains(lastScalar) else { continue }
+
+            var wordStart = lineEnd
+            while wordStart > lineRange.location, isWordCharacter(ns.character(at: wordStart - 1)) {
+                wordStart -= 1
+            }
+            let tailWordRange = NSRange(location: wordStart, length: lineEnd - wordStart)
+            guard tailWordRange.length > 0,
+                  TextMechanics.isProse(tailWordRange, ns: ns, document: document),
+                  !GrammarVoice.insideUnclosedSpan(before: wordStart, ns: ns),
+                  GrammarVoice.node(at: lineEnd - 1, in: document).kind == .text else { continue }
+
+            let classification = classifyShortSentence(trimmed, taggerOverride: taggerOverride)
+            let isQuestion: Bool
+            let confidence: Double
+            let isAutomatic: Bool
+            switch classification {
+            case .excluded:
+                continue
+            case .highConfidence(let q):
+                isQuestion = q
+                confidence = 0.90
+                isAutomatic = true
+            case .lowConfidence(let q):
+                isQuestion = q
+                confidence = 0.65
+                isAutomatic = false
+            }
+
+            let mark = isQuestion ? "?" : "."
+            let editRange = word(around: NSRange(location: lineEnd, length: 0), in: ns)
+            guard editRange.length > 0, NSMaxRange(editRange) <= ns.length else { continue }
+            let original = ns.substring(with: editRange)
+            let edit = PartnerEdit(
+                range: editRange,
+                original: original,
+                replacement: original + mark,
+                rules: [.terminalPunctuation],
+                spellingWords: [],
+                confidence: confidence
+            )
+            if isAutomatic {
+                automatic.append(edit)
+            } else {
+                suggestions.append(edit)
+            }
+        }
+        return (automatic, suggestions)
+    }
+
+    private static func classifyShortSentence(
+        _ text: String,
+        taggerOverride: (([ClauseToken], String) -> [NLTag?])? = nil
+    ) -> ShortSentenceClassification {
+        let trimmed = stripLeadingQuoteMarkers(text).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains("://"),
+              !trimmed.hasPrefix("www."),
+              !isGreetingOrSignOff(trimmed) else { return .excluded }
+        if let first = trimmed.first, first == "#" || first == "`" || first == "$" || first == "<" || first == "-" || first == "*" || first == "+" {
+            return .excluded
+        }
+
+        let tokens = clauseTokens(in: trimmed)
+        guard (1...3).contains(tokens.count) else { return .excluded }
+
+        let phrase = tokens.map(\.lower).joined(separator: " ")
+        if shortEllipticalQuestions.contains(phrase) {
+            return .highConfidence(isQuestion: true)
+        }
+        if shortConversationalStatements.contains(phrase) {
+            return .highConfidence(isQuestion: false)
+        }
+
+        if tokens.count >= 2 {
+            let first = tokens[0].lower
+            let second = tokens[1].lower
+            if inversionVerbs.contains(first), invertedQuestionSubjects.contains(second) {
+                return .highConfidence(isQuestion: true)
+            }
+            if shortWhOpeners.contains(first),
+               inversionVerbs.contains(second) || second == "'s" || second == "'re" {
+                return .highConfidence(isQuestion: true)
+            }
+            if shortWhContractions.contains(first) {
+                return .highConfidence(isQuestion: true)
+            }
+            if shortSubjectContractions.contains(first) {
+                return .highConfidence(isQuestion: false)
+            }
+            if shortSentenceSubjects.contains(first),
+               isFiniteVerbOrContraction(tokens[1], in: trimmed, tokens: tokens, index: 1, taggerOverride: taggerOverride) {
+                return .highConfidence(isQuestion: false)
+            }
+        }
+
+        if tokens.count == 1, lowConfidenceSingleWordReplies.contains(tokens[0].lower) {
+            return .lowConfidence(isQuestion: false)
+        }
+
+        if (2...3).contains(tokens.count),
+           tokens.dropFirst().contains(where: { $0.text.first?.isLowercase == true }),
+           isBareVerbOrParticipleOpener(tokens[0], in: trimmed, tokens: tokens, taggerOverride: taggerOverride) {
+            return .lowConfidence(isQuestion: false)
+        }
+
+        return .excluded
+    }
+
+    private static func isFiniteVerbOrContraction(
+        _ token: ClauseToken,
+        in clause: String,
+        tokens: [ClauseToken],
+        index: Int,
+        taggerOverride: (([ClauseToken], String) -> [NLTag?])?
+    ) -> Bool {
+        if shortFiniteVerbs.contains(token.lower) || shortVerbContractions.contains(token.lower) {
+            return true
+        }
+        let tags = lexicalTags(for: tokens, in: clause, taggerOverride: taggerOverride)
+        return index < tags.count && tags[index] == .verb
+    }
+
+    private static func isBareVerbOrParticipleOpener(
+        _ token: ClauseToken,
+        in clause: String,
+        tokens: [ClauseToken],
+        taggerOverride: (([ClauseToken], String) -> [NLTag?])?
+    ) -> Bool {
+        if shortBareVerbOpeners.contains(token.lower) { return true }
+        let tags = lexicalTags(for: tokens, in: clause, taggerOverride: taggerOverride)
+        return !tags.isEmpty && tags[0] == .verb
+    }
+
+    private static let greetingAndSignOffOpeners: Set<String> = [
+        "hi", "hello", "hey", "dear", "thanks", "thank", "cheers",
+        "regards", "sincerely", "yours", "love"
+    ]
+
+    private static let greetingAndSignOffPhrases: Set<String> = [
+        "hi", "hello", "hey", "dear", "good morning", "good afternoon", "good evening",
+        "thanks", "thank you", "many thanks", "thanks again", "cheers",
+        "best", "best regards", "kind regards", "warm regards", "regards",
+        "sincerely", "yours", "yours truly", "yours sincerely", "yours faithfully",
+        "love", "take care", "talk soon", "all the best", "warmly", "best wishes",
+        "xo", "xoxo", "bye", "goodbye", "see you", "see ya", "later"
+    ]
+
+    private static let shortEllipticalQuestions: Set<String> = [
+        "why not", "how so", "what now", "what next", "where to", "who else", "what else", "since when", "for what"
+    ]
+
+    private static let shortWhOpeners: Set<String> = ["who", "what", "when", "where", "why", "how"]
+
+    private static let shortWhContractions: Set<String> = [
+        "who's", "what's", "when's", "where's", "why's", "how's"
+    ]
+
+    private static let invertedQuestionSubjects: Set<String> = [
+        "i", "you", "we", "they", "he", "she", "it", "that", "this", "there", "these", "those"
+    ]
+
+    private static let shortConversationalStatements: Set<String> = [
+        "very true", "so true", "quite true", "too true", "how true",
+        "fair enough", "good point", "fair point", "good call", "nice catch", "good catch",
+        "makes sense", "sounds good", "sounds right", "sounds fair", "looks good", "looks right",
+        "seems right", "seems fair",
+        "not yet", "not quite", "not really", "not at all", "not anymore",
+        "not necessarily", "not always", "not here", "not now", "not today",
+        "of course", "no doubt", "no wonder", "no problem", "no worries", "never mind",
+        "all good", "all set", "all done",
+        "i agree", "i disagree", "i think so", "i hope so", "i suppose so", "i guess so", "i doubt it",
+        "me too", "me neither", "same here"
+    ]
+
+    private static let shortSentenceSubjects: Set<String> = [
+        "i", "you", "we", "they", "he", "she", "it",
+        "that", "this", "these", "those", "there", "here",
+        "nothing", "everything", "something", "anything",
+        "everyone", "everybody", "someone", "somebody", "nobody"
+    ]
+
+    private static let shortSubjectContractions: Set<String> = [
+        "it's", "that's", "this's", "there's", "here's",
+        "i'm", "we're", "you're", "they're", "he's", "she's",
+        "i've", "we've", "you've", "they've",
+        "i'll", "we'll", "you'll", "they'll", "he'll", "she'll", "it'll",
+        "i'd", "we'd", "you'd", "they'd", "he'd", "she'd", "it'd"
+    ]
+
+    private static let shortVerbContractions: Set<String> = [
+        "don't", "doesn't", "didn't", "won't", "wouldn't", "can't", "couldn't", "shouldn't",
+        "isn't", "aren't", "wasn't", "weren't", "hasn't", "haven't", "hadn't"
+    ]
+
+    private static let shortFiniteVerbs: Set<String> = [
+        "is", "are", "was", "were", "am", "be", "have", "has", "had",
+        "do", "does", "did", "can", "could", "will", "would", "shall", "should", "may", "might", "must",
+        "agree", "agreed", "works", "worked", "helps", "helped", "changed", "matters", "mattered",
+        "seems", "seemed", "looks", "looked", "feels", "felt", "sounds", "sounded",
+        "makes", "made", "takes", "took", "goes", "went", "comes", "came",
+        "knows", "knew", "thinks", "thought", "wants", "wanted", "needs", "needed",
+        "means", "meant", "shows", "showed", "tried", "tries", "failed", "fails",
+        "passed", "passes", "ran", "runs", "stopped", "started", "happened", "happens",
+        "exists", "exist", "depends", "differs", "varies", "holds", "stands",
+        "remains", "stays", "continues", "fits", "counts"
+    ]
+
+    private static let lowConfidenceSingleWordReplies: Set<String> = [
+        "agreed", "exactly", "indeed", "true", "certainly", "definitely", "absolutely",
+        "obviously", "clearly", "probably", "possibly", "hopefully", "fortunately", "unfortunately",
+        "surprisingly", "interestingly", "understandably", "apparently", "presumably", "evidently",
+        "maybe", "perhaps", "done", "sorted", "fixed", "resolved", "confirmed", "noted",
+        "understood", "received", "welcome", "perfect", "great", "brilliant", "wonderful",
+        "awesome", "excellent", "fantastic", "amazing", "right", "correct", "wrong", "false",
+        "impossible", "unlikely", "doubtful", "wait", "stop", "continue", "proceed"
+    ]
+
+    private static let shortBareVerbOpeners: Set<String> = [
+        "check", "see", "note", "remember", "consider", "keep", "try", "use", "avoid", "skip",
+        "ignore", "watch", "mind", "read", "look", "ask", "tell", "give", "take", "make",
+        "let", "leave", "start", "stop", "wait", "hold", "run", "build", "test", "verify",
+        "confirm", "update", "fix", "clean", "move", "add", "remove", "delete", "drop",
+        "open", "close", "save", "send", "almost", "nearly", "barely", "hardly", "worth",
+        "still", "already", "just", "simply", "merely", "only", "mostly", "largely", "partly"
+    ]
+
     private static func isSentenceProsePosition(at location: Int, in ns: NSString, document: MarkdownDocument) -> Bool {
         guard !GrammarVoice.insideUnclosedSpan(before: location, ns: ns) else { return false }
         var current: MarkdownNode? = GrammarVoice.node(at: location, in: document)
