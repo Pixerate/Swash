@@ -1915,7 +1915,7 @@ final class StyledTextViewTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        let e = try editor("1. first\n2. second\n\nPlain text")
+        let e = try editor("1. first\n2. second\n\n# Alpha\n\n# Beta\n\n## Gamma\n\nPlain text")
         e.textView.recentFormats = RecentFormatCommands(defaults: defaults)
 
         // Moving within the same list type keeps the long-press menu; leaving the list rebuilds it
@@ -1931,6 +1931,207 @@ final class StyledTextViewTests: XCTestCase {
         XCTAssertFalse(listButton.menu === numberedMenu, "leaving the list rebuilds the menu")
         let plainActions = listButton.menu?.children.compactMap { $0 as? UIAction } ?? []
         XCTAssertTrue(plainActions.allSatisfy { $0.state == .off })
+
+        // Moving within the same heading level keeps the menu; switching levels or leaving rebuilds it
+        e.caret(after: "Alp")
+        e.textView.delegate?.textViewDidChangeSelection?(e.textView)
+        let headingButton = try XCTUnwrap(e.textView.recentButton(for: .heading(1)))
+        let h1Menu = try XCTUnwrap(headingButton.menu)
+        e.caret(after: "Bet")
+        e.textView.delegate?.textViewDidChangeSelection?(e.textView)
+        XCTAssertTrue(headingButton.menu === h1Menu, "same heading level keeps the same menu")
+
+        e.caret(after: "Gam")
+        e.textView.delegate?.textViewDidChangeSelection?(e.textView)
+        let h2Menu = try XCTUnwrap(headingButton.menu)
+        XCTAssertFalse(h2Menu === h1Menu, "switching heading level rebuilds the menu")
+        let h2Actions = h2Menu.children.compactMap { $0 as? UIAction }
+        XCTAssertEqual(h2Actions.first { $0.title == "Heading 2" }?.state, .on)
+        XCTAssertEqual(h2Actions.first { $0.title == "Heading 1" }?.state, .off)
+
+        e.caret(after: "Plain")
+        e.textView.delegate?.textViewDidChangeSelection?(e.textView)
+        XCTAssertFalse(headingButton.menu === h2Menu, "leaving headings rebuilds the menu")
+        let plainHeadingActions = headingButton.menu?.children.compactMap { $0 as? UIAction } ?? []
+        XCTAssertTrue(plainHeadingActions.allSatisfy { $0.state == .off })
+    }
+
+    func testManifestVariantEntriesResolutionAndNonVariantButtons() throws {
+        let headingVariants = FormatManifestLayout.manifestVariantEntries(for: .heading(1))
+        XCTAssertEqual(headingVariants.map(\.command), [.heading(1), .heading(2), .heading(3)])
+        XCTAssertEqual(headingVariants.map(\.label), ["Heading 1", "Heading 2", "Heading 3"])
+        XCTAssertEqual(headingVariants.compactMap(\.shortcut).count, headingVariants.count)
+
+        let nonVariantCommands: [FormatCommand] = [
+            .bold, .italic, .strikethrough, .code, .link, .paragraph, .quote, .codeBlock
+        ]
+        for command in nonVariantCommands {
+            XCTAssertTrue(
+                FormatManifestLayout.manifestVariantEntries(for: command).isEmpty,
+                "non-variant command \(command) should have no manifest variant entries"
+            )
+        }
+
+        let suiteName = "SwashNonVariantMenuTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let e = try editor("Plain text")
+        var recents = RecentFormatCommands(defaults: defaults)
+        recents.record(.quote)
+        recents.record(.codeBlock)
+        recents.record(.bold)
+        e.textView.recentFormats = recents
+
+        for command in [FormatCommand.bold, .italic, .link, .quote, .codeBlock] {
+            let button = try XCTUnwrap(e.textView.recentButton(for: command))
+            XCTAssertNil(button.menu, "non-variant button for \(command) must not attach a menu")
+            XCTAssertFalse(button.showsMenuAsPrimaryAction)
+        }
+    }
+
+    func testKeyboardBarVariantPickerFormattedMode() throws {
+        let suiteName = "SwashVariantPickerFormattedTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let e = try editor("Hello world")
+        e.textView.recentFormats = RecentFormatCommands(defaults: defaults)
+
+        let headingButton = try XCTUnwrap(e.textView.recentButton(for: .heading(1)))
+        XCTAssertFalse(headingButton.showsMenuAsPrimaryAction, "tap must apply immediately, not open menu")
+        let initialMenu = try XCTUnwrap(headingButton.menu)
+        XCTAssertEqual(initialMenu.title, FormatCommand.heading(1).definition?.label ?? "Heading")
+        let initialActions = initialMenu.children.compactMap { $0 as? UIAction }
+        XCTAssertEqual(initialActions.map(\.title), ["Heading 1", "Heading 2", "Heading 3"])
+        XCTAssertTrue(initialActions.allSatisfy { $0.state == .off })
+
+        // Tapping applies Heading 1 immediately without opening the Aa format panel, and tapping again toggles off
+        e.caret(after: "Hello")
+        headingButton.sendActions(for: .primaryActionTriggered)
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, "# Hello world")
+        XCTAssertFalse(e.textView.isShowingFormatPanel)
+
+        let updatedH1Button = try XCTUnwrap(e.textView.recentButton(for: .heading(1)))
+        updatedH1Button.sendActions(for: .primaryActionTriggered)
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, "Hello world")
+        XCTAssertFalse(e.textView.isShowingFormatPanel)
+
+        // Apply Heading 1 again, then switch to Heading 2 and Heading 3 via the secondary menu's UIActions
+        e.caret(after: "Hello")
+        try XCTUnwrap(e.textView.recentButton(for: .heading(1))).sendActions(for: .primaryActionTriggered)
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, "# Hello world")
+
+        let h1ButtonAfterApply = try XCTUnwrap(e.textView.recentButton(for: .heading(1)))
+        let h2Action = try XCTUnwrap(
+            h1ButtonAfterApply.menu?.children.compactMap { $0 as? UIAction }.first { $0.title == "Heading 2" }
+        )
+        h2Action.performWithSender(nil, target: nil)
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, "## Hello world")
+        XCTAssertFalse(e.textView.isShowingFormatPanel)
+        XCTAssertEqual(e.textView.recentFormats.commands.first, .heading(2), "chosen variant becomes its own MRU slot")
+        XCTAssertTrue(e.textView.recentFormats.commands.contains(.heading(1)), "existing Heading 1 slot stays in MRU")
+
+        let h2Button = try XCTUnwrap(e.textView.recentButton(for: .heading(2)))
+        XCTAssertFalse(h2Button.showsMenuAsPrimaryAction)
+        let h2MenuActions = h2Button.menu?.children.compactMap { $0 as? UIAction } ?? []
+        XCTAssertEqual(h2MenuActions.first { $0.title == "Heading 2" }?.state, .on)
+        XCTAssertEqual(h2MenuActions.first { $0.title == "Heading 1" }?.state, .off)
+
+        let h3Action = try XCTUnwrap(h2MenuActions.first { $0.title == "Heading 3" })
+        h3Action.performWithSender(nil, target: nil)
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, "### Hello world")
+        XCTAssertFalse(e.textView.isShowingFormatPanel)
+
+        // Single undoable step reverts Heading 3 back to Heading 2
+        e.textView.undoManager?.undo()
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, "## Hello world")
+    }
+
+    func testKeyboardBarVariantPickerSourceMode() throws {
+        let suiteName = "SwashVariantPickerSourceTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        final class TextBox {
+            var text: String
+            init(_ text: String) { self.text = text }
+            nonisolated deinit {}
+        }
+
+        let box = TextBox("Hello world")
+        let controller = IOSEditorController()
+        controller.flavor = .github
+        let binding = Binding(get: { box.text }, set: { box.text = $0 })
+        let host = UIHostingController(rootView: SourceTextView(text: binding, controller: controller))
+
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            throw XCTSkip("no window scene")
+        }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: CGSize(width: 390, height: 800))
+        window.rootViewController = host
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let textView = try XCTUnwrap(EditorHarness.find(MarkdownEditingTextView.self, in: host.view))
+        controller.onFormatCommand = { command in
+            guard let edit = FormatCommandEdits.edit(for: command, text: box.text, selection: controller.selection, flavor: .github) else { return }
+            controller.apply(edit, actionName: command.label ?? "Format")
+            box.text = edit.text
+        }
+        textView.recentFormats = RecentFormatCommands(defaults: defaults)
+        textView.undoManager?.groupsByEvent = false
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        textView.selectedRange = NSRange(location: 5, length: 0)
+        textView.delegate?.textViewDidChangeSelection?(textView)
+
+        let headingButton = try XCTUnwrap(textView.recentButton(for: .heading(1)))
+        XCTAssertFalse(headingButton.showsMenuAsPrimaryAction)
+        XCTAssertEqual(headingButton.menu?.title, FormatCommand.heading(1).definition?.label ?? "Heading")
+
+        // Tap applies Heading 1 immediately without opening Aa format panel, and tapping again toggles off
+        headingButton.sendActions(for: .primaryActionTriggered)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(box.text, "# Hello world")
+        XCTAssertFalse(textView.isShowingFormatPanel)
+
+        let h1ButtonAfterTap = try XCTUnwrap(textView.recentButton(for: .heading(1)))
+        h1ButtonAfterTap.sendActions(for: .primaryActionTriggered)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(box.text, "Hello world")
+        XCTAssertFalse(textView.isShowingFormatPanel)
+
+        // Secondary menu action switches directly to Heading 2 and registers a single undoable step
+        let h1Button = try XCTUnwrap(textView.recentButton(for: .heading(1)))
+        let h2Action = try XCTUnwrap(
+            h1Button.menu?.children.compactMap { $0 as? UIAction }.first { $0.title == "Heading 2" }
+        )
+        h2Action.performWithSender(nil, target: nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(box.text, "## Hello world")
+        XCTAssertFalse(textView.isShowingFormatPanel)
+        XCTAssertEqual(textView.recentFormats.commands.first, .heading(2))
+
+        let h2Button = try XCTUnwrap(textView.recentButton(for: .heading(2)))
+        let h2MenuActions = h2Button.menu?.children.compactMap { $0 as? UIAction } ?? []
+        XCTAssertEqual(h2MenuActions.first { $0.title == "Heading 2" }?.state, .on)
+        XCTAssertEqual(h2MenuActions.first { $0.title == "Heading 1" }?.state, .off)
+
+        textView.undoManager?.undo()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(box.text, "Hello world")
     }
 
     // MARK: - Find and replace (#271)

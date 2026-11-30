@@ -1356,10 +1356,10 @@ class MarkdownEditingTextView: UITextView {
         reloadInputViews()
     }
 
-    /// Records `command` as the most recently used format and forwards it to the controller.
+    /// Forwards `command` to the controller and records it as the most recently used format.
     func invokeFormatCommand(_ command: FormatCommand) {
-        recentFormats.record(command)
         controller?.onFormatCommand?(command)
+        recentFormats.record(command)
         refreshFormattingBarState()
     }
 
@@ -1387,22 +1387,22 @@ class MarkdownEditingTextView: UITextView {
         }
     }
 
-    /// Long-press menu for a list or heading button on the keyboard bar, with the active item checked.
+    /// Long-press menu for a manifest-variant or list button on the keyboard bar, with the active item checked.
     private func variantMenu(for command: FormatCommand, active: Set<FormatCommand>) -> UIMenu? {
+        let variantEntries = FormatManifestLayout.manifestVariantEntries(for: command)
+        if !variantEntries.isEmpty {
+            let title = command.definition?.label ?? ""
+            return UIMenu(title: title, children: variantEntries.map { action($0, active: active) })
+        }
         if command.isListFormat {
             let entries = FormatManifestLayout.formatPanelEntries.filter(\.command.isListFormat)
             guard !entries.isEmpty else { return nil }
             return UIMenu(title: "List", children: entries.map { action($0, active: active) })
         }
-        if command.isHeadingFormat {
-            let entries = FormatManifestLayout.formatPanelEntries.filter(\.command.isHeadingFormat)
-            guard !entries.isEmpty else { return nil }
-            return UIMenu(title: "Heading", children: entries.map { action($0, active: active) })
-        }
         return nil
     }
 
-    /// Updates the selected state and active list/heading icon of the recent format buttons and the open format panel.
+    /// Updates the selected state and active variant/list icon of the recent format buttons and the open format panel.
     func refreshFormattingBarState() {
         guard formattingBarEnabled == true else { return }
         let active = activeFormats
@@ -1412,22 +1412,40 @@ class MarkdownEditingTextView: UITextView {
 
     private func applyActiveFormatsToBarButtons(_ active: Set<FormatCommand>) {
         let activeList = [FormatCommand.bulletList, .numberedList, .taskList].first { active.contains($0) }
-        let activeHeading = active.first { $0.isHeadingFormat }
         let hasExplicitActiveList = activeList.map { target in recentBarEntries.contains { $0.entry.command == target } } ?? false
-        let hasExplicitActiveHeading = activeHeading.map { target in recentBarEntries.contains { $0.entry.command == target } } ?? false
+
+        var activeVariantByManifestID: [String: FormatCommand] = [:]
+        var hasExplicitActiveVariantByManifestID: [String: Bool] = [:]
+        for (entry, _) in recentBarEntries {
+            guard !FormatManifestLayout.manifestVariantEntries(for: entry.command).isEmpty,
+                  let manifestID = entry.command.definition?.id else { continue }
+            if activeVariantByManifestID[manifestID] == nil,
+               let activeVariant = active.first(where: { $0.manifestInvocation?.id == manifestID }) {
+                activeVariantByManifestID[manifestID] = activeVariant
+                hasExplicitActiveVariantByManifestID[manifestID] = recentBarEntries.contains { $0.entry.command == activeVariant }
+            }
+        }
 
         var adaptedList = false
-        var adaptedHeading = false
+        var adaptedManifestIDs: Set<String> = []
         recentButtonsByCommand.removeAll(keepingCapacity: true)
 
         for (entry, button) in recentBarEntries {
+            let manifestID = FormatManifestLayout.manifestVariantEntries(for: entry.command).isEmpty
+                ? nil
+                : entry.command.definition?.id
+            let activeVariant = manifestID.flatMap { activeVariantByManifestID[$0] }
+
             var displayedCommand = entry.command
-            if entry.command.isListFormat, !hasExplicitActiveList, !adaptedList, let activeList {
+            if let manifestID,
+               let activeVariant,
+               hasExplicitActiveVariantByManifestID[manifestID] == false,
+               !adaptedManifestIDs.contains(manifestID) {
+                displayedCommand = activeVariant
+                adaptedManifestIDs.insert(manifestID)
+            } else if entry.command.isListFormat, !hasExplicitActiveList, !adaptedList, let activeList {
                 displayedCommand = activeList
                 adaptedList = true
-            } else if entry.command.isHeadingFormat, !hasExplicitActiveHeading, !adaptedHeading, let activeHeading {
-                displayedCommand = activeHeading
-                adaptedHeading = true
             }
 
             let id = ObjectIdentifier(button)
@@ -1446,14 +1464,19 @@ class MarkdownEditingTextView: UITextView {
                 button.configuration = configuration
             }
 
-            // Rebuild the long-press menu only when the active list type or heading level changes
-            if entry.command.isListFormat || entry.command.isHeadingFormat {
-                let menuState: FormatCommand? = entry.command.isListFormat ? activeList : activeHeading
+            // Rebuild the secondary long-press menu only when the active variant or list type changes
+            if manifestID != nil || entry.command.isListFormat {
+                let menuState: FormatCommand? = manifestID != nil ? activeVariant : activeList
                 if variantMenuStateByButton[id] != .some(menuState),
                    let menu = variantMenu(for: entry.command, active: active) {
                     button.menu = menu
+                    button.showsMenuAsPrimaryAction = false
                     variantMenuStateByButton[id] = .some(menuState)
                 }
+            } else {
+                button.menu = nil
+                button.showsMenuAsPrimaryAction = false
+                variantMenuStateByButton.removeValue(forKey: id)
             }
         }
     }
@@ -1674,6 +1697,25 @@ enum FormatManifestLayout {
             entry.command.isAvailableOnIOS && !menu.contains { $0.command == entry.command }
         }
         return menu + extra
+    }
+
+    /// All iOS-available variant entries for `command`'s manifest definition, or `[]` when the
+    /// command has fewer than two iOS-available variants.
+    static func manifestVariantEntries(for command: FormatCommand) -> [FormatMenuEntry] {
+        guard let definition = command.definition else { return [] }
+        let entries = definition.variants.compactMap { variant -> FormatMenuEntry? in
+            guard let variantCommand = FormatCommand(manifestID: definition.id, params: variant.params),
+                  variantCommand.isAvailableOnIOS else {
+                return nil
+            }
+            return FormatMenuEntry(
+                command: variantCommand,
+                label: variant.label,
+                group: definition.group,
+                shortcut: variant.shortcut
+            )
+        }
+        return entries.count >= 2 ? entries : []
     }
 
     /// The manifest entry for a single `FormatCommand`.
