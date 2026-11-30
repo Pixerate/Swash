@@ -5,6 +5,8 @@
 //  Focus mode (dims all but the current paragraph or sentence), typewriter scrolling (keeps the
 //  caret line centred) and distraction-free writing (full screen, no toolbar, a readable column).
 //  Focus and typewriter are app-wide settings in the View menu; distraction-free is per window.
+//  All three are writing aids: they apply only while a document is being written
+//  (docs/READING_AND_WRITING.md, principle 5).
 //
 
 import SwiftUI
@@ -30,6 +32,19 @@ struct WritingOptions: Equatable {
     var columnWidth: CGFloat = WritingOptions.readableWidth
 
     static let readableWidth: CGFloat = EditorTypography.readableWidth
+}
+
+extension WritingOptions {
+    /// The options for a document in `activity`. Focus dimming and typewriter scrolling are writing
+    /// aids, so a document being read gets neither; the readable column is layout from
+    /// Settings › Appearance and applies in both states, so nothing reflows at the switch
+    /// (docs/READING_AND_WRITING.md, principles 2 and 5).
+    init(activity: DocumentActivity, focus: FocusUnit?, typewriter: Bool, readableColumn: Bool,
+         columnWidth: CGFloat = WritingOptions.readableWidth) {
+        let isWriting = activity == .writing
+        self.init(focus: isWriting ? focus : nil, typewriter: isWriting && typewriter,
+                  readableColumn: readableColumn, columnWidth: columnWidth)
+    }
 }
 
 /// Defaults keys only; nonisolated so intents can read them off the main actor.
@@ -68,6 +83,11 @@ struct DistractionFreeToggle {
     let toggle: () -> Void
 }
 
+/// Whether the focused document is being read or written, for the Writing menu.
+struct DocumentActivityKey: FocusedValueKey {
+    typealias Value = DocumentActivity
+}
+
 struct DistractionFreeToggleKey: FocusedValueKey {
     typealias Value = DistractionFreeToggle
 }
@@ -79,29 +99,55 @@ extension FocusedValues {
     }
 }
 
+extension FocusedValues {
+    var documentActivity: DocumentActivity? {
+        get { self[DocumentActivityKey.self] }
+        set { self[DocumentActivityKey.self] = newValue }
+    }
+}
+
+/// What the Writing menu (View › Focus Mode, Typewriter Scrolling, Distraction-Free Writing) offers
+/// for the focused document. While it's being read the items are disabled, still showing the state
+/// writing will start with (READING_AND_WRITING_PLAN.md, section 2). With no document focused, Focus
+/// and Typewriter stay available: they set what writing starts with.
+struct WritingMenuState: Equatable {
+    let aidsEnabled: Bool
+    let distractionFreeEnabled: Bool
+
+    init(activity: DocumentActivity?, hasDistractionFreeToggle: Bool) {
+        aidsEnabled = activity != .reading
+        distractionFreeEnabled = hasDistractionFreeToggle && activity != .reading
+    }
+}
+
 /// View › Focus Mode, Typewriter Scrolling and Distraction-Free Writing.
 struct WritingModeCommands: Commands {
     @AppStorage(WritingDefaults.focusMode) private var focusMode = false
     @AppStorage(WritingDefaults.focusUnit) private var focusUnit: FocusUnit = .paragraph
     @AppStorage(WritingDefaults.typewriterScrolling) private var typewriterScrolling = false
     @FocusedValue(\.distractionFreeToggle) private var distractionFree
+    @FocusedValue(\.documentActivity) private var activity
 
     var body: some Commands {
+        let state = WritingMenuState(activity: activity, hasDistractionFreeToggle: distractionFree != nil)
         CommandGroup(before: .toolbar) {
             Toggle("Focus Mode", isOn: $focusMode)
                 .keyboardShortcut("d", modifiers: [.command, .shift])
+                .disabled(!state.aidsEnabled)
             Picker("Focus On", selection: $focusUnit) {
                 ForEach(FocusUnit.allCases) { unit in
                     Text(unit.title).tag(unit)
                 }
             }
+            .disabled(!state.aidsEnabled)
             Toggle("Typewriter Scrolling", isOn: $typewriterScrolling)
                 .keyboardShortcut("t", modifiers: [.command, .control])
+                .disabled(!state.aidsEnabled)
             Button(distractionFree?.isOn == true ? "Exit Distraction-Free Writing" : "Distraction-Free Writing") {
                 distractionFree?.toggle()
             }
             .keyboardShortcut("f", modifiers: [.command, .control, .shift])
-            .disabled(distractionFree == nil)
+            .disabled(!state.distractionFreeEnabled)
             Divider()
         }
     }

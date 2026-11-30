@@ -10,6 +10,7 @@
 import NaturalLanguage
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import XCTest
 import PixerateCore
 import PixerateMarkdown
@@ -267,6 +268,122 @@ final class WritingPartnerTests: XCTestCase {
         type("so i dont know ", in: harness)
         waitForPartner(harness)
         XCTAssertEqual(harness.text, "so i dont know ")
+    }
+
+    // MARK: Paste continuation (SWA-84)
+
+    func testPasteHTMLListOntoBulletItemContinuesImmediatelyAndUndoesInTwoSteps() throws {
+        let general = UIPasteboard.general
+        let saved = general.items
+        defer { general.items = saved }
+
+        let harness = try editor("- ")
+        harness.textView.becomeFirstResponder()
+        harness.caret(after: "- ")
+        general.setItems([[
+            UTType.html.identifier: Data("<ul><li>Alpha</li><li>Beta</li></ul>".utf8),
+            UTType.utf8PlainText.identifier: "Alpha\nBeta",
+        ]])
+        harness.textView.paste(nil)
+        waitForPartner(harness)
+        XCTAssertEqual(harness.text, "- Alpha\n- Beta")
+
+        let host = try XCTUnwrap(harness.coordinator.partnerHost)
+        let layers = harness.coordinator.writingPartner.currentLayers(in: host).edits
+        XCTAssertEqual(layers.map(\.layer), [.copyedit])
+
+        let undoManager = try XCTUnwrap(harness.textView.undoManager)
+        XCTAssertEqual(undoManager.undoActionName, WritingPartnerDefaults.formattingActionName)
+        undoManager.undo()
+        harness.pumpUntilStyled()
+        XCTAssertEqual(harness.text, "- - Alpha\n- Beta")
+        undoManager.undo()
+        harness.pumpUntilStyled()
+        XCTAssertEqual(harness.text, "- ")
+    }
+
+    func testPasteMultiLinePlainProseIntoOrderedListPreservesCaretAndSupportsTwoStepUndo() throws {
+        let general = UIPasteboard.general
+        let saved = general.items
+        defer { general.items = saved }
+
+        let initial = "1. First\n2. \n3. Fourth"
+        let harness = try editor(initial)
+        harness.textView.becomeFirstResponder()
+        harness.caret(after: "2. ")
+        general.string = "Second\nThird"
+        harness.textView.paste(nil)
+        waitForPartner(harness)
+        XCTAssertEqual(harness.text, "1. First\n2. Second\n3. Third\n4. Fourth")
+        let expectedCaret = ("1. First\n2. Second\n3. Third" as NSString).length
+        XCTAssertEqual(harness.coordinator.rawRange(forStorage: harness.textView.selectedRange, in: harness.textView).location,
+                       expectedCaret)
+
+        let undoManager = try XCTUnwrap(harness.textView.undoManager)
+        XCTAssertEqual(undoManager.undoActionName, WritingPartnerDefaults.formattingActionName)
+        undoManager.undo()
+        harness.pumpUntilStyled()
+        XCTAssertEqual(harness.text, "1. First\n2. Second\nThird\n3. Fourth")
+        undoManager.undo()
+        harness.pumpUntilStyled()
+        XCTAssertEqual(harness.text, initial)
+    }
+
+    func testPasteLeavesTextUntouchedWhenPartnerIsOffOrPaused() throws {
+        let general = UIPasteboard.general
+        let saved = general.items
+        defer { general.items = saved }
+
+        general.string = "one\ntwo"
+        let paused = try editor("- ")
+        paused.controller.setPartnerPaused(true)
+        paused.caret(after: "- ")
+        paused.textView.paste(nil)
+        waitForPartner(paused)
+        XCTAssertEqual(paused.text, "- one\ntwo")
+
+        UserDefaults.standard.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
+        let off = try editor("- ")
+        off.caret(after: "- ")
+        off.textView.paste(nil)
+        waitForPartner(off)
+        XCTAssertEqual(off.text, "- one\ntwo")
+    }
+
+    func testSourceEditorPasteOntoListItemContinuesImmediately() throws {
+        let general = UIPasteboard.general
+        let saved = general.items
+        defer { general.items = saved }
+
+        let box = EditorHarness.TextBox("- ")
+        let controller = IOSEditorController()
+        let binding = Binding(get: { box.text }, set: { box.text = $0 })
+        let hostVC = UIHostingController(rootView: SourceTextView(text: binding, controller: controller))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.rootViewController = hostVC
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let tv = try XCTUnwrap(EditorHarness.find(MarkdownEditingTextView.self, in: hostVC.view))
+        tv.becomeFirstResponder()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        tv.selectedRange = NSRange(location: 2, length: 0)
+        general.string = "alpha\nbeta"
+        tv.paste(nil)
+
+        let deadline = Date().addingTimeInterval(10)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        while Date() < deadline, !(tv.writingPartner?.isIdle ?? true) {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(box.text, "- alpha\n- beta")
     }
 
     // MARK: Fallback
