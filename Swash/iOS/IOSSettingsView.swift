@@ -75,11 +75,15 @@ extension View {
     /// button ("Done") gains nothing from a vertical bar and would cost the form its width (#65).
     @ViewBuilder
     func horizontalBarsOnly() -> some View {
+        #if canImport(SwiftUI, _version: 8.1)
         if #available(iOS 27.1, *) {
             toolbarVerticalBehavior(.disabled)
         } else {
             self
         }
+        #else
+        self
+        #endif
     }
 }
 

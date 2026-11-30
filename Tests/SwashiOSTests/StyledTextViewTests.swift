@@ -2083,6 +2083,127 @@ final class StyledTextViewTests: XCTestCase {
         XCTAssertEqual(e.attachments().count, 1)
     }
 
+    func testApplyEditPreservesDashesAndStraightQuotesInBothEditors() throws {
+        let initial = "Intro\n\n"
+        let nonTableSnippet = """
+        ---
+
+        Wait -- really --- "yes" and 'no'.
+
+        ```sh
+        echo "hi" --flag ---opt
+        ```
+        """
+        let tableSnippet = """
+        | Col 1 | Col 2 |
+        | --- | --- |
+        | "quotes" | a -- b |
+
+        """ + nonTableSnippet
+        let nonTableExpected = initial + nonTableSnippet
+        let tableExpected = initial + tableSnippet
+        let nonTableEnd = NSRange(location: (nonTableExpected as NSString).length, length: 0)
+        let tableEnd = NSRange(location: (tableExpected as NSString).length, length: 0)
+
+        func primeSmartPunctuation(in window: UIWindow) {
+            let field = UITextField(frame: CGRect(x: 0, y: 0, width: 120, height: 32))
+            field.smartDashesType = .yes
+            field.smartQuotesType = .yes
+            window.addSubview(field)
+            _ = field.becomeFirstResponder()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            _ = field.resignFirstResponder()
+            field.removeFromSuperview()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+
+        // 1. StyledTextView (Edit Text): fresh and after a smart-punctuation field held focus
+        for afterSmartField in [false, true] {
+            let e = try editor(initial)
+            if afterSmartField { primeSmartPunctuation(in: e.window) }
+            _ = e.textView.becomeFirstResponder()
+            e.pump(0.05)
+
+            // Non-attachment edit verifies verbatim dashes/quotes plus single-step undo & redo
+            e.coordinator.applyEdit(in: e.textView, newRawText: nonTableExpected, rawSelection: nonTableEnd, actionName: "Insert Block")
+            e.pumpUntilStyled()
+
+            XCTAssertEqual(e.text, nonTableExpected)
+            XCTAssertEqual(swashRawMarkdown(from: e.storage), nonTableExpected)
+
+            let undoManager = try XCTUnwrap(e.textView.undoManager)
+            XCTAssertTrue(undoManager.canUndo)
+            XCTAssertEqual(undoManager.undoActionName, "Insert Block")
+            undoManager.undo()
+            e.pumpUntilStyled()
+            XCTAssertEqual(e.text, initial)
+
+            // Table edit verifies separator `---` and cell `"quotes"` / `--` survive and collapse into a TableTextAttachment
+            e.coordinator.applyEdit(in: e.textView, newRawText: tableExpected, rawSelection: tableEnd, actionName: "Insert Table")
+            e.pumpUntilStyled()
+
+            XCTAssertEqual(e.text, tableExpected)
+            XCTAssertEqual(swashRawMarkdown(from: e.storage), tableExpected)
+            XCTAssertEqual(e.attachments().compactMap { $0.attachment as? TableTextAttachment }.count, 1)
+        }
+
+        // 2. SourceTextView: fresh, after a smart-punctuation field held focus, and typeFromBar("---")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for afterSmartField in [false, true] {
+            let box = EditorHarness.TextBox(initial)
+            let controller = IOSEditorController()
+            let binding = Binding(get: { box.text }, set: { box.text = $0 })
+            let host = UIHostingController(rootView: SourceTextView(text: binding, controller: controller))
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+            window.rootViewController = host
+            window.isHidden = false
+            window.layoutIfNeeded()
+            defer {
+                window.isHidden = true
+                window.rootViewController = nil
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+
+            let sourceTextView = try XCTUnwrap(EditorHarness.find(MarkdownEditingTextView.self, in: host.view))
+            if afterSmartField { primeSmartPunctuation(in: window) }
+            _ = sourceTextView.becomeFirstResponder()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+            controller.apply(MarkdownEdit(text: tableExpected, selection: tableEnd), actionName: "Insert Block")
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+            XCTAssertEqual(box.text, tableExpected)
+            XCTAssertEqual(sourceTextView.text, tableExpected)
+
+            let undoManager = try XCTUnwrap(sourceTextView.undoManager)
+            XCTAssertTrue(undoManager.canUndo)
+            XCTAssertEqual(undoManager.undoActionName, "Insert Block")
+            undoManager.undo()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            XCTAssertEqual(box.text, initial)
+            XCTAssertEqual(sourceTextView.text, initial)
+
+            XCTAssertTrue(undoManager.canRedo)
+            undoManager.redo()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            XCTAssertEqual(box.text, tableExpected)
+            XCTAssertEqual(sourceTextView.text, tableExpected)
+
+            if !afterSmartField {
+                sourceTextView.selectedRange = NSRange(location: (tableExpected as NSString).length, length: 0)
+                sourceTextView.typeFromBar("---")
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                XCTAssertEqual(box.text, tableExpected + "---")
+                XCTAssertEqual(sourceTextView.text, tableExpected + "---")
+                XCTAssertTrue(undoManager.canUndo)
+                undoManager.undo()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                XCTAssertEqual(box.text, tableExpected)
+            }
+        }
+    }
+
     func testEditorFindHelpers() {
         let text = "cat catalog Cat bobcat" as NSString
         XCTAssertEqual(EditorFind.matches(of: "cat", in: text).count, 4)
