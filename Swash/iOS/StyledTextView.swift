@@ -88,6 +88,9 @@ struct StyledTextView: UIViewRepresentable {
 
         if coordinator.lastBaseURL != nil, coordinator.lastBaseURL != baseURL {
             coordinator.writingPartner.documentDidChange()
+            if textView.window != nil {
+                coordinator.writingPartner.prewarmBandleaderIfNeeded(in: coordinator.partnerHost)
+            }
         }
         let current = swashRawMarkdown(from: textView.textStorage)
         if coordinator.lastStyledText != text, current != text {
@@ -236,6 +239,9 @@ struct StyledTextView: UIViewRepresentable {
             partnerHost = host
             textView.writingPartner = writingPartner
             textView.writingPartnerHost = host
+            if textView.window != nil {
+                writingPartner.prewarmBandleaderIfNeeded(in: host)
+            }
         }
 
         /// The person's change landed (not Swash's own edits, nor the partner's).
@@ -351,7 +357,16 @@ struct StyledTextView: UIViewRepresentable {
             guard NSMaxRange(selection) <= raw.length else { return }
             let updated = raw.replacingCharacters(in: selection, with: markdown)
             let caret = NSRange(location: selection.location + (markdown as NSString).length, length: 0)
+            let notifyPartner = !isUpdatingFromSwiftUI && !textView.isWritingToolsActive
+            if notifyPartner, let host = partnerHost {
+                writingPartner.isPasting = (actionName == "Paste")
+                defer { writingPartner.isPasting = false }
+                writingPartner.willType(markdown, inRaw: selection, host: host)
+            }
             applyEdit(in: textView, newRawText: updated, rawSelection: caret, actionName: actionName)
+            if notifyPartner {
+                partnerDidChange(textView)
+            }
         }
 
         // MARK: UITextViewDelegate
@@ -730,7 +745,12 @@ struct StyledTextView: UIViewRepresentable {
             storage.enumerateAttribute(.attachment, in: storageRegion, options: []) { value, _, _ in
                 (value as? TableTextAttachment)?.host?.view.removeFromSuperview()
             }
-            storage.replaceCharacters(in: storageRegion, with: raw.substring(with: NSRange(location: start, length: end - start)))
+            // Only when the characters differ (a collapsed attachment): a character edit made outside
+            // UIKit's own input clears the text view's undo and redo history (GOTCHAS #131)
+            let rawRegion = raw.substring(with: NSRange(location: start, length: end - start))
+            if (storage.string as NSString).substring(with: storageRegion) != rawRegion {
+                storage.replaceCharacters(in: storageRegion, with: rawRegion)
+            }
             let region = NSRange(location: storageStart, length: end - start)
             storage.setAttributes(baseAttributes, range: region)
 
@@ -1290,13 +1310,22 @@ final class StyledUITextView: MarkdownEditingTextView {
     }
 
     /// Rich text (HTML, RTF) is converted to Markdown and Swash's own copies paste their raw
-    /// Markdown; anything else pastes as plain text.
+    /// Markdown; plain text also goes through `replaceSelection` so restyling stays in one undo step.
     override func paste(_ sender: Any?) {
-        if let markdown = EditorClipboard.markdownForPaste(from: .general), let coordinator = coordinator {
-            coordinator.replaceSelection(with: markdown, in: self, actionName: "Paste")
+        if let text = EditorClipboard.markdownForPaste(from: .general) ?? UIPasteboard.general.string,
+           let coordinator = coordinator {
+            coordinator.replaceSelection(with: text, in: self, actionName: "Paste")
             return
         }
         super.paste(sender)
+    }
+
+    override func pasteAndMatchStyle(_ sender: Any?) {
+        if let text = UIPasteboard.general.string, let coordinator = coordinator {
+            coordinator.replaceSelection(with: text, in: self, actionName: "Paste")
+            return
+        }
+        super.pasteAndMatchStyle(sender)
     }
 
     // MARK: Code language

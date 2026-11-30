@@ -55,6 +55,8 @@ final class WritingPartnerTarget: AgentTextTarget {
     var onGhostChange: (() -> Void)?
     /// Called after a commit: the raw range replaced, its new text, and where the person's caret was.
     var onCommit: ((NSRange, String, Int) -> Void)?
+    /// Optional caret offset override for the next commit when the selection hasn't moved.
+    var pendingCaretOverride: (before: Int, after: Int)?
     /// Set when a commit couldn't be made (the person is composing with an input method).
     private(set) var commitSkipped = false
 
@@ -91,6 +93,7 @@ final class WritingPartnerTarget: AgentTextTarget {
 
     func commitAgentEdit(in range: NSRange, with text: String, actionName: String) {
         let real = realRange(forAgent: range)
+        let caretOverride = pendingCaretOverride
         clearGhost()
         commitSkipped = false
         guard let host, !host.partnerHasMarkedText else { commitSkipped = true; return }
@@ -99,19 +102,24 @@ final class WritingPartnerTarget: AgentTextTarget {
         let selection = host.partnerRawSelection
         let length = (text as NSString).length
         let caret: Int
-        if selection.location >= NSMaxRange(real) {
+        if let override = caretOverride, selection.length == 0, selection.location == override.before {
+            let postLength = current.length - real.length + length
+            caret = min(max(0, override.after), postLength)
+        } else if selection.location >= NSMaxRange(real) {
             caret = selection.location + length - real.length
         } else if NSMaxRange(selection) > real.location {
             caret = real.location + length
         } else {
             caret = selection.location
         }
+        pendingCaretOverride = nil
         host.applyPartnerEdit(newRawText: current.replacingCharacters(in: real, with: text),
                               rawSelection: NSRange(location: caret, length: 0), actionName: actionName)
         onCommit?(real, text, selection.location)
     }
 
     func clearGhost() {
+        pendingCaretOverride = nil
         guard ghost != nil else { return }
         ghost = nil
         onGhostChange?()
@@ -169,6 +177,9 @@ final class WritingPartnerSession {
     /// What the person changed (raw offsets) that the Formatting voice (#113) hasn't tidied yet:
     /// it tidies a block once the caret has left it, and never touches text nobody edited.
     private(set) var formattingDirty: [NSRange] = []
+    /// Set around paste calls so `willType` records pasted ranges for immediate continuation cleanup.
+    var isPasting = false
+    private var pendingPasteRanges: [NSRange] = []
     private var isTidyScheduled = false
     /// The partner's undo steps since the person last typed, oldest first: typing keeps them all,
     /// undo takes back the newest.
@@ -293,6 +304,7 @@ final class WritingPartnerSession {
     var isIdle: Bool {
         fixInFlight == nil
             && pendingBoundaries.isEmpty
+            && pendingPasteRanges.isEmpty
             && !isScheduled
             && !isTidyScheduled
             && pauseTask == nil
@@ -313,6 +325,9 @@ final class WritingPartnerSession {
         WritingPartnerDefaults.setIntroShown(true, defaults)
         defaults.set(chosenMode.rawValue, forKey: WritingPartnerDefaults.mode)
         hideIntroduction(in: host)
+        if chosenMode != .off {
+            prewarmBandleaderIfNeeded(in: host)
+        }
     }
 
     /// Dismisses the first-run introduction ("Not now" / Escape), remembering `.off` in `UserDefaults`.
@@ -322,6 +337,7 @@ final class WritingPartnerSession {
         WritingPartnerDefaults.setIntroShown(true, defaults)
         defaults.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
         pendingBoundaries = []
+        pendingPasteRanges = []
         cancelFix()
         clearSuggestions(in: host)
         hideIntroduction(in: host)
@@ -350,6 +366,7 @@ final class WritingPartnerSession {
         isPaused = paused
         if paused {
             pendingBoundaries = []
+            pendingPasteRanges = []
             cancelFix()
             resetBandleaderSession()
             clearSuggestions(in: host)
@@ -360,6 +377,8 @@ final class WritingPartnerSession {
             hideIntroduction(in: host)
             dismissUndoReminder(in: host)
             (host ?? currentHost)?.setSystemTextAssistsSuppressed(false)
+        } else {
+            prewarmBandleaderIfNeeded(in: host)
         }
         onPauseChange?(paused)
     }
@@ -445,6 +464,7 @@ final class WritingPartnerSession {
         if let undoManager = host.partnerUndoManager, undoManager.isUndoing || undoManager.isRedoing {
             pendingBoundaries = []
             formattingDirty = []
+            pendingPasteRanges = []
             cancelFix()
             clearSuggestions(in: host)
             return
@@ -566,10 +586,16 @@ final class WritingPartnerSession {
         host.setSystemTextAssistsSuppressed(isOn)
 
         if isOn {
+            let replacementLength = (replacement as NSString).length
             formattingDirty = Self.move(ranges: formattingDirty, through: raw, replacement: replacement)
-            formattingDirty.append(NSRange(location: raw.location, length: (replacement as NSString).length))
+            formattingDirty.append(NSRange(location: raw.location, length: replacementLength))
+            pendingPasteRanges = Self.movePasteRanges(pendingPasteRanges, through: raw, replacement: replacement)
+            if isPasting, replacementLength > 0 {
+                pendingPasteRanges.append(NSRange(location: raw.location, length: replacementLength))
+            }
         } else {
             formattingDirty = []
+            pendingPasteRanges = []
         }
 
         let charCode: unichar = (replacement as NSString).length > 0 ? (replacement as NSString).character(at: 0) : 0
@@ -742,12 +768,15 @@ final class WritingPartnerSession {
 
     /// Tidies on the next turn of the run loop, after punctuation has had its turn.
     private func scheduleTidy(in host: any WritingPartnerHost) {
-        guard !formattingDirty.isEmpty, !isTidyScheduled else { return }
+        guard !formattingDirty.isEmpty || !pendingPasteRanges.isEmpty, !isTidyScheduled else { return }
         isTidyScheduled = true
         DispatchQueue.main.async { [weak self, weak host] in
             guard let self else { return }
             self.isTidyScheduled = false
-            guard let host else { return }
+            guard let host else {
+                self.pendingPasteRanges = []
+                return
+            }
             self.tidy(in: host)
         }
     }
@@ -758,17 +787,43 @@ final class WritingPartnerSession {
         host.partnerFlavor != .slack
     }
 
-    /// Tidies the blocks the person changed and has since left. The block the caret is in waits.
+    /// Tidies the blocks the person changed and has since left. The block the caret is in waits,
+    /// except for paste-continuation ranges which tidy immediately on the next run-loop turn.
     private func tidy(in host: any WritingPartnerHost) {
         let mode = WritingPartnerDefaults.mode(defaults)
-        guard !formattingDirty.isEmpty, fixInFlight == nil, pendingBoundaries.isEmpty, !isScheduled,
+        guard (!formattingDirty.isEmpty || !pendingPasteRanges.isEmpty),
+              fixInFlight == nil, pendingBoundaries.isEmpty, !isScheduled,
               mode != .off, !isPaused, !hasActiveIntroduction, !host.partnerHasMarkedText,
               host.partnerCanEdit else { return }
-        guard isFormattingOn(host) else { formattingDirty = []; return }
+        guard isFormattingOn(host) else {
+            formattingDirty = []
+            pendingPasteRanges = []
+            return
+        }
         let raw = host.partnerRawText
         let selection = host.partnerRawSelection
         guard selection.length == 0 else { return }
         let document = host.partnerDocument(for: raw)
+        let stats = WritingPartnerStats.load(defaults, voice: .punctuate)
+        let isActive: (PunctuationRule) -> Bool = { rule in
+            WritingPartnerDefaults.isRuleEnabled(rule, self.defaults) && stats.isActive(rule)
+        }
+
+        while !pendingPasteRanges.isEmpty {
+            let pasteRange = pendingPasteRanges.removeFirst()
+            let pasteFixes = FormattingVoice.pasteEdits(
+                text: raw,
+                document: document,
+                flavor: host.partnerFlavor,
+                pastedRange: pasteRange,
+                isActive: isActive
+            )
+            guard !pasteFixes.isEmpty else { continue }
+            let edit = Self.coalescePasteEdits(pasteFixes, in: raw as NSString, caret: selection.location)
+            play(Fix(remaining: [edit], boundaries: [], isRetry: false), in: host)
+            return
+        }
+
         // What touches the caret's block waits; the rest is tidied now
         let caretSpan = FormattingVoice.caretSpan(text: raw, document: document, caret: selection.location)
         let waiting = formattingDirty.filter { dirty in
@@ -778,10 +833,6 @@ final class WritingPartnerSession {
         let ready = formattingDirty.filter { dirty in !waiting.contains { NSEqualRanges($0, dirty) } }
         formattingDirty = waiting
         guard !ready.isEmpty else { return }
-        let stats = WritingPartnerStats.load(defaults, voice: .punctuate)
-        let isActive: (PunctuationRule) -> Bool = { rule in
-            WritingPartnerDefaults.isRuleEnabled(rule, self.defaults) && stats.isActive(rule)
-        }
         let fixes = FormattingVoice.edits(text: raw, document: document, flavor: host.partnerFlavor,
                                           regions: ready, caret: selection.location, isActive: isActive)
         guard !fixes.isEmpty else { return }
@@ -793,6 +844,43 @@ final class WritingPartnerSession {
                                playsInstantly: original.contains("\n") || fix.replacement.contains("\n") || fix.replacement.isEmpty)
         }
         play(Fix(remaining: edits, boundaries: [], isRetry: false), in: host)
+    }
+
+    private static func coalescePasteEdits(_ fixes: [PunctuationEdit], in ns: NSString, caret: Int) -> PartnerEdit {
+        let sorted = fixes.sorted { $0.range.location < $1.range.location }
+        let firstStart = sorted.first!.range.location
+        let lastEnd = sorted.map { NSMaxRange($0.range) }.max()!
+        let span = NSRange(location: firstStart, length: lastEnd - firstStart)
+        let original = ns.substring(with: span)
+        var working = original as NSString
+        for fix in sorted.reversed() {
+            let local = NSRange(location: fix.range.location - firstStart, length: fix.range.length)
+            working = working.replacingCharacters(in: local, with: fix.replacement) as NSString
+        }
+        var rules: [PunctuationRule] = []
+        for rule in sorted.flatMap(\.rules) where !rules.contains(rule) {
+            rules.append(rule)
+        }
+        var mappedCaret = caret
+        for fix in sorted {
+            let fixLen = (fix.replacement as NSString).length
+            if caret >= NSMaxRange(fix.range) {
+                mappedCaret += fixLen - fix.range.length
+            } else if caret > fix.range.location {
+                mappedCaret += (fix.range.location + fixLen) - caret
+            }
+        }
+        return PartnerEdit(
+            range: span,
+            original: original,
+            replacement: working as String,
+            rules: rules,
+            spellingWords: [],
+            actionName: WritingPartnerDefaults.formattingActionName,
+            playsInstantly: true,
+            layer: .copyedit,
+            caretAfter: mappedCaret
+        )
     }
 
     // MARK: Marks (#128)
@@ -1097,6 +1185,7 @@ final class WritingPartnerSession {
                 return
             }
             pendingStep = edit
+            target.pendingCaretOverride = edit.caretAfter.map { (before: host.partnerRawSelection.location, after: $0) }
             let animate = !host.partnerReducesMotion && host.partnerIsOnScreen && !edit.playsInstantly
             let actionName = edit.actionName ?? WritingPartnerDefaults.actionName
             do {
@@ -1110,6 +1199,7 @@ final class WritingPartnerSession {
                 return
             }
             pendingStep = nil
+            target.pendingCaretOverride = nil
             if target.commitSkipped, let fix = fixInFlight {
                 retry(fix)
                 return
@@ -1159,6 +1249,7 @@ final class WritingPartnerSession {
         let move = { (location: Int) -> Int in location >= NSMaxRange(range) ? location + delta : location }
         pendingBoundaries = pendingBoundaries.map { (move($0.location), $0.enterEndedLine) }
         formattingDirty = Self.move(ranges: formattingDirty, through: range, replacement: text)
+        pendingPasteRanges = Self.movePasteRanges(pendingPasteRanges, through: range, replacement: text)
         // The edit goes on its layer (#229); the others move with it
         let layerCount = layers.edits.count
         if let edit = pendingStep {
@@ -1308,6 +1399,20 @@ final class WritingPartnerSession {
         }
     }
 
+    /// Shifts pending paste ranges through a subsequent edit; overlapped paste ranges are dropped.
+    static func movePasteRanges(_ ranges: [NSRange], through range: NSRange, replacement: String) -> [NSRange] {
+        let delta = (replacement as NSString).length - range.length
+        return ranges.compactMap { r in
+            if NSMaxRange(range) <= r.location {
+                return NSRange(location: r.location + delta, length: r.length)
+            }
+            if range.location >= NSMaxRange(r) {
+                return r
+            }
+            return nil
+        }
+    }
+
     // MARK: Undo & Learning
 
     /// Counts an undone or dismissed fix against its rules, tells the spell checker and session
@@ -1374,6 +1479,38 @@ final class WritingPartnerSession {
             guard let self, let host else { return }
             self.evaluatePause(in: host)
         }
+    }
+
+    func prewarmBandleaderIfNeeded(in host: (any WritingPartnerHost)? = nil) {
+        guard let host = host ?? currentHost, host.partnerCanEdit else { return }
+        currentHost = host
+        guard WritingPartnerDefaults.mode(defaults) != .off, !isPaused, !hasActiveIntroduction else { return }
+
+        let factoryOverride = MainActor.assumeIsolated { WritingBandleaderFactory.overrideBandleader }
+        let override = testingBandleader ?? factoryOverride
+        if override == nil, !WritingPartnerDefaults.introShown(defaults) {
+            return
+        }
+
+        let rawText = host.partnerRawText
+        if !rawText.isEmpty {
+            let detectedLanguage = GrammarLanguageSupport.detectLanguage(in: rawText)
+            guard GrammarLanguageSupport.onDeviceSupportedLanguages.contains(detectedLanguage) else { return }
+        }
+
+        if let override {
+            if activeBandleader == nil {
+                activeBandleader = override
+            }
+            activeBandleader?.prewarm()
+            return
+        }
+
+        guard WritingPartnerDefaults.provider(defaults) == .onDevice else { return }
+        if activeBandleader?.provider != .onDevice {
+            activeBandleader = MainActor.assumeIsolated { WritingBandleaderFactory.makeBandleader(.onDevice) }
+        }
+        activeBandleader?.prewarm()
     }
 
     @MainActor
@@ -1599,6 +1736,7 @@ final class WritingPartnerSession {
             layers.move(through: change.range, replacement: change.replacement)
             if !marks.isEmpty { moveMarks(through: change.range, replacement: change.replacement, byPerson: false, in: host) }
             formattingDirty = Self.move(ranges: formattingDirty, through: change.range, replacement: change.replacement)
+            pendingPasteRanges = Self.movePasteRanges(pendingPasteRanges, through: change.range, replacement: change.replacement)
         }
         let rules = reverted.flatMap(\.rules)
         if !rules.isEmpty {
@@ -1621,6 +1759,8 @@ final class WritingPartnerSession {
     func documentDidChange() {
         resetBandleaderSession()
         layers.removeAll()
+        formattingDirty = []
+        pendingPasteRanges = []
         onLayersChange?()
     }
 

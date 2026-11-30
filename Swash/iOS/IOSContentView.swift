@@ -23,6 +23,9 @@ struct IOSContentView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @State private var editor = IOSEditorController()
+    /// Whether this document is being read or written. `@State`, not scene storage: reopening the
+    /// document, or the system restoring the scene, starts again (READING_AND_WRITING.md).
+    @State private var activity = DocumentActivityModel()
     @State private var showingSettings = false
     @State private var distractionFree = false
     @AppStorage(WritingDefaults.focusMode) private var focusMode = false
@@ -53,6 +56,11 @@ struct IOSContentView: View {
     init(document: Binding<SwashDocument>, fileURL: URL?) {
         _document = document
         self.fileURL = fileURL
+    }
+
+    /// What the document screen shows around the editor.
+    private var chrome: IOSDocumentChrome {
+        IOSDocumentChrome(isWriting: activity.isWriting, distractionFree: distractionFree)
     }
 
     private var unreadableFolderURL: URL? {
@@ -126,10 +134,12 @@ struct IOSContentView: View {
         .focusedSceneValue(\.formatCommandHandler, sceneActions.formatCommand)
         .focusedSceneValue(\.distractionFreeToggle, DistractionFreeToggle(isOn: distractionFree,
                                                                            toggle: sceneActions.toggleDistractionFree))
+        .focusedSceneValue(\.documentActivity, activity.activity)
         .onChange(of: partnerPaused) { _, paused in
             editor.setPartnerPaused(paused)
         }
         .onAppear {
+            editor.activity = activity
             editor.onPartnerPauseChange = { partnerPaused = $0 }
             editor.onFindHintChange = { hint in
                 withAnimation(.easeInOut(duration: 0.2)) { findHint = hint }
@@ -142,6 +152,7 @@ struct IOSContentView: View {
                 }
             }
             editor.flavor = document.flavor
+            editor.prewarmWritingPartner()
             refreshConflicts()
         }
         .onChange(of: document.flavor) { _, flavor in
@@ -156,6 +167,7 @@ struct IOSContentView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 WritingPartnerActiveVoice.shared.documentFlavor = document.flavor
+                editor.prewarmWritingPartner()
                 refreshConflicts()
             }
         }
@@ -167,11 +179,11 @@ struct IOSContentView: View {
     private var documentLayout: some View {
         if horizontalSizeClass == .regular {
             NavigationSplitView(columnVisibility: Binding(
-                get: { outlineVisible && !distractionFree && !focusMode ? .all : .detailOnly },
-                set: { if !distractionFree && !focusMode { outlineVisible = $0 != .detailOnly } }
+                get: { chrome.showsOutline(outlineVisible) ? .all : .detailOnly },
+                set: { if !chrome.hidesInterface { outlineVisible = $0 != .detailOnly } }
             )) {
                 IOSOutlineSidebar(model: features, text: document.text, editor: editor,
-                                  isVisible: outlineVisible && !distractionFree && !focusMode, fileURL: fileURL,
+                                  isVisible: chrome.showsOutline(outlineVisible), fileURL: fileURL,
                                   flavor: flavorBinding,
                                   showInfo: { features.showInfo(text: document.text, editor: editor) },
                                   showSettings: { showingSettings = true })
@@ -181,10 +193,8 @@ struct IOSContentView: View {
             // DocumentGroup's own bar would sit above the columns' bars; the detail column's
             // bar already carries the document's back button and title menu
             .background(DocumentBarHider())
-            .animation(.easeInOut(duration: 0.2), value: focusMode)
         } else {
             documentScreen
-                .animation(.easeInOut(duration: 0.2), value: focusMode)
         }
     }
 
@@ -201,23 +211,9 @@ struct IOSContentView: View {
                 .ignoresSafeArea(.container, edges: [.top, .bottom])
         }
         .overlay(alignment: .topTrailing) {
-            if distractionFree {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        distractionFree = false
-                    }
-                } label: {
-                    Image(systemName: "arrow.down.right.and.arrow.up.left")
-                        .font(.system(size: 15, weight: .medium))
-                        .frame(width: 36, height: 36)
-                }
-                .buttonStyle(.glass)
-                .accessibilityLabel("Exit Distraction-Free Writing")
-                .accessibilityIdentifier("ExitDistractionFreeButton")
-                .padding(.trailing, 16)
-                .padding(.top, 8)
-            } else if focusMode {
-                focusControl
+            // Distraction-free hides the bar, so its exit and the focus options float here
+            if chrome.showsFloatingControl {
+                distractionFreeControl
                     .padding(.trailing, 16)
                     .padding(.top, 8)
             }
@@ -233,7 +229,7 @@ struct IOSContentView: View {
         }
         .safeAreaBar(edge: .top) {
             // Conflict and folder-access banners stay visible in Focus Mode: they guard the file
-            if !distractionFree {
+            if !chrome.hidesInterface {
                 if conflictCount > 0 {
                     ConflictBanner(count: conflictCount) { showingConflictSheet = true }
                 }
@@ -243,7 +239,8 @@ struct IOSContentView: View {
             }
         }
         .toolbar { toolbar }
-        .toolbar(distractionFree || focusMode ? .hidden : .visible, for: .navigationBar)
+        // Only distraction-free hides the bar: Focus dimming changes the text's colour, not the screen
+        .toolbar(chrome.navigationBarHidden ? .hidden : .visible, for: .navigationBar)
         .toolbarRole(.editor)
         .background(DocumentShareBridge(source: exportSource, model: features))
         // Opening or closing an iPhone Duo: tidy up, then fold the old page into the new layout
@@ -264,7 +261,9 @@ struct IOSContentView: View {
         Task { await DocumentOpener.saveOpenDocuments() }
     }
 
-    private var focusControl: some View {
+    /// Distraction-free writing's one control: tap to leave it, touch and hold for the focus
+    /// options (the Writing menu's, which is hidden with the bar).
+    private var distractionFreeControl: some View {
         Menu {
             Toggle("Focus Mode", systemImage: "viewfinder", isOn: Binding(
                 get: { focusMode },
@@ -282,20 +281,27 @@ struct IOSContentView: View {
             Toggle("Typewriter Scrolling", systemImage: "arrow.up.and.down.text.horizontal", isOn: $typewriterScrolling)
             Divider()
             Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    focusMode = false
-                }
+                exitDistractionFree()
             } label: {
-                Label("Turn Focus Off", systemImage: "viewfinder.slash")
+                Label("Exit Distraction-Free Writing", systemImage: "arrow.down.right.and.arrow.up.left")
             }
         } label: {
-            Image(systemName: "viewfinder")
+            Image(systemName: "arrow.down.right.and.arrow.up.left")
                 .font(.system(size: 15, weight: .medium))
                 .frame(width: 36, height: 36)
+        } primaryAction: {
+            exitDistractionFree()
         }
         .buttonStyle(.glass)
-        .accessibilityLabel("Focus Options")
-        .accessibilityIdentifier("FocusOptionsButton")
+        .accessibilityLabel("Exit Distraction-Free Writing")
+        .accessibilityHint("Touch and hold for focus options.")
+        .accessibilityIdentifier("ExitDistractionFreeButton")
+    }
+
+    private func exitDistractionFree() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            distractionFree = false
+        }
     }
 
     /// The editors ignore the top safe area so text scrolls under the bar; `topInset` is the
@@ -312,8 +318,9 @@ struct IOSContentView: View {
     /// Edit Text for every flavour: Slack mrkdwn is parsed onto the same model (SlackMarkdown).
     private func styledEditor(topInset: CGFloat) -> some View {
         StyledTextView(text: $document.text, controller: editor, flavor: document.flavor, baseURL: fileURL,
-                       formattingEnabled: !distractionFree, topInset: topInset,
-                       writingOptions: typography.writingOptions(distractionFree: distractionFree),
+                       formattingEnabled: !chrome.hidesInterface, topInset: topInset,
+                       writingOptions: typography.writingOptions(activity: activity.activity,
+                                                                 distractionFree: chrome.hidesInterface),
                        typography: typography.scaled,
                        showEmptyLineInsertAffordance: typography.showEmptyLineInsertAffordance,
                        reuseKey: folderAccessManager.accessGrantedTrigger)
@@ -324,7 +331,7 @@ struct IOSContentView: View {
         SourceTextView(
             text: $document.text,
             controller: editor,
-            formattingEnabled: !distractionFree,
+            formattingEnabled: !chrome.hidesInterface,
             topInset: topInset,
             flavor: document.flavor,
             baseURL: fileURL,
@@ -334,35 +341,33 @@ struct IOSContentView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        // Focus Mode keeps only the Writing menu (its focus options) in the toolbar
-        if !focusMode {
-            // In the centre group on iPad; on iPhone the overflow would hide its one-tap switch
-            ToolbarItem(placement: horizontalSizeClass == .regular ? .secondaryAction : .primaryAction) {
-                // A glyph button, not a segmented control: iOS 26 toolbars squeeze segmented
-                // controls into one glass circle. Tap switches Source and Formatted; hold to choose.
-                Menu {
-                    Picker("View Mode", selection: $viewMode) {
-                        ForEach(ViewMode.menuOrder) { mode in
-                            Label(mode.rawValue, systemImage: mode.icon).tag(mode)
-                        }
+        // In the centre group on iPad; on iPhone the overflow would hide its one-tap switch
+        ToolbarItem(placement: horizontalSizeClass == .regular ? .secondaryAction : .primaryAction) {
+            // A glyph button, not a segmented control: iOS 26 toolbars squeeze segmented
+            // controls into one glass circle. Tap switches Source and Formatted; hold to choose.
+            Menu {
+                Picker("View Mode", selection: $viewMode) {
+                    ForEach(ViewMode.menuOrder) { mode in
+                        Label(mode.rawValue, systemImage: mode.icon).tag(mode)
                     }
-                    .pickerStyle(.inline)
-                } label: {
-                    Label("View Mode: \(viewMode.rawValue)", systemImage: viewMode.icon)
-                } primaryAction: {
-                    viewMode = viewMode == .preview ? .edit : .preview
                 }
-                .accessibilityLabel("View Mode")
-                .accessibilityValue(viewMode.rawValue)
-                .accessibilityHint("Switches between Source and Formatted. Touch and hold to choose.")
+                .pickerStyle(.inline)
+            } label: {
+                Label("View Mode: \(viewMode.rawValue)", systemImage: viewMode.icon)
+            } primaryAction: {
+                viewMode = viewMode == .preview ? .edit : .preview
             }
-            // The last to overflow: outer-display landscape with the keyboard up has the least room (#65)
-            .overflowPriority(.high)
+            .accessibilityLabel("View Mode")
+            .accessibilityValue(viewMode.rawValue)
+            .accessibilityHint("Switches between Source and Formatted. Touch and hold to choose.")
         }
+        // The last to overflow: outer-display landscape with the keyboard up has the least room (#65)
+        .overflowPriority(.high)
         IOSDocumentToolbar(model: features, text: document.text, source: { exportSource },
                            editor: editor, regularWidth: horizontalSizeClass == .regular,
+                           isWriting: activity.isWriting,
                            distractionFree: $distractionFree, partnerPaused: $partnerPaused)
-        if horizontalSizeClass != .regular && !focusMode {
+        if horizontalSizeClass != .regular {
             // iPad shares from the title menu; on iPhone that menu is a tap further away
             ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItem(placement: .primaryAction) {
@@ -675,6 +680,23 @@ private extension FormatCommand {
         }
     }
 }
+/// What the iOS document screen shows around the editor (docs/READING_AND_WRITING.md, principles 2
+/// and 5). Distraction-free writing is the only thing that hides the interface, and only while the
+/// document is being written; Focus dimming changes the text's colour, never the screen.
+struct IOSDocumentChrome: Equatable {
+    var isWriting: Bool
+    var distractionFree: Bool
+
+    /// Distraction-free writing in effect: the bar, outline, banners and formatting bar are hidden.
+    var hidesInterface: Bool { isWriting && distractionFree }
+    var navigationBarHidden: Bool { hidesInterface }
+    /// The top-right control (exit distraction-free, focus options) replaces the hidden bar.
+    var showsFloatingControl: Bool { hidesInterface }
+
+    /// Whether the outline sidebar shows, given whether the person has it open.
+    func showsOutline(_ requested: Bool) -> Bool { requested && !hidesInterface }
+}
+
 #Preview("iOS Editor") {
     @Previewable @State var document = SwashSampleDocument.standard
     NavigationStack {
@@ -682,6 +704,7 @@ private extension FormatCommand {
     }
 }
 
+/// Focus dimming keeps the navigation bar and the outline: only distraction-free writing hides them.
 #Preview("iOS Editor - Focus Mode") {
     @Previewable @State var document = SwashSampleDocument.standard
     let defaults: UserDefaults = {

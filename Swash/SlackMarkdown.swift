@@ -607,39 +607,38 @@ extension FormatCommandEdits {
         let clampedLocation = min(max(0, selection.location), ns.length)
         let clampedLength = min(max(0, selection.length), ns.length - clampedLocation)
         let clamped = NSRange(location: clampedLocation, length: clampedLength)
-        var active: Set<FormatCommand> = []
-        let inCodeBlock = formatting.codeBlock(containing: clamped) != nil
-        if inCodeBlock {
-            active.insert(.codeBlock)
-        }
-        if formatting.isActive(.strong, selection: clamped) { active.insert(.bold) }
-        if formatting.isActive(.emphasis, selection: clamped) { active.insert(.italic) }
-        if formatting.isActive(.strikethrough, selection: clamped) { active.insert(.strikethrough) }
-        if formatting.isActive(.code, selection: clamped) || formatting.codeSpan(containing: clamped) != nil {
-            active.insert(.code)
-        }
-        if !inCodeBlock, clamped.length == 0 {
-            let loc = clamped.location
-            func isBetweenEmptyPair(_ delim: String) -> Bool {
-                let len = (delim as NSString).length
-                let ch = (delim as NSString).character(at: 0)
-                guard loc >= len, loc + len <= ns.length else { return false }
-                guard ns.substring(with: NSRange(location: loc - len, length: len)) == delim,
-                      ns.substring(with: NSRange(location: loc, length: len)) == delim else { return false }
-                let beforeOK = loc - len == 0 || ns.character(at: loc - len - 1) != ch
-                let afterOK = loc + len == ns.length || ns.character(at: loc + len) != ch
-                return beforeOK && afterOK
+        var active: Set<FormatCommand>
+        if flavor == .slack {
+            active = []
+            let inCodeBlock = formatting.codeBlock(containing: clamped) != nil
+            if formatting.isActive(.strong, selection: clamped) { active.insert(.bold) }
+            if formatting.isActive(.emphasis, selection: clamped) { active.insert(.italic) }
+            if formatting.isActive(.strikethrough, selection: clamped) { active.insert(.strikethrough) }
+            if formatting.isActive(.code, selection: clamped) || formatting.codeSpan(containing: clamped) != nil {
+                active.insert(.code)
             }
-            if isBetweenEmptyPair("`") { active.insert(.code) }
-            if flavor == .slack {
+            if !inCodeBlock, clamped.length == 0 {
+                let loc = clamped.location
+                func isBetweenEmptyPair(_ delim: String) -> Bool {
+                    let len = (delim as NSString).length
+                    let ch = (delim as NSString).character(at: 0)
+                    guard loc >= len, loc + len <= ns.length else { return false }
+                    guard ns.substring(with: NSRange(location: loc - len, length: len)) == delim,
+                          ns.substring(with: NSRange(location: loc, length: len)) == delim else { return false }
+                    let beforeOK = loc - len == 0 || ns.character(at: loc - len - 1) != ch
+                    let afterOK = loc + len == ns.length || ns.character(at: loc + len) != ch
+                    return beforeOK && afterOK
+                }
+                if isBetweenEmptyPair("`") { active.insert(.code) }
                 if isBetweenEmptyPair("*") { active.insert(.bold) }
                 if isBetweenEmptyPair("_") { active.insert(.italic) }
                 if isBetweenEmptyPair("~") { active.insert(.strikethrough) }
-            } else {
-                if isBetweenEmptyPair("**") || isBetweenEmptyPair("__") { active.insert(.bold) }
-                if isBetweenEmptyPair("*") || isBetweenEmptyPair("_") { active.insert(.italic) }
-                if isBetweenEmptyPair("~~") { active.insert(.strikethrough) }
             }
+        } else {
+            active = FormatCommandEdits.activeFormats(at: clamped, in: formatting)
+        }
+        if formatting.codeBlock(containing: clamped) != nil {
+            active.insert(.codeBlock)
         }
         if formatting.link(at: clamped) != nil { active.insert(.link) }
         if formatting.isQuoted(selection: clamped) { active.insert(.quote) }
@@ -656,7 +655,7 @@ extension FormatCommandEdits {
     }
 }
 
-extension FormatCommand: @retroactive Hashable, @retroactive RawRepresentable {
+extension FormatCommand: @retroactive RawRepresentable {
     nonisolated public var rawValue: String {
         switch self {
         case .bold: return "format.bold"

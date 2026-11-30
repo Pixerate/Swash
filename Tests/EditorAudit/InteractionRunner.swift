@@ -881,6 +881,106 @@ struct InteractionRunner {
              let learnedFormatting = WritingPartnerStats.load().weight(.formatSpacing) < 1
              log("writing-partner-format-learns", "", "spacing weight lowered=\(learnedFormatting)", expect: "spacing weight lowered=true")
 
+             // Paste continuation (SWA-84): pasting onto list items tidies immediately without
+             // leaving the block, preserves caret before renumbered items, supports two-step undo,
+             // records on the Copyedit layer, shifts existing layer edits, and no-ops when off/paused.
+             do {
+                 let pb = NSPasteboard.general
+                 let savedTypes = pb.types ?? []
+                 var savedData: [(NSPasteboard.PasteboardType, Data)] = []
+                 for t in savedTypes {
+                     if let d = pb.data(forType: t) { savedData.append((t, d)) }
+                 }
+                 defer {
+                     pb.clearContents()
+                     for (t, d) in savedData { pb.setData(d, forType: t) }
+                 }
+
+                 for styled in [true, false] {
+                     let mode = styled ? "styled" : "source"
+                     defaults.removeObject(forKey: WritingPartnerDefaults.stats)
+                     defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+
+                     // 1. Multi-line plain-text paste into middle of ordered list
+                     let orderedInit = "1. First\n2. \n3. Fourth"
+                     let bOrd = TextBox(orderedInit); let tvOrd = makeEditor(bOrd, styled: styled)
+                     let coordOrd = tvOrd.delegate as! SwashTextView.Coordinator
+                     caretAfter("2. ", in: tvOrd)
+                     pb.clearContents(); pb.setString("Second\nThird", forType: .string)
+                     tvOrd.pasteAsPlainText(nil)
+                     waitForPartner(tvOrd)
+                     let caretAfterPaste = coordOrd.rawRange(forStorage: tvOrd.selectedRange(), in: tvOrd).location
+                     let expectedAfterThird = ("1. First\n2. Second\n3. Third" as NSString).length
+                     log("writing-partner-paste-ordered-\(mode)", orderedInit,
+                         "text=\(bOrd.text) caret=\(caretAfterPaste) expected=\(expectedAfterThird) undo=\(tvOrd.undoManager?.undoActionName ?? "")",
+                         expect: "text=1. First\n2. Second\n3. Third\n4. Fourth caret=\(expectedAfterThird) expected=\(expectedAfterThird) undo=Formatting")
+
+                     // First ⌘Z reverts Formatting back to literal paste; second ⌘Z reverts Paste
+                     tvOrd.undoManager?.undo(); pump(0.3)
+                     log("writing-partner-paste-undo-format-\(mode)", "⌘Z once",
+                         "text=\(bOrd.text) learned=\(WritingPartnerStats.load().weight(.formatLists) < 1)",
+                         expect: "text=1. First\n2. Second\nThird\n3. Fourth learned=true")
+                     tvOrd.undoManager?.undo(); pump(0.3)
+                     log("writing-partner-paste-undo-paste-\(mode)", "⌘Z twice", bOrd.text, expect: orderedInit)
+
+                     // 2. Copyedit layer revert on paste continuation
+                     defaults.removeObject(forKey: WritingPartnerDefaults.stats)
+                     let bBullet = TextBox("- "); let tvBullet = makeEditor(bBullet, styled: styled)
+                     let coordBullet = tvBullet.delegate as! SwashTextView.Coordinator
+                     caretAfter("- ", in: tvBullet)
+                     pb.clearContents(); pb.setString("one\ntwo", forType: .string)
+                     tvBullet.paste(nil)
+                     waitForPartner(tvBullet)
+                     let pasteLayerIds = Set(coordBullet.writingPartner.layerEdits(in: tvBullet, coordinator: coordBullet).map(\.id))
+                     let revertedPaste = coordBullet.writingPartner.revertEdits(pasteLayerIds, in: tvBullet, coordinator: coordBullet)
+                     pump(0.1)
+                     log("writing-partner-paste-layer-\(mode)", "- | + one\\ntwo",
+                         "reverted=\(revertedPaste) text=\(bBullet.text)",
+                         expect: "reverted=1 text=- one\ntwo")
+                 }
+
+                 // 3. Rich HTML list + .swashMarkdown paste in Edit Text + shifting existing layer edits
+                 defaults.removeObject(forKey: WritingPartnerDefaults.stats)
+                 let bRich = TextBox("- "); let tvRich = makeEditor(bRich, styled: true)
+                 caretAfter("- ", in: tvRich)
+                 pb.clearContents()
+                 pb.setString("<ul><li>one</li><li>two</li></ul>", forType: .html)
+                 pb.setString("one\ntwo", forType: .string)
+                 tvRich.paste(nil)
+                 waitForPartner(tvRich)
+                 log("writing-partner-paste-html-list", "- | + HTML <ul>", bRich.text, expect: "- one\n- two")
+
+                 let bShift = TextBox(""); let tvShift = makeEditor(bShift, styled: true)
+                 let coordShift = tvShift.delegate as! SwashTextView.Coordinator
+                 typeEach("dont \n\n- ", into: tvShift)
+                 pb.clearContents()
+                 pb.setString("**bold** item", forType: NSPasteboard.PasteboardType("com.pixerate.swash.markdown"))
+                 pb.setString("bold item", forType: .string)
+                 tvShift.paste(nil)
+                 waitForPartner(tvShift)
+                 let shiftedLayers = coordShift.writingPartner.layerEdits(in: tvShift, coordinator: coordShift)
+                 log("writing-partner-paste-swash-markdown-shifts-layers", "dont \\n\\n- | + **bold** item",
+                     "text=\(bShift.text) layer0=\(shiftedLayers.first?.original ?? "")->\(shiftedLayers.first?.replacement ?? "")",
+                     expect: "text=Don't \n\n- **bold** item layer0=dont->Don't")
+
+                 // 4. Off and paused leave paste untouched
+                 defaults.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
+                 let bOff = TextBox("- "); let tvOffPaste = makeEditor(bOff, styled: true)
+                 caretAfter("- ", in: tvOffPaste)
+                 pb.clearContents(); pb.setString("alpha\nbeta", forType: .string)
+                 tvOffPaste.paste(nil); waitForPartner(tvOffPaste)
+                 log("writing-partner-paste-off", "- | + alpha\\nbeta", bOff.text, expect: "- alpha\nbeta")
+
+                 defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+                 let bPaused = TextBox("- "); let tvPaused = makeEditor(bPaused, styled: false)
+                 let coordPaused = tvPaused.delegate as! SwashTextView.Coordinator
+                 coordPaused.writingPartner.setPaused(true, in: tvPaused)
+                 caretAfter("- ", in: tvPaused)
+                 pb.clearContents(); pb.setString("alpha\nbeta", forType: .string)
+                 tvPaused.paste(nil); waitForPartner(tvPaused)
+                 log("writing-partner-paste-paused", "- | + alpha\\nbeta", bPaused.text, expect: "- alpha\nbeta")
+             }
+
              // Edit layers (#229): the partner's fixes are kept apart from the person's typing this
              // session, and reverting the Copyedit layer leaves what was typed since alone
              defaults.set(false, forKey: WritingPartnerDefaults.spelling)
@@ -914,7 +1014,7 @@ struct InteractionRunner {
                  let slack = TextBox(""); let tvSlack = makeEditor(slack, styled: styled, flavor: .slack)
                  typeEach("ok lol <@U123> <#C456|dont> <!here> :thumbsup: <https://x.y|dont i> *dont* _i dont_ ~cant~ i tried but it failed\n", into: tvSlack)
                  log("writing-partner-slack-\(mode)", "", slack.text,
-                     expect: "ok lol <@U123> <#C456|dont> <!here> :thumbsup: <https://x.y|dont i> *dont* _i dont_ ~cant~ I tried but it failed\n")
+                     expect: "ok lol <@U123> <#C456|dont> <!here> :thumbsup: <https://x.y|dont i> *don't* _I don't_ ~can't~ I tried but it failed\n")
              }
              // Undoing capital I twice in Slack stops it in Chat without stopping it in prose documents
              defaults.removeObject(forKey: WritingPartnerDefaults.stats)
@@ -1171,6 +1271,43 @@ struct InteractionRunner {
                  coord.writingPartner.setBandleaderForTesting(nil)
                  coord2.writingPartner.setBandleaderForTesting(nil)
                  coord3.writingPartner.setBandleaderForTesting(nil)
+             }
+
+             // Pre-warm LanguageModelSession on key-window attach & activation (SWA-43)
+             do {
+                 defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+                 WritingPartnerDefaults.setIntroShown(true, defaults)
+
+                 let prewarmStub = StubWritingBandleader { _ in nil }
+                 WritingBandleaderFactory.overrideBandleader = prewarmStub
+                 let box = TextBox("Hello world.")
+                 let tv = makeEditor(box, styled: true)
+                 let coord = tv.delegate as! SwashTextView.Coordinator
+                 coord.writingPartner.prewarmBandleaderIfNeeded(in: tv, coordinator: coord)
+                 let countOnAttach = prewarmStub.prewarmCount
+                 // Switching documents resets the session and pre-warms again
+                 coord.writingPartner.documentDidChange()
+                 coord.writingPartner.prewarmBandleaderIfNeeded(in: tv, coordinator: coord)
+                 let countAfterDocChange = prewarmStub.prewarmCount
+
+                 // When mode is .off or paused, prewarm stays silent
+                 defaults.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
+                 let offStub = StubWritingBandleader { _ in nil }
+                 WritingBandleaderFactory.overrideBandleader = offStub
+                 coord.writingPartner.resetBandleaderSession()
+                 coord.writingPartner.prewarmBandleaderIfNeeded(in: tv, coordinator: coord)
+                 let countWhenOff = offStub.prewarmCount
+
+                 defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+                 coord.writingPartner.setPaused(true)
+                 coord.writingPartner.prewarmBandleaderIfNeeded(in: tv, coordinator: coord)
+                 let countWhenPaused = offStub.prewarmCount
+
+                 WritingBandleaderFactory.overrideBandleader = nil
+                 coord.writingPartner.setPaused(false)
+                 log("writing-partner-prewarm", "attach + docChange + mode/.off/paused",
+                     "attach=\(countOnAttach) docChange=\(countAfterDocChange) off=\(countWhenOff) paused=\(countWhenPaused)",
+                     expect: "attach=1 docChange=2 off=0 paused=0")
              }
 
              // Broken & split list items (SWA-83):
