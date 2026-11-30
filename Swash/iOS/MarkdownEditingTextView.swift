@@ -517,7 +517,11 @@ class MarkdownEditingTextView: UITextView {
         indent.wantsPriorityOverSystemBehavior = true
         outdent.wantsPriorityOverSystemBehavior = true
         var commands = (super.keyCommands ?? []) + [indent, outdent]
-        if let partner = writingPartner, partner.hasActiveIntroduction || partner.hasActiveUndoReminder
+        if isShowingInsertPanel {
+            let escape = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(handleInsertPanelEscape))
+            escape.wantsPriorityOverSystemBehavior = true
+            commands.append(escape)
+        } else if let partner = writingPartner, partner.hasActiveIntroduction || partner.hasActiveUndoReminder
             || partner.hasActiveSuggestion || !partner.suggestions.isEmpty {
             let escape = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(dismissPartner))
             escape.wantsPriorityOverSystemBehavior = true
@@ -528,7 +532,23 @@ class MarkdownEditingTextView: UITextView {
             accept.discoverabilityTitle = "Accept Suggestion"
             commands.append(accept)
         }
-        return commands + findKeyCommands
+        return commands + findKeyCommands + insertKeyCommands
+    }
+
+    private var insertKeyCommands: [UIKeyCommand] {
+        guard isEditable, offersInsertPanel else { return [] }
+        let insert = UIKeyCommand(title: "Insert", action: #selector(handleInsertPanelKeyCommand), input: "/", modifierFlags: .command)
+        insert.wantsPriorityOverSystemBehavior = true
+        return [insert]
+    }
+
+    @objc func handleInsertPanelKeyCommand() {
+        guard isEditable, offersInsertPanel else { return }
+        toggleInsertPanel()
+    }
+
+    @objc func handleInsertPanelEscape() {
+        dismissInsertPanel(restoreFocus: true)
     }
 
     // MARK: Find and replace (#271)

@@ -1744,6 +1744,55 @@ final class StyledTextViewTests: XCTestCase {
         XCTAssertNil(textView.inputView)
     }
 
+    // MARK: - Hardware Keyboard Shortcut for Insert Panel (SWA-123)
+
+    func testCommandSlashKeyCommandTogglesAndEscapeDismissesInsertPanel() throws {
+        let e = try editor("# Test")
+        let textView = e.textView
+
+        let commands = try XCTUnwrap(textView.keyCommands)
+        let insertCommand = try XCTUnwrap(commands.first { $0.input == "/" && $0.modifierFlags == .command })
+        XCTAssertEqual(insertCommand.title, "Insert")
+        XCTAssertTrue(insertCommand.wantsPriorityOverSystemBehavior)
+        XCTAssertFalse(commands.contains { $0.input == UIKeyCommand.inputEscape && $0.modifierFlags.isEmpty })
+
+        // Command-/ presents the Insert panel
+        e.keyCommand("/", modifiers: .command)
+        XCTAssertTrue(textView.isShowingInsertPanel)
+        XCTAssertTrue(textView.inputView is InsertPanelInputView)
+
+        // Escape is registered while the Insert panel is showing and dismisses it
+        let openCommands = try XCTUnwrap(textView.keyCommands)
+        XCTAssertTrue(openCommands.contains { $0.input == UIKeyCommand.inputEscape && $0.modifierFlags.isEmpty })
+        e.keyCommand(UIKeyCommand.inputEscape)
+        XCTAssertFalse(textView.isShowingInsertPanel)
+        XCTAssertNil(textView.inputView)
+        XCTAssertTrue(textView.isFirstResponder)
+
+        // Command-/ opens and then toggles the Insert panel back off
+        e.keyCommand("/", modifiers: .command)
+        XCTAssertTrue(textView.isShowingInsertPanel)
+        e.keyCommand("/", modifiers: .command)
+        XCTAssertFalse(textView.isShowingInsertPanel)
+        XCTAssertNil(textView.inputView)
+    }
+
+    func testCommandSlashInsertShortcutUnavailableWhenReadOnlyOrSlack() throws {
+        let e = try editor("# Test")
+        let textView = e.textView
+
+        textView.flavor = .slack
+        XCTAssertFalse((textView.keyCommands ?? []).contains { $0.input == "/" && $0.modifierFlags == .command })
+        textView.handleInsertPanelKeyCommand()
+        XCTAssertFalse(textView.isShowingInsertPanel)
+
+        textView.flavor = .github
+        textView.isEditable = false
+        XCTAssertFalse((textView.keyCommands ?? []).contains { $0.input == "/" && $0.modifierFlags == .command })
+        textView.handleInsertPanelKeyCommand()
+        XCTAssertFalse(textView.isShowingInsertPanel)
+    }
+
     // MARK: - Active formats and keyboard bar list/format state (SWA-67 / #189)
 
     func testActiveFormatsDetectsListsHeadingsInlineFormatsAndFlavors() throws {
