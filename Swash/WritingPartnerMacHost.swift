@@ -151,6 +151,11 @@ extension WritingPartnerSession {
         willType(string, inRaw: coordinator.rawRange(forStorage: range, in: textView), host: host)
     }
 
+    func willTypeRaw(_ string: String?, inRaw raw: NSRange, textView: NSTextView, coordinator: SwashTextView.Coordinator) {
+        guard let host = host(textView, coordinator) else { return }
+        willType(string, inRaw: raw, host: host)
+    }
+
     func didChange(in textView: NSTextView, coordinator: SwashTextView.Coordinator) {
         if let host = host(textView, coordinator) { didChange(in: host) }
     }

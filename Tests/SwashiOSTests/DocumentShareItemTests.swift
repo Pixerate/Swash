@@ -242,19 +242,39 @@ final class DocumentShareItemTests: XCTestCase {
         let source = DocumentExporter.Source(text: markdown, flavor: .commonMark, fileURL: fileURL, title: "NotesDoc")
         let html = DocumentExporter.clipboardHTML(for: source)
 
+        // Notes gets the rendered HTML, not the Markdown source
+        XCTAssertTrue(html.contains("Meeting Notes"))
+        XCTAssertTrue(html.contains("<strong>First</strong>"), "bold is rendered")
+        XCTAssertTrue(html.contains("<em>Second</em>"), "italic is rendered")
+        XCTAssertFalse(html.contains("**First**"), "Markdown markers are rendered, not literal text")
+
         let shareSource = DocumentShareItemSource(title: "NotesDoc", text: markdown, html: html, fileURL: fileURL)
+        // Not UIKit's HTML import: it runs WebKit on the main thread, which can stall for minutes on a
+        // loaded CI simulator. What Notes receives is whatever the converter makes of that HTML.
+        var converted: String?
+        let richText = NSAttributedString(string: "Meeting Notes\nAction items:\nFirst item\nSecond item")
+        shareSource.attributedStringFromHTML = { input in
+            converted = input
+            return richText
+        }
         let dummyVC = UIActivityViewController(activityItems: [shareSource], applicationActivities: nil)
 
         let notesActivity = UIActivity.ActivityType("com.apple.mobilenotes.SharingExtension")
         let notesItem = shareSource.activityViewController(dummyVC, itemForActivityType: notesActivity)
-
-        let attributed = try XCTUnwrap(notesItem as? NSAttributedString, "Notes receives an attributed string from HTML")
-        XCTAssertTrue(attributed.string.contains("Meeting Notes"))
-        XCTAssertTrue(attributed.string.contains("First item"))
-        XCTAssertFalse(attributed.string.contains("**First**"), "Markdown markers are rendered, not literal text")
+        XCTAssertEqual(converted, html, "Notes' rich text is made from the document's HTML")
+        XCTAssertTrue((notesItem as? NSAttributedString) === richText, "Notes receives the attributed string")
 
         let notesType = shareSource.activityViewController(dummyVC, dataTypeIdentifierForActivityType: notesActivity)
         XCTAssertEqual(notesType, UTType.html.identifier)
+    }
+
+    func testAppleNotesFallsBackToPlainTextWhenHTMLCantBeImported() throws {
+        let markdown = "# Meeting Notes\n\n- **First** item"
+        let shareSource = DocumentShareItemSource(title: "NotesDoc", text: markdown, html: "<h1>Meeting Notes</h1>", fileURL: nil)
+        shareSource.attributedStringFromHTML = { _ in nil }
+        let dummyVC = UIActivityViewController(activityItems: [shareSource], applicationActivities: nil)
+        let notesItem = shareSource.activityViewController(dummyVC, itemForActivityType: UIActivity.ActivityType("com.apple.mobilenotes.SharingExtension"))
+        XCTAssertEqual(notesItem as? String, markdown, "the document's text when the HTML import gives nothing")
     }
 
     func testMailAndMessagesReceivePlainTextWithSubject() throws {

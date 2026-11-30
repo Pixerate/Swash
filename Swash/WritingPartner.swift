@@ -778,6 +778,8 @@ nonisolated struct PartnerEdit: Equatable, Sendable {
     /// Which of the session's edit layers it belongs to once made (#229): Ghostwrite for prose the
     /// bandleader rewrote in place, Copyedit for everything else.
     var layer: PartnerEditLayer = .copyedit
+    /// Optional explicit raw-Markdown caret offset after committing a coalesced multi-span edit.
+    var caretAfter: Int? = nil
 }
 
 /// Where one of the voice's edits landed in the fixed text, and what it did.
