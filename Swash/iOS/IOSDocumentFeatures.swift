@@ -44,10 +44,12 @@ struct IOSTypographySettings: DynamicProperty {
         return typography
     }
 
-    /// Focus mode, typewriter scrolling and readable column for the styled editor.
-    func writingOptions(distractionFree: Bool = false) -> WritingOptions {
+    /// Focus mode, typewriter scrolling and readable column for the styled editor. Focus and
+    /// typewriter apply only while the document is being written.
+    func writingOptions(activity: DocumentActivity, distractionFree: Bool = false) -> WritingOptions {
         let scaled = self.scaled
         return WritingOptions(
+            activity: activity,
             focus: focusMode ? focusUnit : nil,
             typewriter: typewriterScrolling,
             readableColumn: distractionFree || lineWidth == .readable,
@@ -1059,6 +1061,9 @@ struct IOSDocumentToolbar: ToolbarContent {
     var source: (() -> DocumentExporter.Source)? = nil
     let editor: IOSEditorController
     let regularWidth: Bool
+    /// Whether the document is being written: the Writing menu is disabled while it's read,
+    /// still showing what writing will start with.
+    var isWriting = true
     var distractionFree: Binding<Bool>? = nil
     /// Pauses the writing partner for this document (#109).
     var partnerPaused: Binding<Bool>? = nil
@@ -1069,7 +1074,7 @@ struct IOSDocumentToolbar: ToolbarContent {
     @AppStorage(WritingDefaults.typewriterScrolling) private var typewriterScrolling = false
 
     var body: some ToolbarContent {
-        if !regularWidth && !focusMode {
+        if !regularWidth {
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     model.showOutlineSheet(text: text, editor: editor)
@@ -1078,8 +1083,6 @@ struct IOSDocumentToolbar: ToolbarContent {
                 }
                 .accessibilityHint("Shows the list of headings")
             }
-        }
-        if !regularWidth && !focusMode {
             ToolbarItem(placement: .secondaryAction) {
                 Button {
                     model.showInfo(text: text, editor: editor)
@@ -1089,21 +1092,19 @@ struct IOSDocumentToolbar: ToolbarContent {
             }
             .overflowPriority(.low)
         }
-        if !focusMode {
-            // The only way into find without a hardware keyboard (#271)
-            ToolbarItem(placement: .secondaryAction) {
-                Button("Find", systemImage: "magnifyingglass") {
-                    editor.presentFind(showingReplace: false)
-                }
+        // The only way into find without a hardware keyboard (#271)
+        ToolbarItem(placement: .secondaryAction) {
+            Button("Find", systemImage: "magnifyingglass") {
+                editor.presentFind(showingReplace: false)
             }
-            .overflowPriority(.low)
-            ToolbarItem(placement: .secondaryAction) {
-                Button("Find and Replace", systemImage: "text.magnifyingglass") {
-                    editor.presentFind(showingReplace: true)
-                }
-            }
-            .overflowPriority(.low)
         }
+        .overflowPriority(.low)
+        ToolbarItem(placement: .secondaryAction) {
+            Button("Find and Replace", systemImage: "text.magnifyingglass") {
+                editor.presentFind(showingReplace: true)
+            }
+        }
+        .overflowPriority(.low)
         ToolbarItem(placement: .secondaryAction) {
             Menu {
                 Toggle("Focus Mode", systemImage: "viewfinder", isOn: Binding(
@@ -1142,6 +1143,7 @@ struct IOSDocumentToolbar: ToolbarContent {
             } label: {
                 Label("Writing", systemImage: "viewfinder")
             }
+            .disabled(!isWriting)
         }
         .overflowPriority(.low)
     }
