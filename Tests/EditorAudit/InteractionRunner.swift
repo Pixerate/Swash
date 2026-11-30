@@ -1294,6 +1294,74 @@ struct InteractionRunner {
                  coord3.writingPartner.setBandleaderForTesting(nil)
              }
 
+             // Unmatched quotes & brackets (#267): local pause check marks the opening delimiter
+             // without modifying text (even with no bandleader and in Ghostwrite), offers the close
+             // at sentence end on review/Tab, clears on manual close or continuation paragraph, and
+             // respects Suggestions off.
+             do {
+                 defaults.removeObject(forKey: WritingPartnerDefaults.stats)
+                 defaults.removeObject(forKey: WritingPartnerDefaults.suggestions)
+                 defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+                 let initial = "He said \"I'll be there."
+                 let box = TextBox(initial)
+                 let tv = makeEditor(box, styled: true)
+                 let coord = tv.delegate as! SwashTextView.Coordinator
+                 caretAfter(initial, in: tv)
+                 coord.writingPartner.setBandleaderForTesting(nil)
+                 coord.writingPartner.triggerPauseCheckForTesting(in: tv, coordinator: coord)
+                 waitForPartner(tv)
+                 let markLocs = coord.writingPartner.marks.map { "\($0.range.location):\($0.closingMark ?? "")" }.joined(separator: ",")
+                 log("writing-partner-unmatched-mark-pause", initial,
+                     "text=\(box.text) marks=\(markLocs) offered=\(coord.writingPartner.suggestions.count)",
+                     expect: "text=\(initial) marks=8:\" offered=0")
+
+                 // Review + Tab inserts closing quote at sentence end as one Suggestion undo step
+                 _ = coord.writingPartner.reviewMarks(in: tv, coordinator: coord)
+                 tv.doCommand(by: #selector(NSResponder.insertTab(_:)))
+                 waitForPartner(tv)
+                 log("writing-partner-unmatched-mark-accept", "⌥⌘' then Tab",
+                     "text=\(box.text) marks=\(coord.writingPartner.marks.count)",
+                     expect: "text=He said \"I'll be there.\" marks=0")
+                 tv.undoManager?.undo(); pump(0.3); waitForPartner(tv)
+                 log("writing-partner-unmatched-mark-undo", "⌘Z", box.text, expect: initial)
+
+                 // Manual close clears mark immediately
+                 let box2 = TextBox(initial)
+                 let tv2 = makeEditor(box2, styled: false)
+                 let coord2 = tv2.delegate as! SwashTextView.Coordinator
+                 caretAfter(initial, in: tv2)
+                 coord2.writingPartner.triggerPauseCheckForTesting(in: tv2, coordinator: coord2)
+                 waitForPartner(tv2)
+                 tv2.insertText("\"", replacementRange: tv2.selectedRange()); pump(0.1)
+                 log("writing-partner-unmatched-mark-manual-close", "type \"",
+                     "text=\(box2.text) marks=\(coord2.writingPartner.marks.count)",
+                     expect: "text=He said \"I'll be there.\" marks=0")
+
+                 // Multi-paragraph continuation clears prior paragraph's mark
+                 let multiInit = "\"Para 1.\n\n\"Para 2."
+                 let box3 = TextBox(multiInit)
+                 let tv3 = makeEditor(box3, styled: false)
+                 let coord3 = tv3.delegate as! SwashTextView.Coordinator
+                 caretAfter(multiInit, in: tv3)
+                 coord3.writingPartner.triggerPauseCheckForTesting(in: tv3, coordinator: coord3)
+                 waitForPartner(tv3)
+                 let multiMarks = coord3.writingPartner.marks.map(\.range.location)
+                 log("writing-partner-unmatched-mark-multiparagraph", multiInit,
+                     "marks=\(multiMarks)", expect: "marks=[10]")
+
+                 // Suggestions off suppresses unmatched marks
+                 defaults.set(false, forKey: WritingPartnerDefaults.suggestions)
+                 let box4 = TextBox(initial)
+                 let tv4 = makeEditor(box4, styled: false)
+                 let coord4 = tv4.delegate as! SwashTextView.Coordinator
+                 caretAfter(initial, in: tv4)
+                 coord4.writingPartner.triggerPauseCheckForTesting(in: tv4, coordinator: coord4)
+                 waitForPartner(tv4)
+                 log("writing-partner-unmatched-mark-suggestions-off", "Suggestions off",
+                     "marks=\(coord4.writingPartner.marks.count)", expect: "marks=0")
+                 defaults.removeObject(forKey: WritingPartnerDefaults.suggestions)
+             }
+
              // Pre-warm LanguageModelSession on key-window attach & activation (SWA-43)
              do {
                  defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)

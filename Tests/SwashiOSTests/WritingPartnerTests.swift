@@ -635,6 +635,45 @@ final class WritingPartnerTests: XCTestCase {
         session.prewarmBandleaderIfNeeded(in: host)
         XCTAssertEqual(stub.prewarmCount, 4)
     }
+
+    // MARK: Unmatched Quotes & Brackets (#267)
+
+    func testUnmatchedQuoteMarksOpenerAndAcceptsAtSentenceEnd() throws {
+        let initial = "He said \"I'll be there."
+        let harness = try editor(initial)
+        let host = try XCTUnwrap(harness.coordinator.partnerHost)
+        let partner = harness.coordinator.writingPartner
+        partner.setBandleaderForTesting(nil)
+        harness.caret(after: initial)
+
+        partner.triggerPauseCheckForTesting(in: host)
+        waitForPartner(harness)
+
+        XCTAssertEqual(harness.text, initial, "Never auto-edits on pause")
+        XCTAssertEqual(partner.marks.count, 1)
+        XCTAssertEqual(partner.marks.first?.range, NSRange(location: 8, length: 1))
+        XCTAssertEqual(partner.marks.first?.closingMark, "\"")
+
+        XCTAssertTrue(partner.reviewMarks(in: host))
+        XCTAssertTrue(harness.textView.acceptPartnerSuggestionAtCaret())
+        waitForPartner(harness)
+        XCTAssertEqual(harness.text, "He said \"I'll be there.\"")
+        XCTAssertTrue(partner.marks.isEmpty)
+    }
+
+    func testMultiParagraphQuotationClearsPriorParagraphMark() throws {
+        let initial = "\"Para 1.\n\n\"Para 2."
+        let harness = try editor(initial)
+        let host = try XCTUnwrap(harness.coordinator.partnerHost)
+        let partner = harness.coordinator.writingPartner
+        partner.setBandleaderForTesting(nil)
+        harness.caret(after: initial)
+
+        partner.triggerPauseCheckForTesting(in: host)
+        waitForPartner(harness)
+
+        XCTAssertEqual(partner.marks.map(\.range.location), [10])
+    }
 }
 
 /// Hosts `SourceTextView` in a `UIWindow` for Writing Partner coordinator tests.
