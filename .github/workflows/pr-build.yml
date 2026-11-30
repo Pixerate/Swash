@@ -1,11 +1,18 @@
 name: PR Build
 
 # Builds the app with the same runner and Xcode as the release workflow, so code that only
-# compiles with a newer local SDK is caught before it reaches main.
+# compiles with a newer local SDK is caught before it reaches main. The App Store variants are
+# built on main by app-store-build.yml instead, which saves each PR job 16-20 minutes (GOTCHAS #133).
 on:
   pull_request:
     branches:
       - main
+    # Docs and changesets don't change the app: skip the macOS builds, which share a small
+    # concurrency limit with every other PR
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'site/**'
 
 concurrency:
   group: pr-build-${{ github.event.pull_request.number }}
@@ -40,17 +47,6 @@ jobs:
             -configuration Release \
             -derivedDataPath build \
             CODE_SIGN_IDENTITY="-"
-
-      - name: Build Mac App Store (Release-AppStore, ad-hoc signed)
-        run: |
-          xcodebuild -scheme "Swash (App Store)" \
-            -destination 'generic/platform=macOS' \
-            -configuration Release-AppStore \
-            -derivedDataPath build-appstore \
-            CODE_SIGN_IDENTITY="-"
-
-      - name: Verify Mac App Store build (Sparkle isolation)
-        run: scripts/verify_app_store_build.sh build-appstore/Build/Products/Release-AppStore/Swash.app
 
       - name: Math and Mermaid rendering tests
         run: scripts/run_rich_render_tests.sh
@@ -113,14 +109,6 @@ jobs:
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO
 
-      - name: Build iOS App Store (Release-AppStore, iOS Simulator, unsigned)
-        run: |
-          xcodebuild -scheme "Swash (App Store)" \
-            -destination 'generic/platform=iOS Simulator' \
-            -configuration Release-AppStore \
-            -derivedDataPath build-appstore-ios \
-            CODE_SIGNING_ALLOWED=NO
-
       # The Edit Text editor tests (Tests/SwashiOSTests), hosted by the app on an iPhone simulator
       - name: iOS editor tests (Simulator)
         run: |
@@ -131,12 +119,23 @@ jobs:
           print(next(d["udid"] for r in ios for d in runtimes[r] if d["name"].startswith("iPhone")))
           ')
           echo "Testing on $(xcrun simctl list devices | grep "$DEVICE_ID")"
+          # PreviewSnapshotTests also writes its SwiftUI preview screenshots here, for review
+          mkdir -p build-tests/previews
+          TEST_RUNNER_SWASH_PREVIEW_EXPORT_DIR="$PWD/build-tests/previews" \
           xcodebuild test -scheme Swash \
             -destination "platform=iOS Simulator,id=$DEVICE_ID" \
             -configuration Debug \
             -derivedDataPath build-tests \
             -resultBundlePath build-tests/SwashiOSTests.xcresult \
             CODE_SIGNING_ALLOWED=NO
+
+      - name: Upload iOS preview screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-preview-screenshots
+          path: build-tests/previews
+          if-no-files-found: ignore
 
       - name: Upload iOS test results
         if: failure()

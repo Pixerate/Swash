@@ -9,7 +9,8 @@ on:
 jobs:
   check-changeset:
     name: Validate Changeset & Lint
-    runs-on: macos-latest
+    # Node only (lint-swift.mjs reads files): keep it off the macOS runners the builds wait for
+    runs-on: ubuntu-latest
     if: "github.actor != 'dependabot[bot]'"
     steps:
       - name: Checkout Code

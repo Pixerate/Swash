@@ -290,6 +290,109 @@ func runFormattingTests() {
         check(result == timeline.expected, "typing \(timeline.typed.debugDescription) gave \(result.debugDescription), expected \(timeline.expected.debugDescription)")
     }
 
+    // MARK: Paste continuation (SWA-84)
+    func expectPaste(
+        _ template: String,
+        pasting pasted: String,
+        _ expected: String,
+        expectedRules: [PunctuationRule]? = nil,
+        flavor: MarkdownFlavor = .github,
+        isActive: (PunctuationRule) -> Bool = { _ in true },
+        line: Int = #line
+    ) {
+        let caretToken = template.contains("‸") ? "‸" : "|"
+        let markerRange = (template as NSString).range(of: caretToken)
+        guard markerRange.location != NSNotFound else {
+            failures += 1
+            print("FAIL (line \(line)): missing '|' caret marker in \(template.debugDescription)")
+            return
+        }
+        let rawBefore = (template as NSString).replacingCharacters(in: markerRange, with: "")
+        let rawAfterPaste = (rawBefore as NSString).replacingCharacters(
+            in: NSRange(location: markerRange.location, length: 0),
+            with: pasted
+        )
+        let pastedRange = NSRange(location: markerRange.location, length: (pasted as NSString).length)
+        let document = MarkdownDocument.parse(rawAfterPaste, flavor: flavor)
+        let edits = FormattingVoice.pasteEdits(
+            text: rawAfterPaste,
+            document: document,
+            flavor: flavor,
+            pastedRange: pastedRange,
+            isActive: isActive
+        )
+        let actual = FormattingVoice.apply(edits, to: rawAfterPaste)
+        if actual == expected {
+            passes += 1
+        } else {
+            failures += 1
+            print("FAIL (line \(line)): pasting \(pasted.debugDescription) into \(template.debugDescription)\n  got      \(actual.debugDescription)\n  expected \(expected.debugDescription)")
+        }
+        if let expectedRules {
+            let actualRules = Array(Set(edits.flatMap(\.rules))).sorted { $0.rawValue < $1.rawValue }
+            let wantedRules = expectedRules.sorted { $0.rawValue < $1.rawValue }
+            if actualRules == wantedRules {
+                passes += 1
+            } else {
+                failures += 1
+                print("FAIL (line \(line)): rules \(actualRules) != expected \(wantedRules)")
+            }
+        }
+    }
+
+    // Duplicate & Unicode bullet cleanup
+    expectPaste("- |", pasting: "- buy milk", "- buy milk", expectedRules: [.formatLists])
+    expectPaste("  * |", pasting: "- item", "  * item", expectedRules: [.formatLists])
+    expectPaste("1. |", pasting: "1. first", "1. first", expectedRules: [.formatLists])
+    expectPaste("1. |", pasting: "5) first", "1. first", expectedRules: [.formatLists])
+    expectPaste("- [ ] |", pasting: "- [ ] task", "- [ ] task", expectedRules: [.formatTasks])
+    expectPaste("- [ ] |", pasting: "- [x] done", "- [x] done", expectedRules: [.formatTasks])
+    expectPaste("- |", pasting: "- [ ] task", "- [ ] task", expectedRules: [.formatLists, .formatTasks])
+    expectPaste("- |", pasting: "• milk\n◦ eggs\n▪ bread\n‣ butter\n⁃ jam", "- milk\n- eggs\n- bread\n- butter\n- jam")
+    expectPaste("- Prefix: |", pasting: "- one\n- two", "- Prefix: one\n- two")
+    expectPaste("- Year: |", pasting: "2026. Launch", "- Year: 2026. Launch")
+
+    // Multi-line marked lists & nested indentation rebasing
+    expectPaste("  - |", pasting: "- a\n  - a1\n- b", "  - a\n    - a1\n  - b")
+    expectPaste("1. |", pasting: "- alpha\n  1. sub one\n  2. sub two\n- beta", "1. alpha\n  1. sub one\n  2. sub two\n2. beta")
+    expectPaste("- one\n- |\n- four", pasting: "- two\n- three\n", "- one\n- two\n- three\n- four")
+
+    // Multi-line plain prose onto list items (tight vs loose, task propagation, trailing text, renumbering)
+    expectPaste("- |", pasting: "one\ntwo\nthree", "- one\n- two\n- three")
+    expectPaste("1. First\n2. |", pasting: "Second\nThird", "1. First\n2. Second\n3. Third")
+    expectPaste("- [ ] |", pasting: "milk\neggs", "- [ ] milk\n- [ ] eggs", expectedRules: [.formatTasks])
+    expectPaste("- |", pasting: "one\n\ntwo", "- one\n- two")
+    expectPaste("- a\n\n- |", pasting: "b\n\nc", "- a\n\n- b\n\n- c")
+    expectPaste("- hello |world", pasting: "a\nb", "- hello a\n- bworld")
+    expectPaste("- hello |world", pasting: "a\nb\n", "- hello a\n- b\n- world")
+    expectPaste("1. First\n1. |", pasting: "Second\nThird", "1. First\n1. Second\n1. Third")
+    expectPaste("1. First\n2. |\n3. Fourth", pasting: "Second\nThird", "1. First\n2. Second\n3. Third\n4. Fourth")
+
+    // Blockquotes & callouts
+    expectPaste("> |", pasting: "> quoted", "> quoted", expectedRules: [.formatSpacing])
+    expectPaste("> |", pasting: "line 1\nline 2", "> line 1\n> line 2", expectedRules: [.formatSpacing])
+    expectPaste("> [!NOTE]\n> |", pasting: "para 1\n\npara 2", "> [!NOTE]\n> para 1\n>\n> para 2", expectedRules: [.formatSpacing])
+
+    // Empty ATX headings
+    expectPaste("## |", pasting: "## Title", "## Title", expectedRules: [.formatHeadings])
+    expectPaste("## |", pasting: "## Title\nBody", "## Title\n\nBody", expectedRules: [.formatHeadings])
+    expectPaste("## |\nNext line", pasting: "## Title", "## Title\n\nNext line", expectedRules: [.formatHeadings])
+    expectPaste("## Existing |", pasting: "## Extra", "## Existing ## Extra")
+
+    // Safety exclusions & no-op cases
+    expectPaste("- |", pasting: "milk", "- milk")
+    expectPaste("- |", pasting: "one\ntwo", "- one\ntwo", flavor: .slack)
+    expectPaste("```\n- |\n```", pasting: "one\ntwo", "```\n- one\ntwo\n```")
+    expectPaste("    - |", pasting: "one\ntwo", "    - one\ntwo")
+    expectPaste("- Use `|`", pasting: "- code", "- Use `- code`")
+    expectPaste("- Use `open |", pasting: "- code", "- Use `open - code")
+    expectPaste("$$\n- |\n$$", pasting: "one\ntwo", "$$\n- one\ntwo\n$$")
+    expectPaste("- $a + |$", pasting: "b\nc", "- $a + b\nc$")
+    expectPaste("---\ntitle: |\n---\n", pasting: "- item\n- two", "---\ntitle: - item\n- two\n---\n")
+    expectPaste("<div>\n- |\n</div>", pasting: "one\ntwo", "<div>\n- one\ntwo\n</div>")
+    expectPaste("| A | B |\n|---|---|\n| - ‸| |", pasting: "one\ntwo", "| A | B |\n|---|---|\n| - one\ntwo| |")
+    expectPaste("- |", pasting: "item\n```swift\nlet x = 1\n- not item\n```", "- item\n  ```swift\n  let x = 1\n  - not item\n  ```")
+
     // MARK: The spec examples render the same after a tidy pass
     if let fixtures = ProcessInfo.processInfo.environment["SPEC_FIXTURES"] {
         for (file, flavor) in [("commonmark-0.31.2.json", MarkdownFlavor.commonMark), ("gfm-extensions.json", MarkdownFlavor.github)] {
