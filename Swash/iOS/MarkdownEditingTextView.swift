@@ -451,6 +451,36 @@ class MarkdownEditingTextView: UITextView {
         undoManager?.endUndoGrouping()
     }
 
+    // MARK: Paste
+
+    override func paste(_ sender: Any?) {
+        performTrackedPaste { super.paste(sender) }
+    }
+
+    override func pasteAndMatchStyle(_ sender: Any?) {
+        performTrackedPaste { super.pasteAndMatchStyle(sender) }
+    }
+
+    /// UITextView's own paste reaches the delegate later, after `isPasting` would be reset, so
+    /// plain text is pasted here as one undo step; anything else goes to UIKit untracked. A
+    /// programmatic replace skips the delegate (GOTCHAS #68), so it's asked first, as the keyboard
+    /// does (GOTCHAS #131).
+    private func performTrackedPaste(_ body: () -> Void) {
+        guard let partner = writingPartner, writingPartnerHost != nil,
+              let text = UIPasteboard.general.string, !text.isEmpty, let range = selectedTextRange else {
+            body()
+            return
+        }
+        partner.isPasting = true
+        defer { partner.isPasting = false }
+        guard delegate?.textView?(self, shouldChangeTextIn: selectedRange, replacementText: text) ?? true else { return }
+        undoManager?.beginUndoGrouping()
+        replace(range, withText: text)
+        undoManager?.setActionName("Paste")
+        undoManager?.endUndoGrouping()
+        scrollRangeToVisible(selectedRange)
+    }
+
     // MARK: Hardware keyboard
 
     override var keyCommands: [UIKeyCommand]? {

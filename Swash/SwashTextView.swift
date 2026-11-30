@@ -818,12 +818,21 @@ class SwashNSTextView: NSTextView {
     /// their raw Markdown. "Paste and Match Style" and the source modes paste plain text.
     override func paste(_ sender: Any?) {
         if insertImages(from: NSPasteboard.general) { return }
-        if isStyled, let markdown = Self.markdownForPaste(from: NSPasteboard.general),
-           let coordinator = delegate as? SwashTextView.Coordinator {
-            coordinator.insertMarkdown(markdown, in: self)
+        let coordinator = delegate as? SwashTextView.Coordinator
+        if isStyled, let markdown = Self.markdownForPaste(from: NSPasteboard.general), let coordinator {
+            coordinator.insertMarkdown(markdown, in: self, isPaste: true)
             return
         }
+        coordinator?.writingPartner.isPasting = true
+        defer { coordinator?.writingPartner.isPasting = false }
         super.paste(sender)
+    }
+
+    override func pasteAsPlainText(_ sender: Any?) {
+        let coordinator = delegate as? SwashTextView.Coordinator
+        coordinator?.writingPartner.isPasting = true
+        defer { coordinator?.writingPartner.isPasting = false }
+        super.pasteAsPlainText(sender)
     }
     
     // MARK: Images (drag and drop, paste)
@@ -1758,14 +1767,25 @@ struct SwashTextView: NSViewRepresentable {
         }
         
         /// Replaces the selection with `markdown` (an undoable edit) and places the caret after it.
-        func insertMarkdown(_ markdown: String, in textView: NSTextView, actionName: String = "Paste") {
+        func insertMarkdown(_ markdown: String, in textView: NSTextView, actionName: String = "Paste", isPaste: Bool = false) {
             guard let storage = textView.textStorage else { return }
             let raw = (parent.isStyled ? buildRawMarkdown(from: storage) : textView.string) as NSString
             let selection = rawRange(forStorage: textView.selectedRange(), in: textView)
             guard NSMaxRange(selection) <= raw.length else { return }
             let updated = raw.replacingCharacters(in: selection, with: markdown)
             let caret = NSRange(location: selection.location + (markdown as NSString).length, length: 0)
+            let notifyPartner = !isUpdatingFromSwiftUI && !isWritingToolsActive
+            if notifyPartner {
+                writingPartner.isPasting = isPaste
+                defer { writingPartner.isPasting = false }
+                writingPartner.willTypeRaw(markdown, inRaw: selection, textView: textView, coordinator: self)
+            }
+            textView.breakUndoCoalescing()
             applyEdit(in: textView, newRawText: updated, rawSelection: caret, actionName: actionName)
+            textView.breakUndoCoalescing()
+            if notifyPartner {
+                writingPartner.didChange(in: textView, coordinator: self)
+            }
         }
         
         /// Toggles `[ ]` ↔ `[x]` for the task marker at `markerRange` (storage offsets), keeping the selection.
