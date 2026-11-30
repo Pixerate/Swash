@@ -45,6 +45,31 @@ public enum BlockInsertKind: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Source options for inserting an image block from the Insert panel.
+public enum ImageInsertSource: String, CaseIterable, Identifiable, Sendable {
+    case photoLibrary
+    case file
+    case markdownTemplate
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .photoLibrary: return "Photo Library"
+        case .file: return "Choose File"
+        case .markdownTemplate: return "Markdown Link"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .photoLibrary: return "photo.on.rectangle"
+        case .file: return "folder"
+        case .markdownTemplate: return "link"
+        }
+    }
+}
+
 // MARK: - Block Insertion Command
 
 extension MarkdownEditingCommands {
@@ -55,7 +80,14 @@ extension MarkdownEditingCommands {
     ///
     /// The Insert panel's own kinds rather than `BlockInsert` (the "/" menu's): that one has no
     /// math, Mermaid or image, and `insertBlock(_:text:slashLocation:)` needs a typed "/".
-    static func insertBlock(_ kind: BlockInsertKind, text: String, at location: Int) -> MarkdownEdit {
+    static func insertBlock(
+        _ kind: BlockInsertKind,
+        calloutType: AlertType = .note,
+        imageAlt: String = "Image",
+        imageURL: String = "",
+        text: String,
+        at location: Int
+    ) -> MarkdownEdit {
         let ns = text as NSString
         let boundedLocation = max(0, min(location, ns.length))
         var lineStart = 0
@@ -68,7 +100,7 @@ extension MarkdownEditingCommands {
         // A blank line inside a quote keeps its ">" so the block stays in the quote
         let separator = structure.quotePrefix.trimmingCharacters(in: .whitespaces)
 
-        let (blockText, caretOffset) = template(kind, prefix: prefix)
+        let (blockText, caretOffset) = template(kind, calloutType: calloutType, imageAlt: imageAlt, imageURL: imageURL, prefix: prefix)
 
         let replacesLine = isBlank(lineText) || (structure.content.trimmingCharacters(in: .whitespaces).isEmpty && !isHeading(structure))
         let target: NSRange
@@ -97,7 +129,13 @@ extension MarkdownEditingCommands {
     }
 
     /// The block's Markdown, each line starting with `prefix`, and the caret's offset in it.
-    private static func template(_ kind: BlockInsertKind, prefix: String) -> (text: String, caret: Int) {
+    private static func template(
+        _ kind: BlockInsertKind,
+        calloutType: AlertType = .note,
+        imageAlt: String = "Image",
+        imageURL: String = "",
+        prefix: String
+    ) -> (text: String, caret: Int) {
         func length(_ string: String) -> Int { (string as NSString).length }
         switch kind {
         case .table:
@@ -106,7 +144,8 @@ extension MarkdownEditingCommands {
             let row = prefix + "|  |  |"
             return ("\(header)\n\(separator)\n\(row)", length(header + "\n" + separator + "\n" + prefix + "| "))
         case .callout:
-            let open = prefix + "> [!NOTE]\n" + prefix + "> "
+            let marker = calloutType.rawValue.uppercased()
+            let open = prefix + "> [!\(marker)]\n" + prefix + "> "
             return (open, length(open))
         case .codeBlock:
             let open = prefix + "```\n" + prefix
@@ -118,7 +157,10 @@ extension MarkdownEditingCommands {
             let open = prefix + "```mermaid\n" + prefix + "graph TD\n" + prefix + "    "
             return (open + "\n" + prefix + "```", length(open))
         case .image:
-            return (prefix + "![Image]()", length(prefix + "![Image]("))
+            let alt = imageAlt.isEmpty ? "Image" : imageAlt
+            let markdown = prefix + "![\(alt)](\(imageURL))"
+            let caret = imageURL.isEmpty ? length(prefix + "![\(alt)](") : length(markdown)
+            return (markdown, caret)
         }
     }
 
@@ -145,6 +187,8 @@ extension MarkdownEditingCommands {
 /// FormatPanel's glass background styling (`.ultraThinMaterial`).
 public struct InsertPanelView: View {
     public let onSelect: (BlockInsertKind) -> Void
+    public let onSelectCallout: (AlertType) -> Void
+    public let onSelectImageSource: (ImageInsertSource) -> Void
     public let close: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// The icon's square, growing with the titles' text size.
@@ -157,9 +201,13 @@ public struct InsertPanelView: View {
 
     public init(
         onSelect: @escaping (BlockInsertKind) -> Void = { _ in },
+        onSelectCallout: @escaping (AlertType) -> Void = { _ in },
+        onSelectImageSource: @escaping (ImageInsertSource) -> Void = { _ in },
         close: @escaping () -> Void = {}
     ) {
         self.onSelect = onSelect
+        self.onSelectCallout = onSelectCallout
+        self.onSelectImageSource = onSelectImageSource
         self.close = close
     }
 
@@ -181,31 +229,7 @@ public struct InsertPanelView: View {
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(BlockInsertKind.allCases) { kind in
-                        Button {
-                            onSelect(kind)
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: kind.symbolName)
-                                    .font(.title3.weight(.medium))
-                                    .frame(width: iconSize, height: iconSize)
-                                    .foregroundStyle(Color.accentColor)
-                                // At iPhone width a title such as "Code Block" doesn't fit on one
-                                // line: it wraps to a second, and shrinks a little beyond that
-                                Text(kind.title)
-                                    .font(.body.weight(.medium))
-                                    .foregroundStyle(Color.primary)
-                                    .lineLimit(2)
-                                    .minimumScaleFactor(0.85)
-                                    .multilineTextAlignment(.leading)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                        }
-                        .buttonStyle(.glass)
-                        .accessibilityLabel(kind.title)
+                        gridTile(for: kind)
                     }
                 }
                 .padding(.bottom, 12)
@@ -215,6 +239,74 @@ public struct InsertPanelView: View {
         .padding(.horizontal, 16)
         .padding(.top, 14)
         .background(.ultraThinMaterial)
+    }
+
+    @ViewBuilder
+    private func gridTile(for kind: BlockInsertKind) -> some View {
+        switch kind {
+        case .callout:
+            Menu {
+                ForEach(AlertType.allCases, id: \.self) { alertType in
+                    Button {
+                        onSelectCallout(alertType)
+                    } label: {
+                        Label(alertType.title, systemImage: alertType.symbolName)
+                    }
+                }
+            } label: {
+                tileLabel(for: kind)
+            } primaryAction: {
+                onSelect(.callout)
+            }
+            .buttonStyle(.glass)
+            .accessibilityLabel(kind.title)
+        case .image:
+            Menu {
+                ForEach(ImageInsertSource.allCases) { source in
+                    Button {
+                        onSelectImageSource(source)
+                    } label: {
+                        Label(source.title, systemImage: source.symbolName)
+                    }
+                }
+            } label: {
+                tileLabel(for: kind)
+            } primaryAction: {
+                onSelect(.image)
+            }
+            .buttonStyle(.glass)
+            .accessibilityLabel(kind.title)
+        default:
+            Button {
+                onSelect(kind)
+            } label: {
+                tileLabel(for: kind)
+            }
+            .buttonStyle(.glass)
+            .accessibilityLabel(kind.title)
+        }
+    }
+
+    private func tileLabel(for kind: BlockInsertKind) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: kind.symbolName)
+                .font(.title3.weight(.medium))
+                .frame(width: iconSize, height: iconSize)
+                .foregroundStyle(Color.accentColor)
+            // At iPhone width a title such as "Code Block" doesn't fit on one
+            // line: it wraps to a second, and shrinks a little beyond that
+            Text(kind.title)
+                .font(.body.weight(.medium))
+                .foregroundStyle(Color.primary)
+                .lineLimit(2)
+                .minimumScaleFactor(0.85)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 48)
     }
 }
 

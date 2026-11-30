@@ -44,10 +44,12 @@ struct IOSTypographySettings: DynamicProperty {
         return typography
     }
 
-    /// Focus mode, typewriter scrolling and readable column for the styled editor.
-    func writingOptions(distractionFree: Bool = false) -> WritingOptions {
+    /// Focus mode, typewriter scrolling and readable column for the styled editor. Focus and
+    /// typewriter apply only while the document is being written.
+    func writingOptions(activity: DocumentActivity, distractionFree: Bool = false) -> WritingOptions {
         let scaled = self.scaled
         return WritingOptions(
+            activity: activity,
             focus: focusMode ? focusUnit : nil,
             typewriter: typewriterScrolling,
             readableColumn: distractionFree || lineWidth == .readable,
@@ -450,6 +452,10 @@ final class DocumentShareItemSource: NSObject, UIActivityItemSource {
     let fileURL: URL
     let flavor: MarkdownFlavor
     private let originalFileURL: URL?
+    /// Turns the HTML into rich text for Notes. UIKit's HTML import runs WebKit synchronously on the
+    /// main thread; tests swap in their own converter, because on a loaded CI simulator WebKit's
+    /// helper processes can fail to start and the import stalls for minutes before giving up.
+    var attributedStringFromHTML: (String) -> NSAttributedString? = DocumentExporter.attributedString(fromHTML:)
 
     var source: DocumentExporter.Source {
         DocumentExporter.Source(text: text, flavor: flavor, fileURL: originalFileURL, title: title)
@@ -500,14 +506,7 @@ final class DocumentShareItemSource: NSObject, UIActivityItemSource {
             return UIMarkupTextPrintFormatter(markupText: html)
         }
         if activityType?.rawValue == "com.apple.mobilenotes.SharingExtension" || activityType?.rawValue.contains("mobilenotes") == true {
-            if let data = html.data(using: .utf8),
-               let attributed = try? NSAttributedString(data: data, options: [
-                   .documentType: NSAttributedString.DocumentType.html,
-                   .characterEncoding: String.Encoding.utf8.rawValue
-               ], documentAttributes: nil) {
-                return attributed
-            }
-            return text
+            return attributedStringFromHTML(html) ?? text
         }
         return text
     }
@@ -1059,6 +1058,9 @@ struct IOSDocumentToolbar: ToolbarContent {
     var source: (() -> DocumentExporter.Source)? = nil
     let editor: IOSEditorController
     let regularWidth: Bool
+    /// Whether the document is being written: the Writing menu is disabled while it's read,
+    /// still showing what writing will start with.
+    var isWriting = true
     var distractionFree: Binding<Bool>? = nil
     /// Pauses the writing partner for this document (#109).
     var partnerPaused: Binding<Bool>? = nil
@@ -1069,7 +1071,7 @@ struct IOSDocumentToolbar: ToolbarContent {
     @AppStorage(WritingDefaults.typewriterScrolling) private var typewriterScrolling = false
 
     var body: some ToolbarContent {
-        if !regularWidth && !focusMode {
+        if !regularWidth {
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     model.showOutlineSheet(text: text, editor: editor)
@@ -1078,8 +1080,6 @@ struct IOSDocumentToolbar: ToolbarContent {
                 }
                 .accessibilityHint("Shows the list of headings")
             }
-        }
-        if !regularWidth && !focusMode {
             ToolbarItem(placement: .secondaryAction) {
                 Button {
                     model.showInfo(text: text, editor: editor)
@@ -1089,21 +1089,19 @@ struct IOSDocumentToolbar: ToolbarContent {
             }
             .overflowPriority(.low)
         }
-        if !focusMode {
-            // The only way into find without a hardware keyboard (#271)
-            ToolbarItem(placement: .secondaryAction) {
-                Button("Find", systemImage: "magnifyingglass") {
-                    editor.presentFind(showingReplace: false)
-                }
+        // The only way into find without a hardware keyboard (#271)
+        ToolbarItem(placement: .secondaryAction) {
+            Button("Find", systemImage: "magnifyingglass") {
+                editor.presentFind(showingReplace: false)
             }
-            .overflowPriority(.low)
-            ToolbarItem(placement: .secondaryAction) {
-                Button("Find and Replace", systemImage: "text.magnifyingglass") {
-                    editor.presentFind(showingReplace: true)
-                }
-            }
-            .overflowPriority(.low)
         }
+        .overflowPriority(.low)
+        ToolbarItem(placement: .secondaryAction) {
+            Button("Find and Replace", systemImage: "text.magnifyingglass") {
+                editor.presentFind(showingReplace: true)
+            }
+        }
+        .overflowPriority(.low)
         ToolbarItem(placement: .secondaryAction) {
             Menu {
                 Toggle("Focus Mode", systemImage: "viewfinder", isOn: Binding(
@@ -1142,6 +1140,7 @@ struct IOSDocumentToolbar: ToolbarContent {
             } label: {
                 Label("Writing", systemImage: "viewfinder")
             }
+            .disabled(!isWriting)
         }
         .overflowPriority(.low)
     }

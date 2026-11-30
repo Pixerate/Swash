@@ -149,18 +149,6 @@ struct FootnoteMenuActions {
     let delete: () -> Void
 }
 
-extension AlertType {
-    var symbolName: String {
-        switch self {
-        case .note: return "info.circle"
-        case .tip: return "lightbulb"
-        case .important: return "exclamationmark.bubble"
-        case .warning: return "exclamationmark.triangle"
-        case .caution: return "exclamationmark.octagon"
-        }
-    }
-}
-
 struct BubbleMenuView: View {
     let activeFormats: Set<FormatAction>
     let activeCodeFormat: CodeFormat?
