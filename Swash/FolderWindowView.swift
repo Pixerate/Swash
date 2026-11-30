@@ -96,6 +96,9 @@ private struct FolderBrowserView: View {
         .navigationTitle(workspace.folderURL.lastPathComponent)
         .navigationSubtitle(workspace.selectedFile.map { workspace.relativePath(of: $0) } ?? "")
         .background(WindowAccessor(window: $window))
+        .onChange(of: window, initial: true) { _, newWindow in
+            workspace.hostWindow = newWindow
+        }
         .onAppear { workspace.open() }
         .onDisappear { workspace.close() }
         .focusedSceneValue(\.outlineVisibility, Binding(
