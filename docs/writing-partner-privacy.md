@@ -10,11 +10,13 @@ The fixes made while you type all run on your device, with or without Swash Pro 
 
 ## When you pause, on your device (macOS 26 or iOS 26 and later)
 
-With Apple Intelligence available, the on-device tier reads the paragraph you just finished with Apple's on-device model. It fixes spelling and wrong words from context, tells a poem or list apart from prose, and suggests simple structure. **Nothing is sent anywhere**: the model runs on your Mac, iPhone or iPad, and it reads only that paragraph. It keeps no memory between paragraphs.
+Without Swash Pro, Copyedit runs locally: with Apple Intelligence available, the on-device tier reads the paragraph you just finished with Apple's on-device model. It fixes spelling and wrong words from context, tells a poem or list apart from prose, and suggests simple structure. **Nothing is sent anywhere**: the model runs on your Mac, iPhone or iPad, and it reads only that paragraph. It keeps no memory between paragraphs.
 
-With Swash Pro, this tier also takes over when Pixerate can't be reached: if a pause request gets no answer within a few seconds, the paragraph is read on your device instead, and nothing more is sent until the next pause.
+With Swash Pro, this tier also takes over when Pixerate can't be reached (for example, offline or when rate-limited): if a pause request gets no answer within a few seconds, the paragraph is read on your device instead, and nothing more is sent until the next pause.
 
 ## When you pause, through Pixerate (Swash Pro)
+
+Ghostwrite requires **Swash Pro** (it synthesizes and rewrites prose in place via Pixerate, and cannot be chosen without Pro). If you have already chosen Ghostwrite and Swash Pro lapses, Swash keeps your saved preference and runs as Copyedit locally until Swash Pro returns.
 
 Swash sends a writing-partner request to Pixerate only when **all** of these are true:
 

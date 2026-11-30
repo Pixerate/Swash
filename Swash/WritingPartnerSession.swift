@@ -329,12 +329,29 @@ final class WritingPartnerSession {
     // MARK: - First-Run Introduction, Undo Reminder & Per-Document Pause (#112)
 
     /// Chooses a level (Copyedit or Ghostwrite) from the first-run introduction and hides it.
+    /// Ghostwrite requires Swash Pro (#268); without Pro it is never written to `defaults` and
+    /// opens the paywall instead.
     func chooseIntroductionMode(_ chosenMode: WritingPartnerMode, in host: (any WritingPartnerHost)? = nil) {
+        if chosenMode == .ghostwrite, !WritingBandleaderFactory.isPixerateAvailable() {
+            requestGhostwriteFromIntroduction(in: host)
+            return
+        }
         WritingPartnerDefaults.setIntroShown(true, defaults)
         defaults.set(chosenMode.rawValue, forKey: WritingPartnerDefaults.mode)
         hideIntroduction(in: host)
         if chosenMode != .off {
             prewarmBandleaderIfNeeded(in: host)
+        }
+    }
+
+    /// Presents the Swash Pro paywall from the first-run introduction when Ghostwrite is chosen
+    /// without Pro, and enables Ghostwrite if Pro is unlocked (#268).
+    func requestGhostwriteFromIntroduction(in host: (any WritingPartnerHost)? = nil) {
+        hideIntroduction(in: host)
+        guard let presentPaywall = WritingBandleaderFactory.presentPaywall else { return }
+        presentPaywall { [weak self, weak host] in
+            guard let self, WritingBandleaderFactory.isPixerateAvailable() else { return }
+            self.chooseIntroductionMode(.ghostwrite, in: host)
         }
     }
 
@@ -496,6 +513,9 @@ final class WritingPartnerSession {
                 at: targetRect,
                 onChooseMode: { [weak self, weak host] chosenMode in
                     self?.chooseIntroductionMode(chosenMode, in: host)
+                },
+                onRequirePro: { [weak self, weak host] in
+                    self?.requestGhostwriteFromIntroduction(in: host)
                 },
                 onDismiss: { [weak self, weak host] in
                     self?.dismissIntroduction(in: host)

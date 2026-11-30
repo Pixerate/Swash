@@ -733,6 +733,26 @@ final class WritingPartnerTests: XCTestCase {
 
         XCTAssertEqual(partner.marks.map(\.range.location), [10])
     }
+
+    func testGhostwriteSurvivesLapsedProAndResumes() {
+        let suite = "ios-ghostwrite-pro-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        let saved = WritingBandleaderFactory.isPixerateAvailable
+        defer {
+            WritingBandleaderFactory.isPixerateAvailable = saved
+            defaults.removePersistentDomain(forName: suite)
+        }
+
+        defaults.set(WritingPartnerMode.ghostwrite.rawValue, forKey: WritingPartnerDefaults.mode)
+        WritingBandleaderFactory.isPixerateAvailable = { false }
+        XCTAssertEqual(WritingPartnerDefaults.mode(defaults), .copyedit)
+        XCTAssertEqual(WritingPartnerDefaults.storedMode(defaults), .ghostwrite)
+        XCTAssertEqual(defaults.string(forKey: WritingPartnerDefaults.mode), WritingPartnerMode.ghostwrite.rawValue)
+
+        WritingBandleaderFactory.isPixerateAvailable = { true }
+        XCTAssertEqual(WritingPartnerDefaults.mode(defaults), .ghostwrite)
+    }
 }
 
 /// Hosts `SourceTextView` in a `UIWindow` for Writing Partner coordinator tests.

@@ -67,6 +67,17 @@ nonisolated enum WritingPartnerMode: String, CaseIterable, Identifiable, Sendabl
     /// Whether the partner is on at all.
     var isOn: Bool { self != .off }
 
+    /// The mode the partner actually runs in (#268): Ghostwrite requires Swash Pro, so when Pro
+    /// has lapsed or has not loaded yet, it runs as Copyedit without overwriting the saved choice.
+    func effective(isSubscribed: Bool) -> WritingPartnerMode {
+        self == .ghostwrite && !isSubscribed ? .copyedit : self
+    }
+
+    /// True when the person chose Ghostwrite, but Swash Pro is not currently active (#268).
+    func hasLapsedGhostwrite(isSubscribed: Bool) -> Bool {
+        self == .ghostwrite && !isSubscribed
+    }
+
     /// What the bandleader is asked to do on a pause (#229, Pixerate/schemas#87).
     var engagementMode: JazzTextEngagementMode? {
         switch self {
@@ -340,10 +351,16 @@ nonisolated enum WritingPartnerDefaults {
         return resolved
     }
 
-    /// A new install has the partner on in Copyedit (#112, #229); an explicit choice or migrated
-    /// upgrade setting takes precedence.
-    static func mode(_ defaults: UserDefaults = .standard) -> WritingPartnerMode {
+    /// The raw level stored in `defaults` (defaulting to Copyedit), before Swash Pro gating (#268).
+    static func storedMode(_ defaults: UserDefaults = .standard) -> WritingPartnerMode {
         defaults.string(forKey: mode).flatMap(WritingPartnerMode.init(rawValue:)) ?? .copyedit
+    }
+
+    /// A new install has the partner on in Copyedit (#112, #229); an explicit choice or migrated
+    /// upgrade setting takes precedence. Without Swash Pro, a stored `.ghostwrite` resolves to
+    /// `.copyedit` without modifying `defaults` (#268).
+    static func mode(_ defaults: UserDefaults = .standard) -> WritingPartnerMode {
+        storedMode(defaults).effective(isSubscribed: WritingBandleaderFactory.isPixerateAvailable())
     }
 
     /// Who answers when the person pauses (#101). Not a choice: Pixerate when signed in (signing in
