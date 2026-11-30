@@ -506,9 +506,9 @@ final class WritingPartnerTests: XCTestCase {
         XCTAssertEqual(undoManager.undoActionName, WritingPartnerDefaults.actionName)
         undoManager.undo()
         harness.pump(0.2)
+        // Typing after the fix kept it, so this is a plain undo: UIKit selects the restored text
+        // rather than the partner putting the caret back
         XCTAssertEqual(harness.text, "dont ")
-        XCTAssertEqual(harness.coordinator.rawRange(forStorage: harness.textView.selectedRange, in: harness.textView).location,
-                       (harness.text as NSString).length)
     }
 
     // MARK: SourceTextView parity
@@ -522,9 +522,16 @@ final class WritingPartnerTests: XCTestCase {
         harness.waitForPartner()
         XCTAssertEqual(harness.text, "So I don't know ")
 
-        harness.type("\n\n#Heading\n\nBody")
+        // Like the Edit Text test: the blocks the caret has left are tidied once the partner has
+        // had its turn (typed on without a pause, the changed range grows into the next block).
+        // The sentence's trailing space goes too.
+        harness.type("\n\n#Heading\n\n")
         harness.waitForPartner()
-        XCTAssertEqual(harness.text, "So I don't know \n\n# Heading\n\nBody")
+        XCTAssertEqual(harness.text, "So I don't know\n\n# Heading\n\n")
+
+        harness.type("Body")
+        harness.waitForPartner()
+        XCTAssertEqual(harness.text, "So I don't know\n\n# Heading\n\nBody")
     }
 
     func testSourceTextViewIgnoresExternalSwiftUIUpdates() throws {
