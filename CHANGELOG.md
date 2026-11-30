@@ -1,5 +1,14 @@
 # swash
 
+## 1.57.2
+
+### Patch Changes
+
+- 49195ea: The macOS account tests no longer run a live StoreKit test session, which aborted the runner on Xcode 27. The iOS tests still cover a live local purchase.
+- 0dd18ce: Update `PixerateAccount` to 0.4.0, keep background launch and refresh errors out of `lastError`, handle `PixerateStoreError.customerSessionUnavailable`, and allow local `.storekit` test purchases to unlock Swash Pro in Debug builds (Fixes Pixerate/Swash#295).
+- ecd96ab: Reading in the editors (reading and writing, PR 3): while a document is being read, the Formatted and Source editors on macOS and iOS are read-only but still select and copy, with no caret, keyboard, iOS formatting bar, empty-line insert button or Mac bubble menu, and tables are read-only at the same size they have while editable. Entering writing makes the editors editable at once, without moving the text. Documents still open in writing, so nothing changes yet, except that locked documents on the Mac now have a read-only editor; Debug builds can start documents in reading with `-startInReading YES`.
+- 3035bff: Website: add the Pixerate Limited copyright notice to the footer.
+
 ## 1.57.1
 
 ### Patch Changes
