@@ -32,6 +32,8 @@ public final class FolderAccessManager: ObservableObject {
         /// Called when the user grants a folder, after its bookmark is saved and before observers are
         /// told; for clearing caches of files that were unreadable.
         public var onAccessGranted: ((URL) -> Void)?
+        /// Optional custom folder picker hook used instead of the system panel (for tests).
+        public var customFolderPicker: ((_ folderURL: URL, _ window: Window?, _ completion: @escaping (URL?) -> Void) -> Void)?
 
         public init(
             bookmarksDefaultsKey: String = "security_scoped_folder_bookmarks",
@@ -42,7 +44,8 @@ public final class FolderAccessManager: ObservableObject {
                 let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "This app"
                 return "\(appName) needs permission to access files in “\(folderName)”. Please select this folder and click “Grant Access”."
             },
-            onAccessGranted: ((URL) -> Void)? = nil
+            onAccessGranted: ((URL) -> Void)? = nil,
+            customFolderPicker: ((_ folderURL: URL, _ window: Window?, _ completion: @escaping (URL?) -> Void) -> Void)? = nil
         ) {
             self.bookmarksDefaultsKey = bookmarksDefaultsKey
             self.defaults = defaults
@@ -50,6 +53,39 @@ public final class FolderAccessManager: ObservableObject {
             self.panelPrompt = panelPrompt
             self.panelMessage = panelMessage
             self.onAccessGranted = onAccessGranted
+            self.customFolderPicker = customFolderPicker
+        }
+    }
+
+    struct BookmarkOperations {
+        var startAccessing: (URL) -> Bool
+        var stopAccessing: (URL) -> Void
+        var createBookmark: (URL) throws -> Data
+        var resolveBookmark: (Data, inout Bool) throws -> URL
+
+        static func live(
+            creationOptions: URL.BookmarkCreationOptions,
+            resolutionOptions: URL.BookmarkResolutionOptions
+        ) -> BookmarkOperations {
+            BookmarkOperations(
+                startAccessing: { $0.startAccessingSecurityScopedResource() },
+                stopAccessing: { $0.stopAccessingSecurityScopedResource() },
+                createBookmark: { url in
+                    try url.bookmarkData(
+                        options: creationOptions,
+                        includingResourceValuesForKeys: nil,
+                        relativeTo: nil
+                    )
+                },
+                resolveBookmark: { data, isStale in
+                    try URL(
+                        resolvingBookmarkData: data,
+                        options: resolutionOptions,
+                        relativeTo: nil,
+                        bookmarkDataIsStale: &isStale
+                    )
+                }
+            )
         }
     }
 
@@ -65,12 +101,13 @@ public final class FolderAccessManager: ObservableObject {
     #endif
 
     public let configuration: Configuration
+    private let bookmarkOperations: BookmarkOperations
     private let lock = NSLock()
     /// Saved bookmarks by folder path, read from UserDefaults once.
     private var cachedBookmarks: [String: Data]? = nil
-    /// Folders whose security-scoped access was started this session. Access is started once per
-    /// folder and kept for the app's lifetime, so repeated lookups don't stack up access counts.
-    private var activeFolders: Set<String> = []
+    /// Active security-scoped URLs started this session, keyed by standardized folder path so
+    /// re-resolving or re-granting can balance `stopAccessingSecurityScopedResource()`.
+    private var activeScopedURLs: [String: URL] = [:]
     /// Folders whose bookmark couldn't be resolved this session; not retried on every render.
     private var failedFolders: Set<String> = []
     #if os(macOS)
@@ -89,8 +126,19 @@ public final class FolderAccessManager: ObservableObject {
 
     /// Creates a manager. Saved bookmarks are resolved lazily, the first time a folder is needed,
     /// rather than all at launch.
-    public init(configuration: Configuration = Configuration()) {
+    public convenience init(configuration: Configuration = Configuration()) {
+        self.init(
+            configuration: configuration,
+            bookmarkOperations: .live(
+                creationOptions: Self.bookmarkCreationOptions,
+                resolutionOptions: Self.bookmarkResolutionOptions
+            )
+        )
+    }
+
+    init(configuration: Configuration = Configuration(), bookmarkOperations: BookmarkOperations) {
         self.configuration = configuration
+        self.bookmarkOperations = bookmarkOperations
     }
 
     /// Call with `lock` held.
@@ -99,6 +147,15 @@ public final class FolderAccessManager: ObservableObject {
         let saved = (configuration.defaults.dictionary(forKey: configuration.bookmarksDefaultsKey) as? [String: Data]) ?? [:]
         cachedBookmarks = saved
         return saved
+    }
+
+    /// Call with `lock` held.
+    private func persistRefreshedBookmark(_ resolved: URL, for path: String, in currentBookmarks: [String: Data]) {
+        guard let refreshed = try? bookmarkOperations.createBookmark(resolved) else { return }
+        var updated = currentBookmarks
+        updated[path] = refreshed
+        cachedBookmarks = updated
+        configuration.defaults.set(updated, forKey: configuration.bookmarksDefaultsKey)
     }
 
     /// Ensures that security-scoped access is active for the given directory or any of its parent directories.
@@ -113,18 +170,15 @@ public final class FolderAccessManager: ObservableObject {
         var current: URL? = stdFolder
         while let candidate = current, candidate.path != "/" && candidate.path.count > 1 {
             let path = candidate.path
-            if activeFolders.contains(path) || failedFolders.contains(path) {
+            if activeScopedURLs[path] != nil || failedFolders.contains(path) {
                 // Already started (or known to fail): nothing more to do for this ancestor
             } else if let data = bookmarks[path] {
                 var isStale = false
-                if let resolved = try? URL(resolvingBookmarkData: data, options: Self.bookmarkResolutionOptions, relativeTo: nil, bookmarkDataIsStale: &isStale),
-                   resolved.startAccessingSecurityScopedResource() {
-                    activeFolders.insert(path)
-                    if isStale, let refreshed = try? resolved.bookmarkData(options: Self.bookmarkCreationOptions, includingResourceValuesForKeys: nil, relativeTo: nil) {
-                        var updated = bookmarks
-                        updated[path] = refreshed
-                        cachedBookmarks = updated
-                        configuration.defaults.set(updated, forKey: configuration.bookmarksDefaultsKey)
+                if let resolved = try? bookmarkOperations.resolveBookmark(data, &isStale),
+                   bookmarkOperations.startAccessing(resolved) {
+                    activeScopedURLs[path] = resolved
+                    if isStale {
+                        persistRefreshedBookmark(resolved, for: path, in: bookmarks)
                     }
                     if FileManager.default.isReadableFile(atPath: stdFolder.path) {
                         lock.unlock()
@@ -140,6 +194,59 @@ public final class FolderAccessManager: ObservableObject {
         return FileManager.default.isReadableFile(atPath: stdFolder.path)
     }
 
+    /// Forces silent re-resolution of any saved bookmark for `folderURL` or an ancestor directory,
+    /// bypassing `isReadableFile` and session memoization. Stops any prior security-scoped access
+    /// before starting the newly resolved URL, and refreshes stale bookmark data in `UserDefaults`.
+    @discardableResult
+    public func renewAccess(for folderURL: URL) -> Bool {
+        let stdFolder = folderURL.standardizedFileURL
+        lock.lock()
+        cachedBookmarks = nil
+        let saved = bookmarks
+        var current: URL? = stdFolder
+        while let candidate = current, candidate.path != "/" && candidate.path.count > 1 {
+            let path = candidate.path
+            guard let data = saved[path] else {
+                current = candidate.deletingLastPathComponent()
+                continue
+            }
+            if let prior = activeScopedURLs.removeValue(forKey: path) {
+                bookmarkOperations.stopAccessing(prior)
+            }
+            var isStale = false
+            if let resolved = try? bookmarkOperations.resolveBookmark(data, &isStale),
+               bookmarkOperations.startAccessing(resolved) {
+                activeScopedURLs[path] = resolved
+                failedFolders.remove(path)
+                if isStale {
+                    persistRefreshedBookmark(resolved, for: path, in: saved)
+                }
+                lock.unlock()
+                configuration.onAccessGranted?(resolved)
+                announceAccessGranted(for: resolved)
+                return true
+            } else {
+                failedFolders.insert(path)
+            }
+            current = candidate.deletingLastPathComponent()
+        }
+        lock.unlock()
+        return false
+    }
+
+    private func announceAccessGranted(for url: URL, completion: (() -> Void)? = nil) {
+        let notify = {
+            self.accessGrantedTrigger = UUID()
+            NotificationCenter.default.post(name: Self.accessGrantedNotification, object: self, userInfo: [Self.grantedURLKey: url])
+            completion?()
+        }
+        if Thread.isMainThread && completion == nil {
+            notify()
+        } else {
+            DispatchQueue.main.async(execute: notify)
+        }
+    }
+
     /// Whether the app can read the specified folder, activating a saved bookmark for it if needed.
     public func hasAccess(to folderURL: URL) -> Bool {
         ensureAccess(for: folderURL)
@@ -152,6 +259,17 @@ public final class FolderAccessManager: ObservableObject {
         // Guard against extension process
         guard Bundle.main.bundleURL.pathExtension != "appex" else {
             completion(false)
+            return
+        }
+
+        if let customPicker = configuration.customFolderPicker {
+            customPicker(folderURL, window) { [weak self] selectedURL in
+                guard let self, let selectedURL else {
+                    completion(false)
+                    return
+                }
+                self.grantAccess(to: selectedURL, completion: completion)
+            }
             return
         }
 
@@ -207,17 +325,16 @@ public final class FolderAccessManager: ObservableObject {
     public func grantAccess(to selectedURL: URL, completion: @escaping (Bool) -> Void) {
         let stdURL = selectedURL.standardizedFileURL
         lock.lock()
-        if !activeFolders.contains(stdURL.path), stdURL.startAccessingSecurityScopedResource() {
-            activeFolders.insert(stdURL.path)
+        if let prior = activeScopedURLs.removeValue(forKey: stdURL.path) {
+            bookmarkOperations.stopAccessing(prior)
+        }
+        if bookmarkOperations.startAccessing(stdURL) {
+            activeScopedURLs[stdURL.path] = stdURL
         }
         failedFolders.remove(stdURL.path)
 
         // Save security-scoped bookmark
-        if let bookmarkData = try? stdURL.bookmarkData(
-            options: Self.bookmarkCreationOptions,
-            includingResourceValuesForKeys: nil,
-            relativeTo: nil
-        ) {
+        if let bookmarkData = try? bookmarkOperations.createBookmark(stdURL) {
             var dict = bookmarks
             dict[stdURL.path] = bookmarkData
             cachedBookmarks = dict
@@ -226,9 +343,7 @@ public final class FolderAccessManager: ObservableObject {
         lock.unlock()
         configuration.onAccessGranted?(stdURL)
 
-        DispatchQueue.main.async {
-            self.accessGrantedTrigger = UUID()
-            NotificationCenter.default.post(name: Self.accessGrantedNotification, object: self, userInfo: [Self.grantedURLKey: stdURL])
+        announceAccessGranted(for: stdURL) {
             completion(true)
         }
     }

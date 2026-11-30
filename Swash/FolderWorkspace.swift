@@ -13,7 +13,9 @@
 
 #if os(macOS)
 import Foundation
+import AppKit
 import Combine
+import MacAppKitExtras
 #if canImport(CoreServices)
 import CoreServices
 #endif
@@ -78,17 +80,39 @@ final class FolderWorkspace: ObservableObject {
     private var dismissedConflictDiskText: String?
     /// System file resource identifier for the selected file, to track external renames and moves.
     private var selectedResourceIdentifier: AnyHashable?
+    private let accessManager: FolderAccessManager
+    weak var hostWindow: NSWindow?
+
     private var pendingSave: DispatchWorkItem?
     private var eventStream: FSEventStreamRef?
     private var scanTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
     private var pendingReload: DispatchWorkItem?
+    private var isPromptingForAccess = false
+    private var isRecoveringSave = false
+    private var dismissedAccessPrompt = false
+    private var pendingSelectionAfterGrant: (url: URL, range: NSRange?)?
+    private var accessObserver: NSObjectProtocol?
 
-    init(folderURL: URL) {
+    init(folderURL: URL, accessManager: FolderAccessManager = .shared) {
         self.folderURL = folderURL.standardizedFileURL
+        self.accessManager = accessManager
+        accessObserver = NotificationCenter.default.addObserver(
+            forName: FolderAccessManager.accessGrantedNotification,
+            object: accessManager,
+            queue: .main
+        ) { [weak self] notification in
+            let grantedURL = notification.userInfo?[FolderAccessManager.grantedURLKey] as? URL
+            MainActor.assumeIsolated {
+                self?.handleExternalAccessGrant(grantedURL)
+            }
+        }
     }
 
     deinit {
+        if let accessObserver {
+            NotificationCenter.default.removeObserver(accessObserver)
+        }
         if let stream = eventStream {
             FSEventStreamStop(stream)
             FSEventStreamInvalidate(stream)
@@ -106,6 +130,7 @@ final class FolderWorkspace: ObservableObject {
     }
 
     /// Lists the folder, opens its first Markdown file and starts watching for changes.
+    @MainActor
     func open() {
         reloadFiles { [weak self] in
             guard let self, self.selectedFile == nil else { return }
@@ -117,6 +142,7 @@ final class FolderWorkspace: ObservableObject {
     }
 
     /// Saves any pending edit and stops watching the folder.
+    @MainActor
     func close() {
         saveBeforeClosing()
         scanTask?.cancel()
@@ -126,6 +152,7 @@ final class FolderWorkspace: ObservableObject {
 
     /// Opens `url` in the editor, optionally selecting `range` (raw-Markdown offsets) once it is shown.
     /// Returns true if the file was selected, or false if saving the current file or reading the new file failed.
+    @MainActor
     @discardableResult
     func select(_ url: URL, revealing range: NSRange? = nil) -> Bool {
         let url = url.standardizedFileURL
@@ -133,7 +160,13 @@ final class FolderWorkspace: ObservableObject {
             if let range { revealRequest = TextRevealRequest(fileURL: url, range: range) }
             return true
         }
-        guard save() else { return false }
+        pendingSelectionAfterGrant = nil
+        if !save() {
+            if isPromptingForAccess {
+                pendingSelectionAfterGrant = (url, range)
+            }
+            return false
+        }
         do {
             let text = try Self.read(url)
             savedText = text
@@ -152,6 +185,7 @@ final class FolderWorkspace: ObservableObject {
     // MARK: File operations
 
     /// Creates an empty Markdown file in `folder` (the workspace folder by default) and selects it.
+    @MainActor
     @discardableResult
     func createFile(in folder: URL? = nil) -> URL? {
         let folder = folder ?? folderURL
@@ -174,6 +208,7 @@ final class FolderWorkspace: ObservableObject {
     }
 
     /// Renames a file or folder in place. Returns the new URL, or nil (with `errorMessage` set).
+    @MainActor
     @discardableResult
     func rename(_ url: URL, to name: String) -> URL? {
         let url = url.standardizedFileURL
@@ -208,6 +243,7 @@ final class FolderWorkspace: ObservableObject {
     }
 
     /// Moves a file or folder to the Trash (never deletes it). The caller confirms first.
+    @MainActor
     func moveToTrash(_ url: URL) {
         let url = url.standardizedFileURL
         guard FolderScanner.contains(folderURL, url), url != folderURL else { return }
@@ -233,10 +269,18 @@ final class FolderWorkspace: ObservableObject {
     /// Writes the selected file if its text has changed. Returns true if saving succeeded or wasn't needed;
     /// false if writing failed or another app changed the file (then `activeConflict` asks what to keep).
     /// `prompting: false` (autosave) doesn't ask again about a conflict the person cancelled.
+    @MainActor
     @discardableResult
     func save(prompting: Bool = true) -> Bool {
+        performSave(prompting: prompting, allowRecovery: true, allowPrompt: true)
+    }
+
+    @MainActor
+    @discardableResult
+    private func performSave(prompting: Bool, allowRecovery: Bool, allowPrompt: Bool) -> Bool {
         pendingSave?.cancel()
         pendingSave = nil
+        guard !isPromptingForAccess else { return false }
         guard let url = selectedFile, document.text != savedText else { return true }
         // Unresolved: neither overwrite the other app's change nor drop these edits
         guard activeConflict == nil else { return false }
@@ -256,17 +300,102 @@ final class FolderWorkspace: ObservableObject {
             savedText = text
             savedModificationDate = Self.modificationDate(for: url)
             dismissedConflictDiskText = nil
+            dismissedAccessPrompt = false
             selectedResourceIdentifier = Self.resourceIdentifier(for: url)
             return true
         } catch {
+            if allowRecovery && Self.isBookmarkPermissionError(error, for: url) {
+                if attemptSilentBookmarkRenewal(),
+                   performSave(prompting: prompting, allowRecovery: false, allowPrompt: false) {
+                    return true
+                }
+
+                if allowPrompt && (prompting || !dismissedAccessPrompt) && canPromptForAccess {
+                    promptForAccessAndRetry(for: url, originalError: error) { [weak self] in
+                        guard let self else { return }
+                        let saved = self.performSave(prompting: prompting, allowRecovery: false, allowPrompt: false)
+                        if saved, let pending = self.pendingSelectionAfterGrant {
+                            self.pendingSelectionAfterGrant = nil
+                            self.select(pending.url, revealing: pending.range)
+                        } else {
+                            self.pendingSelectionAfterGrant = nil
+                        }
+                    }
+                    return false
+                }
+
+                if !prompting && dismissedAccessPrompt {
+                    return false
+                }
+            }
+
             errorMessage = "“\(url.lastPathComponent)” couldn’t be saved. \(error.localizedDescription)"
             return false
         }
     }
 
+    private var canPromptForAccess: Bool {
+        hostWindow != nil || accessManager.configuration.customFolderPicker != nil
+    }
+
+    @MainActor
+    private func attemptSilentBookmarkRenewal() -> Bool {
+        isRecoveringSave = true
+        let renewed = accessManager.renewAccess(for: folderURL)
+        isRecoveringSave = false
+        guard renewed else { return false }
+        stopWatching()
+        startWatching()
+        reloadFiles()
+        return true
+    }
+
+    @MainActor
+    private func promptForAccessAndRetry(
+        for url: URL,
+        originalError: Error,
+        retry: @escaping @MainActor () -> Void
+    ) {
+        isPromptingForAccess = true
+        accessManager.promptForAccess(to: folderURL, window: hostWindow) { [weak self] granted in
+            guard let self else { return }
+            self.isPromptingForAccess = false
+            if granted {
+                self.dismissedAccessPrompt = false
+                self.stopWatching()
+                self.startWatching()
+                self.reloadFiles()
+                retry()
+            } else {
+                self.dismissedAccessPrompt = true
+                self.pendingSelectionAfterGrant = nil
+                self.errorMessage = "“\(url.lastPathComponent)” couldn’t be saved. \(originalError.localizedDescription)"
+            }
+        }
+    }
+
+    @MainActor
+    private func handleExternalAccessGrant(_ grantedURL: URL?) {
+        guard !isRecoveringSave, !isPromptingForAccess else { return }
+        if let grantedURL, !FolderScanner.contains(grantedURL.standardizedFileURL, folderURL) {
+            return
+        }
+        dismissedAccessPrompt = false
+        stopWatching()
+        startWatching()
+        reloadFiles()
+        if hasUnsavedChanges {
+            scheduleSave()
+        }
+    }
+
     private func scheduleSave() {
         pendingSave?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.save(prompting: false) }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                _ = self?.save(prompting: false)
+            }
+        }
         pendingSave = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
     }
@@ -287,10 +416,10 @@ final class FolderWorkspace: ObservableObject {
     // MARK: Listing
 
     /// Rescans the folder off the main thread, then calls `completion` with the new listing in place.
-    func reloadFiles(completion: (() -> Void)? = nil) {
+    func reloadFiles(completion: (@MainActor () -> Void)? = nil) {
         scanTask?.cancel()
         let root = folderURL
-        scanTask = Task { [weak self] in
+        scanTask = Task { @MainActor [weak self] in
             let scan = await Task.detached(priority: .userInitiated) {
                 FolderScanner.scan(root, isCancelled: { Task.isCancelled })
             }.value
@@ -300,6 +429,7 @@ final class FolderWorkspace: ObservableObject {
         }
     }
 
+    @MainActor
     private func apply(_ scan: FolderScan) {
         if scan.nodes != tree { tree = scan.nodes }
         if scan.files != files { files = scan.files }
@@ -425,6 +555,7 @@ final class FolderWorkspace: ObservableObject {
 
     /// Opens the note a clicked link points to, if it is a Markdown file in this folder: a relative
     /// link or a `[[wiki link]]`. Returns false for anything else, which opens as usual.
+    @MainActor
     func openLink(_ url: URL) -> Bool {
         guard let current = selectedFile else { return false }
         let target: URL?
@@ -463,38 +594,75 @@ final class FolderWorkspace: ObservableObject {
 
     // MARK: Conflict resolution
 
+    @MainActor
     func resolveConflict(keeping resolution: ConflictResolution) {
         guard let conflict = activeConflict else { return }
         switch resolution {
         case .mine:
-            let text = document.text
-            do {
-                try text.write(to: conflict.file, atomically: true, encoding: .utf8)
-                savedText = text
-                savedModificationDate = Self.modificationDate(for: conflict.file)
-                activeConflict = nil
-            } catch {
-                errorMessage = "“\(conflict.file.lastPathComponent)” couldn’t be saved. \(error.localizedDescription)"
-            }
+            writeConflictMine(conflict, allowRecovery: true, allowPrompt: true)
         case .theirs:
             savedText = conflict.diskText
             savedModificationDate = Self.modificationDate(for: conflict.file)
             document = SwashDocument(text: conflict.diskText)
             activeConflict = nil
         case .copy:
-            let copyURL = conflictCopyURL(for: conflict.file)
-            let text = document.text
-            do {
-                try text.write(to: copyURL, atomically: true, encoding: .utf8)
-                savedText = conflict.diskText
-                savedModificationDate = Self.modificationDate(for: conflict.file)
-                document = SwashDocument(text: conflict.diskText)
-                activeConflict = nil
-                select(copyURL)
-                reloadFiles()
-            } catch {
-                errorMessage = "A conflict copy couldn’t be created. \(error.localizedDescription)"
+            writeConflictCopy(conflict, allowRecovery: true, allowPrompt: true)
+        }
+    }
+
+    @MainActor
+    private func writeConflictMine(_ conflict: FileConflict, allowRecovery: Bool, allowPrompt: Bool) {
+        let text = document.text
+        do {
+            try text.write(to: conflict.file, atomically: true, encoding: .utf8)
+            savedText = text
+            savedModificationDate = Self.modificationDate(for: conflict.file)
+            dismissedAccessPrompt = false
+            activeConflict = nil
+        } catch {
+            if allowRecovery && Self.isBookmarkPermissionError(error, for: conflict.file) {
+                if attemptSilentBookmarkRenewal() {
+                    writeConflictMine(conflict, allowRecovery: false, allowPrompt: false)
+                    return
+                }
+                if allowPrompt && canPromptForAccess {
+                    promptForAccessAndRetry(for: conflict.file, originalError: error) { [weak self] in
+                        self?.writeConflictMine(conflict, allowRecovery: false, allowPrompt: false)
+                    }
+                    return
+                }
             }
+            errorMessage = "“\(conflict.file.lastPathComponent)” couldn’t be saved. \(error.localizedDescription)"
+        }
+    }
+
+    @MainActor
+    private func writeConflictCopy(_ conflict: FileConflict, allowRecovery: Bool, allowPrompt: Bool) {
+        let copyURL = conflictCopyURL(for: conflict.file)
+        let text = document.text
+        do {
+            try text.write(to: copyURL, atomically: true, encoding: .utf8)
+            savedText = conflict.diskText
+            savedModificationDate = Self.modificationDate(for: conflict.file)
+            dismissedAccessPrompt = false
+            document = SwashDocument(text: conflict.diskText)
+            activeConflict = nil
+            select(copyURL)
+            reloadFiles()
+        } catch {
+            if allowRecovery && Self.isBookmarkPermissionError(error, for: copyURL) {
+                if attemptSilentBookmarkRenewal() {
+                    writeConflictCopy(conflict, allowRecovery: false, allowPrompt: false)
+                    return
+                }
+                if allowPrompt && canPromptForAccess {
+                    promptForAccessAndRetry(for: copyURL, originalError: error) { [weak self] in
+                        self?.writeConflictCopy(conflict, allowRecovery: false, allowPrompt: false)
+                    }
+                    return
+                }
+            }
+            errorMessage = "A conflict copy couldn’t be created. \(error.localizedDescription)"
         }
     }
 
@@ -506,8 +674,9 @@ final class FolderWorkspace: ObservableObject {
 
     /// Saves when the window closes or the app quits, when there's no chance to ask: if another
     /// app changed the file, the edits go to a "(Conflict)" copy beside it instead of being lost.
+    @MainActor
     func saveBeforeClosing() {
-        if save(prompting: false) { return }
+        if performSave(prompting: false, allowRecovery: true, allowPrompt: false) { return }
         guard let url = selectedFile, document.text != savedText,
               let diskText = activeConflict?.diskText ?? (try? Self.read(url)), diskText != savedText else { return }
         let copyURL = conflictCopyURL(for: url)
@@ -516,8 +685,52 @@ final class FolderWorkspace: ObservableObject {
             savedText = document.text
             activeConflict = nil
         } catch {
+            if Self.isBookmarkPermissionError(error, for: copyURL), attemptSilentBookmarkRenewal() {
+                do {
+                    try document.text.write(to: copyURL, atomically: true, encoding: .utf8)
+                    savedText = document.text
+                    activeConflict = nil
+                    return
+                } catch let retryError {
+                    errorMessage = "A conflict copy couldn’t be created. \(retryError.localizedDescription)"
+                    return
+                }
+            }
             errorMessage = "A conflict copy couldn’t be created. \(error.localizedDescription)"
         }
+    }
+
+    /// Returns `true` when `error` is a sandbox/permission failure (Cocoa `513`/`257` or POSIX `EPERM`/`EACCES`)
+    /// rather than a Finder-locked (`UF_IMMUTABLE`) file.
+    static func isBookmarkPermissionError(_ error: Error, for targetURL: URL) -> Bool {
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: targetURL.path),
+           (attrs[.immutable] as? Bool) == true {
+            return false
+        }
+        var queue: [NSError] = [error as NSError]
+        var visited = Set<ObjectIdentifier>()
+        while !queue.isEmpty {
+            let current = queue.removeFirst()
+            let id = ObjectIdentifier(current)
+            guard visited.insert(id).inserted else { continue }
+            if current.domain == NSCocoaErrorDomain,
+               current.code == CocoaError.fileWriteNoPermission.rawValue
+                || current.code == CocoaError.fileReadNoPermission.rawValue {
+                return true
+            }
+            if current.domain == NSPOSIXErrorDomain,
+               current.code == Int(POSIXError.EPERM.rawValue)
+                || current.code == Int(POSIXError.EACCES.rawValue) {
+                return true
+            }
+            if let underlying = current.userInfo[NSUnderlyingErrorKey] as? NSError {
+                queue.append(underlying)
+            }
+            for underlying in current.underlyingErrors {
+                queue.append(underlying as NSError)
+            }
+        }
+        return false
     }
 
     func conflictCopyURL(for url: URL) -> URL {

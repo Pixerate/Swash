@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import AppKit
+import MacAppKitExtras
 
 // Exercises folder windows: FolderWorkspace (scanning subfolders, search, links between notes,
 // rename) and the editor hooks the window uses (relative and [[wiki]] link clicks, revealing a
@@ -255,6 +256,96 @@ enum FolderRunner {
         wait(4) { workspace.files.contains { $0.lastPathComponent == "Added.md" } }
 
         workspace.close()
+
+        // MARK: Bookmark Permission Recovery
+        do {
+            let recoveryRoot = outDir.appendingPathComponent("RecoveryNotes").standardizedFileURL
+            try? fm.removeItem(at: recoveryRoot)
+            try fm.createDirectory(at: recoveryRoot, withIntermediateDirectories: true)
+            let firstURL = recoveryRoot.appendingPathComponent("First.md")
+            let secondURL = recoveryRoot.appendingPathComponent("Second.md")
+            try "# First\n".write(to: firstURL, atomically: true, encoding: .utf8)
+            try "# Second\n".write(to: secondURL, atomically: true, encoding: .utf8)
+
+            let suite = "FolderRunner.Recovery.\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer {
+                try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: recoveryRoot.path)
+                try? fm.removeItem(at: recoveryRoot)
+                defaults.removePersistentDomain(forName: suite)
+            }
+
+            let bookmarkData = try recoveryRoot.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+            defaults.set([recoveryRoot.path: bookmarkData], forKey: "recovery_bookmarks")
+
+            var pickerCalls = 0
+            var pickerShouldGrant = true
+            let recoveryAccess = FolderAccessManager(configuration: .init(
+                bookmarksDefaultsKey: "recovery_bookmarks",
+                defaults: defaults,
+                onAccessGranted: { grantedURL in
+                    try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: grantedURL.path)
+                },
+                customFolderPicker: { _, _, completion in
+                    pickerCalls += 1
+                    completion(pickerShouldGrant ? recoveryRoot : nil)
+                }
+            ))
+
+            let recoveryWorkspace = FolderWorkspace(folderURL: recoveryRoot, accessManager: recoveryAccess)
+            recoveryWorkspace.open()
+            wait { recoveryWorkspace.selectedFile != nil }
+            recoveryWorkspace.select(firstURL)
+
+            // 1. Silent bookmark renewal restores write access and succeeds synchronously without prompting
+            let silentText = "# First\n\nSaved after silent renewal.\n"
+            recoveryWorkspace.document.text = silentText
+            try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: recoveryRoot.path)
+            let silentSaved = recoveryWorkspace.save()
+            check("silent bookmark renewal restores write access on save",
+                  silentSaved && pickerCalls == 0 && recoveryWorkspace.errorMessage == nil && !recoveryWorkspace.hasUnsavedChanges,
+                  "saved=\(silentSaved), pickerCalls=\(pickerCalls), error=\(recoveryWorkspace.errorMessage ?? "nil")")
+            check("silent renewal wrote updated text to disk",
+                  (try? String(contentsOf: firstURL, encoding: .utf8)) == silentText)
+
+            // 2. Failed silent renewal prompts for access, saves on grant, and completes deferred select
+            defaults.removeObject(forKey: "recovery_bookmarks")
+            let promptText = "# First\n\nSaved after access prompt.\n"
+            recoveryWorkspace.document.text = promptText
+            try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: recoveryRoot.path)
+            let immediateSelect = recoveryWorkspace.select(secondURL)
+            check("select defers while access prompt is presented", !immediateSelect && pickerCalls == 1)
+            wait { recoveryWorkspace.selectedFile == secondURL && !recoveryWorkspace.hasUnsavedChanges }
+            check("granting access saves pending edits and switches to clicked note",
+                  recoveryWorkspace.selectedFile == secondURL && recoveryWorkspace.errorMessage == nil &&
+                  (try? String(contentsOf: firstURL, encoding: .utf8)) == promptText,
+                  "selected=\(recoveryWorkspace.selectedFile?.lastPathComponent ?? "nil"), error=\(recoveryWorkspace.errorMessage ?? "nil")")
+
+            // 3. Cancelling access prompt preserves edits, reports error, and suppresses repeat autosave prompts
+            defaults.removeObject(forKey: "recovery_bookmarks")
+            pickerShouldGrant = false
+            let cancelledText = "# Second\n\nUnsaved edits kept on cancel.\n"
+            recoveryWorkspace.document.text = cancelledText
+            try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: recoveryRoot.path)
+            _ = recoveryWorkspace.save(prompting: false)
+            wait { pickerCalls == 2 }
+            pump(0.1)
+            check("cancelling access prompt preserves unsaved edits and sets errorMessage",
+                  recoveryWorkspace.document.text == cancelledText && recoveryWorkspace.hasUnsavedChanges && recoveryWorkspace.errorMessage != nil,
+                  "error=\(recoveryWorkspace.errorMessage ?? "nil")")
+
+            recoveryWorkspace.errorMessage = nil
+            _ = recoveryWorkspace.save(prompting: false)
+            pump(0.1)
+            check("repeat autosave suppresses additional access prompts after cancel",
+                  pickerCalls == 2 && recoveryWorkspace.errorMessage == nil,
+                  "pickerCalls=\(pickerCalls), error=\(recoveryWorkspace.errorMessage ?? "nil")")
+
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: recoveryRoot.path)
+            recoveryWorkspace.close()
+        } catch {
+            check("bookmark recovery setup", false, "\(error)")
+        }
 
         // MARK: Editor hooks
 
