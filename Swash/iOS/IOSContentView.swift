@@ -43,9 +43,9 @@ struct IOSContentView: View {
     @State private var renameError: String?
     @State private var linkPrompt: LinkPrompt?
     @State private var dismissedFolderBanner: URL?
-    /// Global y of the top safe-area edge and of the editor, which extends under the bar.
-    @State private var safeAreaTop: CGFloat = 0
-    @State private var editorTop: CGFloat = 0
+    /// How far the bar (and banner) overlap the editor, which extends under them.
+    @State private var barInset: CGFloat = 0
+    private static let documentScreenSpace = "documentScreen"
     @ObservedObject private var folderAccessManager = FolderAccessManager.shared
     private var typography = IOSTypographySettings()
     @State private var features = IOSDocumentFeaturesModel()
@@ -203,13 +203,18 @@ struct IOSContentView: View {
         // The editors fill the window, so text scrolls under the navigation bar and gets its
         // scroll-edge effect; the banner joins that bar instead of pushing the editor down
         ZStack {
-            // Where the safe area (bar and banner) ends; the editor below starts at the window top
-            Color.clear
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { safeAreaTop = $0 }
-            content(topInset: max(0, safeAreaTop - editorTop))
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { editorTop = $0 }
+            // The editor reaches up under the bar (and banner) by however far its top sits above
+            // the safe area, which is this ZStack's top. Measured in the ZStack's own space, not
+            // as two global positions: an iPhone Duo's fold left a stale global position behind,
+            // so leaving distraction-free on the open screen put the first line under the bar
+            // (GOTCHAS #135)
+            content(topInset: barInset)
+                .onGeometryChange(for: CGFloat.self) {
+                    -$0.frame(in: .named(Self.documentScreenSpace)).minY
+                } action: { barInset = max(0, $0) }
                 .ignoresSafeArea(.container, edges: [.top, .bottom])
         }
+        .coordinateSpace(.named(Self.documentScreenSpace))
         .overlay(alignment: .topTrailing) {
             // Distraction-free hides the bar, so its exit and the focus options float here
             if chrome.showsFloatingControl {
