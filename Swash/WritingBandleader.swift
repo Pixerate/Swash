@@ -890,6 +890,11 @@ enum WritingBandleaderFactory {
         NoneWritingBandleader()
     }
 
+    /// Presents the Swash Pro paywall sheet from shared editor code (#268). Set by the app at
+    /// launch; `nil` in Quick Look and headless CLI runners. Calls `onUnlocked` on the main actor
+    /// if Swash Pro becomes active.
+    nonisolated(unsafe) static var presentPaywall: ((_ onUnlocked: @escaping @MainActor () -> Void) -> Void)?
+
     static func makeBandleader(_ provider: WritingPartnerProvider) -> any WritingBandleader {
         switch provider {
         case .none:

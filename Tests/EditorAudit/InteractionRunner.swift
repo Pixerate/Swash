@@ -1411,6 +1411,8 @@ struct InteractionRunner {
                  log("writing-partner-split-list-copyedit-undo", "⌘Z", boxCopy.text, expect: split)
                  coordCopy.writingPartner.setBandleaderForTesting(nil)
 
+                 let savedIsPixerate = WritingBandleaderFactory.isPixerateAvailable
+                 WritingBandleaderFactory.isPixerateAvailable = { true }
                  defaults.set(WritingPartnerMode.ghostwrite.rawValue, forKey: WritingPartnerDefaults.mode)
                  let boxGhost = TextBox(split)
                  let tvGhost = makeEditor(boxGhost, styled: false)
@@ -1433,6 +1435,53 @@ struct InteractionRunner {
                  pump(0.1)
                  log("writing-partner-split-list-ghostwrite-revert", "revert Ghostwrite", boxGhost.text, expect: split)
                  coordGhost.writingPartner.setBandleaderForTesting(nil)
+
+                 // Stored Ghostwrite without Pro behaves as Copyedit and keeps UserDefaults intact (#268)
+                 WritingBandleaderFactory.isPixerateAvailable = { false }
+                 let boxLapsed = TextBox(split)
+                 let tvLapsed = makeEditor(boxLapsed, styled: false)
+                 let coordLapsed = tvLapsed.delegate as! SwashTextView.Coordinator
+                 caretAfter("Third", in: tvLapsed)
+                 let detLapsed = WritingPauseDetector(pauseDelay: 0)
+                 detLapsed.noteTyping(character: 0x0A, paragraph: split, range: NSRange(location: 0, length: (split as NSString).length),
+                                      caret: (split as NSString).length, enterEndedSentence: true)
+                 coordLapsed.writingPartner.setBandleaderForTesting(makeSplitStub())
+                 coordLapsed.writingPartner.setPauseDetectorForTesting(detLapsed)
+                 coordLapsed.writingPartner.triggerPauseCheckForTesting(in: tvLapsed, coordinator: coordLapsed)
+                 waitForPartner(tvLapsed)
+                 let lapsedOffered = coordLapsed.writingPartner.hasActiveSuggestion
+                 let lapsedStored = defaults.string(forKey: WritingPartnerDefaults.mode) ?? ""
+                 log("writing-partner-split-list-lapsed-ghostwrite", "stored ghostwrite without Pro",
+                     "offered=\(lapsedOffered) text=\(boxLapsed.text) stored=\(lapsedStored)",
+                     expect: "offered=true text=\(split) stored=ghostwrite")
+                 coordLapsed.writingPartner.setBandleaderForTesting(nil)
+                 WritingBandleaderFactory.isPixerateAvailable = savedIsPixerate
+
+                 // PartnerIntroductionView Pro gating (#268)
+                 let intro = PartnerIntroductionView(frame: NSRect(origin: .zero, size: PartnerIntroductionView.preferredSize))
+                 var chosenFree: WritingPartnerMode?
+                 var paywallOpened = 0
+                 intro.configure(
+                     onChooseMode: { chosenFree = $0 },
+                     onRequirePro: { paywallOpened += 1 },
+                     isSubscribed: false,
+                     onDismiss: {}
+                 )
+                 let freeTitle = intro.ghostwriteButton.title
+                 let freeAx = intro.ghostwriteButton.accessibilityLabel() ?? ""
+                 intro.ghostwriteButton.performClick(nil)
+                 var chosenPro: WritingPartnerMode?
+                 intro.configure(
+                     onChooseMode: { chosenPro = $0 },
+                     onRequirePro: { paywallOpened += 1 },
+                     isSubscribed: true,
+                     onDismiss: {}
+                 )
+                 let proTitle = intro.ghostwriteButton.title
+                 intro.ghostwriteButton.performClick(nil)
+                 log("writing-partner-intro-pro-gating", "PartnerIntroductionView Free vs Pro",
+                     "free=\(freeTitle) ax=\(freeAx) chosenFree=\(chosenFree?.rawValue ?? "none") paywall=\(paywallOpened) pro=\(proTitle) chosenPro=\(chosenPro?.rawValue ?? "none")",
+                     expect: "free=Ghostwrite · Pro ax=Ghostwrite, requires Swash Pro chosenFree=none paywall=1 pro=Ghostwrite chosenPro=ghostwrite")
              }
 
              // Inline MCP Agent Presence & Bidirectional Cursor Remapping (#151)

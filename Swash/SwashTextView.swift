@@ -952,11 +952,19 @@ class SwashNSTextView: NSTextView {
                 coordinator.writingPartner.chooseIntroductionMode(.copyedit, in: self, coordinator: coordinator)
                 return true
             })
-            actions.append(NSAccessibilityCustomAction(name: "Turn on Ghostwrite") { [weak self, weak coordinator] in
-                guard let self, let coordinator else { return false }
-                coordinator.writingPartner.chooseIntroductionMode(.ghostwrite, in: self, coordinator: coordinator)
-                return true
-            })
+            if WritingBandleaderFactory.isPixerateAvailable() {
+                actions.append(NSAccessibilityCustomAction(name: "Turn on Ghostwrite") { [weak self, weak coordinator] in
+                    guard let self, let coordinator else { return false }
+                    coordinator.writingPartner.chooseIntroductionMode(.ghostwrite, in: self, coordinator: coordinator)
+                    return true
+                })
+            } else {
+                actions.append(NSAccessibilityCustomAction(name: "Ghostwrite (Swash Pro)") { [weak self, weak coordinator] in
+                    guard let self, let coordinator else { return false }
+                    coordinator.writingPartner.requestGhostwriteFromIntroduction(in: self, coordinator: coordinator)
+                    return true
+                })
+            }
             actions.append(NSAccessibilityCustomAction(name: "Not now") { [weak self, weak coordinator] in
                 guard let self, let coordinator else { return false }
                 coordinator.writingPartner.dismissIntroduction(in: self)

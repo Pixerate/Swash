@@ -2236,6 +2236,40 @@ do {
     check(!WritingPartnerDefaults.announceMarks(UserDefaults(suiteName: "marks-tests-empty")!), "Announcing marks is off unless asked for")
 }
 
+// MARK: - Swash Pro gating for Ghostwrite (#268)
+do {
+    check(WritingPartnerMode.off.effective(isSubscribed: false) == .off, "Off stays Off without Pro")
+    check(WritingPartnerMode.off.effective(isSubscribed: true) == .off, "Off stays Off with Pro")
+    check(WritingPartnerMode.copyedit.effective(isSubscribed: false) == .copyedit, "Copyedit stays Copyedit without Pro")
+    check(WritingPartnerMode.copyedit.effective(isSubscribed: true) == .copyedit, "Copyedit stays Copyedit with Pro")
+    check(WritingPartnerMode.ghostwrite.effective(isSubscribed: false) == .copyedit, "Ghostwrite acts as Copyedit without Pro")
+    check(WritingPartnerMode.ghostwrite.effective(isSubscribed: true) == .ghostwrite, "Ghostwrite stays Ghostwrite with Pro")
+    check(!WritingPartnerMode.copyedit.hasLapsedGhostwrite(isSubscribed: false), "Copyedit is not lapsed Ghostwrite")
+    check(WritingPartnerMode.ghostwrite.hasLapsedGhostwrite(isSubscribed: false), "Ghostwrite without Pro is lapsed")
+    check(!WritingPartnerMode.ghostwrite.hasLapsedGhostwrite(isSubscribed: true), "Ghostwrite with Pro is not lapsed")
+
+    let suiteName = "ghostwrite-pro-gating-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defaults.removePersistentDomain(forName: suiteName)
+    let savedIsPixerate = WritingBandleaderFactory.isPixerateAvailable
+    defer {
+        WritingBandleaderFactory.isPixerateAvailable = savedIsPixerate
+        defaults.removePersistentDomain(forName: suiteName)
+    }
+
+    defaults.set(WritingPartnerMode.ghostwrite.rawValue, forKey: WritingPartnerDefaults.mode)
+    WritingBandleaderFactory.isPixerateAvailable = { false }
+    check(WritingPartnerDefaults.mode(defaults) == .copyedit, "Stored Ghostwrite resolves to Copyedit while Pro is inactive")
+    check(WritingPartnerDefaults.storedMode(defaults) == .ghostwrite, "Stored Ghostwrite preference is preserved while Pro is inactive")
+    check(defaults.string(forKey: WritingPartnerDefaults.mode) == WritingPartnerMode.ghostwrite.rawValue, "UserDefaults string remains ghostwrite")
+    let migrated = WritingPartnerDefaults.migrateExistingInstall(defaults)
+    check(migrated == .ghostwrite && defaults.string(forKey: WritingPartnerDefaults.mode) == WritingPartnerMode.ghostwrite.rawValue,
+          "migrateExistingInstall preserves stored ghostwrite before entitlements load")
+
+    WritingBandleaderFactory.isPixerateAvailable = { true }
+    check(WritingPartnerDefaults.mode(defaults) == .ghostwrite, "Stored Ghostwrite returns as soon as Pro becomes active")
+}
+
 runFormattingTests()
 
 print("\(passes) passed, \(failures) failed")

@@ -66,6 +66,11 @@ final class SwashAppDelegate: NSObject, UIApplicationDelegate {
         // The writing partner's pause tier: Pixerate with Swash Pro, else Apple Intelligence (#109)
         WritingBandleaderFactory.installPixerateBandleader()
         WritingBandleaderFactory.installOnDeviceBandleader()
+        WritingBandleaderFactory.presentPaywall = { onUnlocked in
+            MainActor.assumeIsolated {
+                SwashProPaywallPresenter.present(onUnlocked: onUnlocked)
+            }
+        }
         return true
     }
 
