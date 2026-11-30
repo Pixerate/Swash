@@ -1073,7 +1073,8 @@ class SwashNSTextView: NSTextView {
         // A mark: each candidate, and keeping the text as written (#128)
         if let coordinator = delegate as? SwashTextView.Coordinator,
            let mark = coordinator.writingPartner.mark(at: convert(event.locationInWindow, from: nil), in: self, coordinator: coordinator) {
-            let keep = NSMenuItem(title: "Keep “\(mark.original)”", action: #selector(keepMarkAsWritten(_:)), keyEquivalent: "")
+            let keepTitle = mark.markRange != nil ? "Keep as Written" : "Keep “\(mark.original)”"
+            let keep = NSMenuItem(title: keepTitle, action: #selector(keepMarkAsWritten(_:)), keyEquivalent: "")
             keep.target = self
             keep.representedObject = mark.id
             menu?.insertItem(.separator(), at: 0)

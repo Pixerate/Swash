@@ -407,6 +407,8 @@ nonisolated enum PunctuationRule: String, CaseIterable, Codable, Sendable {
     /// Formatting voice, Copyedit's auto-formatting (#229): a short title line on its own, followed
     /// by the text it introduces, becomes a heading.
     case formatTitleLines
+    /// Pause-tier suggestion (#267): unmatched opening quotes or brackets, or mis-curled closing quotes.
+    case unmatchedMarks
 
     /// Curly quotes, dashes and ellipses: style, not correction. The strip-and-restore eval and the
     /// voice tests leave them out; in the app, curly quotes has a switch and the others are learned.
@@ -415,6 +417,9 @@ nonisolated enum PunctuationRule: String, CaseIterable, Codable, Sendable {
     /// The Formatting voice's rules (#113): they tidy Markdown, not words, so the Punctuate voice's
     /// tests and the strip-and-restore eval leave them out.
     var isFormatting: Bool { FormattingVoice.rules.contains(self) }
+
+    /// Pause-only suggestion rules (#267) that are excluded from bandleader voice state and strip-and-restore eval.
+    var isSuggestionOnly: Bool { self == .unmatchedMarks }
 
     /// The four grammar rules (#111): always on (#229) and learn from ⌘Z.
     var isGrammar: Bool {
@@ -452,6 +457,7 @@ nonisolated enum PunctuationRule: String, CaseIterable, Codable, Sendable {
         case .formatTables: return "Table columns"
         case .formatLinks: return "Bare links"
         case .formatTitleLines: return "Title lines as headings"
+        case .unmatchedMarks: return "Unmatched quotes and brackets"
         }
     }
 
@@ -467,6 +473,7 @@ nonisolated enum PunctuationRule: String, CaseIterable, Codable, Sendable {
         case .formatTables: return "Columns lined up"
         case .formatLinks: return "https://… → <https://…>"
         case .formatTitleLines: return "Next steps → ## Next steps"
+        case .unmatchedMarks: return "He said “hello. → He said “hello.”"
         default: return nil
         }
     }
@@ -525,8 +532,9 @@ nonisolated struct WritingPartnerStats: Codable, Equatable, Sendable {
         var totalKept = 0
         var totalUndone = 0
 
-        // The bandleader's voice state is the Punctuate voice's: formatting isn't part of its schema
-        for rule in PunctuationRule.allCases where !rule.isFormatting {
+        // The bandleader's voice state is the Punctuate voice's: formatting and local suggestion-only
+        // rules aren't part of its schema
+        for rule in PunctuationRule.allCases where !rule.isFormatting && !rule.isSuggestionOnly {
             let key = Self.schemaRuleKey(for: rule)
             let entry = rules[rule.rawValue]
             let kept = entry?.kept ?? 0
@@ -571,6 +579,7 @@ nonisolated struct WritingPartnerStats: Codable, Equatable, Sendable {
         case .formatTables: return "format-tables"
         case .formatLinks: return "format-links"
         case .formatTitleLines: return "format-title-lines"
+        case .unmatchedMarks: return "unmatched-marks"
         }
     }
     func save(_ defaults: UserDefaults = .standard, voice: WritingPartnerVoice = .punctuate) {

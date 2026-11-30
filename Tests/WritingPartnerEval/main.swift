@@ -948,7 +948,8 @@ nonisolated enum Scorer {
                         isRestored = finalNorm.lowercased() == origNorm.lowercased()
                     case .pronounI, .capitals, .properCapitals, .terminalPunctuation, .clauseComma, .curlyQuotes, .dashes, .ellipses,
                          .doubledWords, .aAndAn, .agreementAndTense, .missingWords,
-                         .formatLists, .formatHeadings, .formatSpacing, .formatSpans, .formatEmphasis, .formatTasks, .formatTables, .formatLinks, .formatTitleLines:
+                         .formatLists, .formatHeadings, .formatSpacing, .formatSpans, .formatEmphasis, .formatTasks, .formatTables, .formatLinks, .formatTitleLines,
+                         .unmatchedMarks:
                         isRestored = finalNorm == origNorm
                     }
                     if isRestored {
@@ -969,7 +970,8 @@ nonisolated enum Scorer {
                         isWrong = finalNorm.lowercased() != origNorm.lowercased()
                     case .pronounI, .capitals, .properCapitals, .terminalPunctuation, .clauseComma, .curlyQuotes, .dashes, .ellipses,
                          .doubledWords, .aAndAn, .agreementAndTense, .missingWords,
-                         .formatLists, .formatHeadings, .formatSpacing, .formatSpans, .formatEmphasis, .formatTasks, .formatTables, .formatLinks, .formatTitleLines:
+                         .formatLists, .formatHeadings, .formatSpacing, .formatSpans, .formatEmphasis, .formatTasks, .formatTables, .formatLinks, .formatTitleLines,
+                         .unmatchedMarks:
                         isWrong = finalNorm != origNorm
                     }
                     if isWrong {
@@ -1089,7 +1091,7 @@ nonisolated struct EvalBaseline: Codable, Equatable, Sendable {
 
     static func from(summary: EvalSummary, seed: UInt64, margin: Double, ruleMargin: Double) -> EvalBaseline {
         var rulesMap: [String: RuleMetrics] = [:]
-        for rule in PunctuationRule.allCases where !rule.isFormatting {
+        for rule in PunctuationRule.allCases where !rule.isFormatting && !rule.isSuggestionOnly {
             let s = summary.perRule[rule] ?? RuleScore()
             rulesMap[rule.rawValue] = RuleMetrics(
                 stripped: s.stripped,
@@ -1238,7 +1240,7 @@ nonisolated enum ReportGenerator {
         md.append("")
         md.append("| Rule | Description | Stripped | Restored | Missed | Wrong | Precision | Recall | F1 |")
         md.append("| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
-        for rule in PunctuationRule.allCases where !rule.isFormatting {
+        for rule in PunctuationRule.allCases where !rule.isFormatting && !rule.isSuggestionOnly {
             let s = summary.perRule[rule] ?? RuleScore()
             md.append(
                 "| `\(rule.rawValue)` | \(rule.title) | \(s.stripped) | \(s.restored) | \(s.missed) | \(s.wrong) | \(pct(s.precision)) | \(pct(s.recall)) | \(pct(s.f1)) |"
