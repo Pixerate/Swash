@@ -1,0 +1,73 @@
+name: App Store Build
+
+# The App Store variants ("Swash (App Store)", Release-AppStore) build on main, not on every PR,
+# where each took 16-20 minutes of a job that already builds Release. A PR that breaks only these
+# builds is caught here after merging (GOTCHAS #133). Run it on a branch from the Actions tab to
+# check one before merging.
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'site/**'
+  workflow_dispatch:
+
+# A burst of merges builds only the newest
+concurrency:
+  group: app-store-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-macos:
+    name: Build Mac App Store
+    runs-on: xcode-27
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Set up Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '^27.1'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Build Mac App Store (Release-AppStore, ad-hoc signed)
+        run: |
+          xcodebuild -scheme "Swash (App Store)" \
+            -destination 'generic/platform=macOS' \
+            -configuration Release-AppStore \
+            -derivedDataPath build-appstore \
+            CODE_SIGN_IDENTITY="-"
+
+      - name: Verify Mac App Store build (Sparkle isolation)
+        run: scripts/verify_app_store_build.sh build-appstore/Build/Products/Release-AppStore/Swash.app
+
+  build-ios:
+    name: Build iOS App Store (Simulator)
+    runs-on: xcode-27
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Set up Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '^27.1'
+
+      - name: Build iOS App Store (Release-AppStore, iOS Simulator, unsigned)
+        run: |
+          xcodebuild -scheme "Swash (App Store)" \
+            -destination 'generic/platform=iOS Simulator' \
+            -configuration Release-AppStore \
+            -derivedDataPath build-appstore-ios \
+            CODE_SIGNING_ALLOWED=NO
