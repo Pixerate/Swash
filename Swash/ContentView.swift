@@ -2159,7 +2159,7 @@ struct ContentView: View {
 /// aren't Equatable, so SwiftUI compares them by their bits: a closure made in `body` differs every
 /// time and re-runs the commands that read it, then the document's scene (GOTCHAS #116). A closure
 /// published on its own also differs every time, because passing it to the generic
-/// `focusedSceneValue` wraps it in a new thunk, so each is published inside a struct. The
+/// `focusedSceneValue` wraps it in a new thunk (GOTCHAS #142), so each is published inside a struct. The
 /// `on…` handlers are pointed at the current view on each pass; the published closures never change.
 @MainActor
 private final class FocusedActions {

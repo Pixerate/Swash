@@ -11,7 +11,7 @@
 
 import SwiftUI
 #if os(iOS)
-/// Opens the Swash Pro paywall from an iPadOS hardware-keyboard menu command (GOTCHAS #116).
+/// Opens the Swash Pro paywall from an iPadOS hardware-keyboard menu command (GOTCHAS #142).
 struct ProPaywallAction {
     let show: () -> Void
     func callAsFunction() { show() }

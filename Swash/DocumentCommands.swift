@@ -74,7 +74,7 @@ enum DocumentCommand {
 }
 
 /// The focused document's handler for its menu commands; a struct for the same reason as
-/// `FormatCommandHandler` (GOTCHAS #116).
+/// `FormatCommandHandler` (GOTCHAS #142).
 struct DocumentCommandHandler {
     let perform: (DocumentCommand) -> Void
 
