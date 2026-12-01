@@ -125,6 +125,8 @@ struct ContentView: View {
     @State private var partnerMarkCount = 0
     /// Writing Partner Edits (#229): the partner's edit layers for this document.
     @State private var showPartnerEdits = false
+    /// Swash Pro paywall sheet when choosing a Pro-gated partner mode (#268, #269).
+    @State private var showProPaywall = false
 
     @AppStorage(EditorTypography.Keys.font) private var typographyFont: TypographyFont = .system
     @AppStorage(EditorTypography.Keys.textSize) private var typographyTextSize: Double = Double(EditorTypography.defaultTextSize)
@@ -229,6 +231,11 @@ struct ContentView: View {
                                     revert: { editor.revertPartnerEdits($0) },
                                     onDone: { showPartnerEdits = false })
         }
+        .sheet(isPresented: $showProPaywall) {
+            if let makeSheet = WritingPartnerProBridge.shared.makePaywallSheet {
+                makeSheet()
+            }
+        }
     }
 
     /// The outline and document layout with the toolbar.
@@ -288,6 +295,23 @@ struct ContentView: View {
             // menu switches with ⌘1 / ⌘2, and Customize Toolbar can add the switch back
             .defaultCustomization(.hidden)
             
+            ToolbarItem(id: "writingPartner", placement: .primaryAction) {
+                WritingPartnerToolbarMenu(
+                    isPaused: $isPartnerPaused,
+                    isEnabled: isEditable && activity.isWriting && !distractionFree,
+                    onPauseToggle: {
+                        if !NSApp.sendAction(#selector(SwashNSTextView.toggleWritingPartnerPause(_:)), to: nil, from: nil) {
+                            handleDocumentCommand(.togglePartnerPause)
+                        }
+                    },
+                    onShowEdits: { showPartnerEdits = true },
+                    onShowPaywall: { showProPaywall = true }
+                )
+            }
+            // Not in the default toolbar (docs/READING_AND_WRITING.md, principle 4): people add it
+            // via Customize Toolbar, and Edit › Writing Partner is always in the menu bar.
+            .defaultCustomization(.hidden)
+
             ToolbarItem(id: "share", placement: .primaryAction) {
                 ShareLink(
                     item: document.text,
@@ -440,7 +464,8 @@ struct ContentView: View {
                         writingOptions: writingOptions,
                         typography: typography,
                         isPartnerPaused: isPartnerPaused,
-                        onPartnerPauseChange: { isPartnerPaused = $0 }
+                        onPartnerPauseChange: { isPartnerPaused = $0 },
+                        onRequestProPaywall: { showProPaywall = true }
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(bubbleMenuOverlay)
@@ -459,7 +484,8 @@ struct ContentView: View {
                         writingOptions: writingOptions,
                         typography: typography,
                         isPartnerPaused: isPartnerPaused,
-                        onPartnerPauseChange: { isPartnerPaused = $0 }
+                        onPartnerPauseChange: { isPartnerPaused = $0 },
+                        onRequestProPaywall: { showProPaywall = true }
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(bubbleMenuOverlay)
@@ -579,6 +605,7 @@ struct ContentView: View {
             exportActions: focusedActions.exportActions,
             distractionFree: DistractionFreeToggle(isOn: distractionFree, toggle: focusedActions.toggleDistractionFree),
             partnerPaused: $isPartnerPaused,
+            isDocumentWriting: isEditable && activity.isWriting,
             window: window,
             onExitFullScreen: {
                 // Leaving full screen (Esc, the green button) ends distraction-free writing too
@@ -1955,6 +1982,8 @@ struct ContentView: View {
             if !editor.stepPartnerMarks(by: -1) { NSSound.beep() }
         case .showPartnerEdits:
             showPartnerEdits = true
+        case .showProPaywall:
+            showProPaywall = true
         }
     }
     
@@ -2030,6 +2059,7 @@ private struct ExportAndWritingCommandsModifier: ViewModifier {
     let exportActions: DocumentExportActions
     let distractionFree: DistractionFreeToggle
     let partnerPaused: Binding<Bool>
+    let isDocumentWriting: Bool
     let window: NSWindow?
     let onExitFullScreen: () -> Void
 
@@ -2038,11 +2068,137 @@ private struct ExportAndWritingCommandsModifier: ViewModifier {
             .focusedSceneValue(\.documentExportActions, exportActions)
             .focusedSceneValue(\.distractionFreeToggle, distractionFree)
             .focusedSceneValue(\.partnerPaused, partnerPaused)
+            .focusedSceneValue(\.isDocumentWriting, isDocumentWriting)
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { notification in
                 guard let window, (notification.object as? NSWindow) === window else { return }
                 onExitFullScreen()
             }
     }
+}
+
+/// Toolbar menu button for switching the app-wide writing partner mode (#269) and pausing or
+/// reviewing edits for the current document.
+struct WritingPartnerToolbarMenu: View {
+    var proBridge: WritingPartnerProBridge = .shared
+    var previewMode: WritingPartnerMode? = nil
+    @AppStorage(WritingPartnerDefaults.mode) private var storedMode: WritingPartnerMode = .copyedit
+    @Binding var isPaused: Bool
+    var isEnabled: Bool = true
+    var onPauseToggle: () -> Void
+    var onShowEdits: () -> Void
+    var onShowPaywall: () -> Void
+
+    private var activeStoredMode: WritingPartnerMode { previewMode ?? storedMode }
+    private var effectiveMode: WritingPartnerMode { proBridge.effectiveMode(for: activeStoredMode) }
+    private var symbolName: String {
+        (effectiveMode != .off && isPaused) ? WritingPartnerMode.pausedSymbolName : effectiveMode.symbolName
+    }
+    private var accessibilityValue: String {
+        if effectiveMode == .off { return "Off" }
+        return isPaused ? "\(effectiveMode.title), Paused" : effectiveMode.title
+    }
+
+    var body: some View {
+        Menu {
+            ForEach(WritingPartnerMode.allCases) { mode in
+                Toggle(isOn: Binding(
+                    get: { effectiveMode == mode },
+                    set: { isOn in
+                        guard isOn else { return }
+                        proBridge.selectMode(mode, onPaywall: onShowPaywall)
+                    }
+                )) {
+                    if mode == .ghostwrite && !proBridge.isSubscribed {
+                        Label("Ghostwrite (Swash Pro)", systemImage: "lock")
+                    } else {
+                        Label(mode.title, systemImage: mode.symbolName)
+                    }
+                }
+                .help(mode.summary)
+            }
+            if activeStoredMode == .ghostwrite && !proBridge.isSubscribed && proBridge.hasLoadedEntitlements {
+                Text("Ghostwrite comes back with Swash Pro")
+                    .foregroundStyle(.secondary)
+            }
+            if effectiveMode != .off {
+                Divider()
+                Button(isPaused ? "Resume Writing Partner" : "Pause Writing Partner", action: onPauseToggle)
+            }
+            Divider()
+            Button("Writing Partner Edits…", action: onShowEdits)
+        } label: {
+            Label("Writing Partner", systemImage: symbolName)
+        }
+        .disabled(!isEnabled)
+        .help("Writing Partner: \(accessibilityValue)")
+        .accessibilityLabel("Writing Partner")
+        .accessibilityValue(accessibilityValue)
+    }
+}
+
+#Preview("Writing Partner Toolbar - Off") {
+    @Previewable @State var isPaused = false
+    WritingPartnerToolbarMenu(
+        proBridge: .preview(isSubscribed: false),
+        previewMode: .off,
+        isPaused: $isPaused,
+        onPauseToggle: {},
+        onShowEdits: {},
+        onShowPaywall: {}
+    )
+    .padding()
+}
+
+#Preview("Writing Partner Toolbar - Copyedit (Free)") {
+    @Previewable @State var isPaused = false
+    WritingPartnerToolbarMenu(
+        proBridge: .preview(isSubscribed: false),
+        previewMode: .copyedit,
+        isPaused: $isPaused,
+        onPauseToggle: {},
+        onShowEdits: {},
+        onShowPaywall: {}
+    )
+    .padding()
+}
+
+#Preview("Writing Partner Toolbar - Copyedit (Paused)") {
+    @Previewable @State var isPaused = true
+    WritingPartnerToolbarMenu(
+        proBridge: .preview(isSubscribed: true),
+        previewMode: .copyedit,
+        isPaused: $isPaused,
+        onPauseToggle: {},
+        onShowEdits: {},
+        onShowPaywall: {}
+    )
+    .padding()
+}
+
+#Preview("Writing Partner Toolbar - Ghostwrite (Pro)") {
+    @Previewable @State var isPaused = false
+    WritingPartnerToolbarMenu(
+        proBridge: .preview(isSubscribed: true),
+        previewMode: .ghostwrite,
+        isPaused: $isPaused,
+        onPauseToggle: {},
+        onShowEdits: {},
+        onShowPaywall: {}
+    )
+    .padding()
+}
+
+#Preview("Writing Partner Toolbar - Ghostwrite Fallback (No Pro)") {
+    @Previewable @State var isPaused = false
+    WritingPartnerToolbarMenu(
+        proBridge: .preview(isSubscribed: false),
+        previewMode: .ghostwrite,
+        isPaused: $isPaused,
+        onPauseToggle: {},
+        onShowEdits: {},
+        onShowPaywall: {}
+    )
+    .padding()
 }
 
 #Preview("macOS Editor - Standard") {

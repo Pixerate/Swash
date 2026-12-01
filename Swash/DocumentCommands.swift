@@ -15,7 +15,7 @@ enum DocumentCommand {
     case copyHeadingLink, copyMarkdownLink, copyFilePath
     case acceptSuggestion, dismissSuggestion, togglePartnerPause
     case reviewPartnerMarks, nextPartnerMark, previousPartnerMark
-    case showPartnerEdits
+    case showPartnerEdits, showProPaywall
 }
 
 /// The focused document's handler for its menu commands; a struct for the same reason as
@@ -47,6 +47,11 @@ struct PixieVisibilityKey: FocusedValueKey {
 /// Whether the writing partner is paused for the focused document (#112).
 struct PartnerPausedKey: FocusedValueKey {
     typealias Value = Binding<Bool>
+}
+
+/// Whether the focused document is currently in writing mode and editable (#269, #291).
+struct DocumentWritingKey: FocusedValueKey {
+    typealias Value = Bool
 }
 
 /// The focused document's view mode and a way to switch it, for the View menu.
@@ -89,6 +94,11 @@ extension FocusedValues {
         get { self[PartnerPausedKey.self] }
         set { self[PartnerPausedKey.self] = newValue }
     }
+
+    var isDocumentWriting: Bool? {
+        get { self[DocumentWritingKey.self] }
+        set { self[DocumentWritingKey.self] = newValue }
+    }
 }
 
 /// Edit menu "Copy …" items and the View menu's view modes and outline toggle.
@@ -99,63 +109,98 @@ struct DocumentMenuCommands: Commands {
     @FocusedValue(\.outlineVisibility) private var showOutline
     @FocusedValue(\.pixieVisibility) private var showPixie
     @FocusedValue(\.partnerPaused) private var partnerPaused
+    @FocusedValue(\.isDocumentWriting) private var isDocumentWriting
+    @AppStorage(WritingPartnerDefaults.mode) private var storedPartnerMode: WritingPartnerMode = .copyedit
+
+    private var proBridge: WritingPartnerProBridge { .shared }
+    private var effectivePartnerMode: WritingPartnerMode { proBridge.effectiveMode(for: storedPartnerMode) }
+    private var partnerMenuEnabled: Bool { handler != nil && (isDocumentWriting ?? false) }
 
     var body: some Commands {
         CommandGroup(after: .undoRedo) {
             Divider()
-            Button("Accept Suggestion") {
-                if !NSApp.sendAction(#selector(SwashNSTextView.acceptSuggestion(_:)), to: nil, from: nil) {
-                    handler?(.acceptSuggestion)
+            Menu("Writing Partner") {
+                ForEach(WritingPartnerMode.allCases) { mode in
+                    Toggle(isOn: Binding(
+                        get: { effectivePartnerMode == mode },
+                        set: { isOn in
+                            guard isOn else { return }
+                            proBridge.selectMode(mode) {
+                                handler?(.showProPaywall)
+                            }
+                        }
+                    )) {
+                        if mode == .ghostwrite && !proBridge.isSubscribed {
+                            Label("Ghostwrite (Swash Pro)", systemImage: "lock")
+                        } else {
+                            Text(mode.title)
+                        }
+                    }
+                    .keyboardShortcut(KeyEquivalent(mode.shortcutDigit), modifiers: [.command, .option, .control])
+                    .help(mode.summary)
+                    .disabled(!partnerMenuEnabled)
                 }
-            }
-            .keyboardShortcut(.return, modifiers: .option)
-            .disabled(handler == nil)
-            Button("Dismiss Suggestion") {
-                if !NSApp.sendAction(#selector(SwashNSTextView.dismissSuggestion(_:)), to: nil, from: nil) {
-                    handler?(.dismissSuggestion)
+                if storedPartnerMode == .ghostwrite && !proBridge.isSubscribed && proBridge.hasLoadedEntitlements {
+                    Text("Ghostwrite comes back with Swash Pro")
+                        .foregroundStyle(.secondary)
                 }
-            }
-            .disabled(handler == nil)
-            Button(partnerPaused?.wrappedValue == true ? "Resume Writing Partner" : "Pause Writing Partner") {
-                if !NSApp.sendAction(#selector(SwashNSTextView.toggleWritingPartnerPause(_:)), to: nil, from: nil) {
-                    handler?(.togglePartnerPause)
+                Divider()
+                Button(partnerPaused?.wrappedValue == true ? "Resume Writing Partner" : "Pause Writing Partner") {
+                    if !NSApp.sendAction(#selector(SwashNSTextView.toggleWritingPartnerPause(_:)), to: nil, from: nil) {
+                        handler?(.togglePartnerPause)
+                    }
                 }
-            }
-            .keyboardShortcut("p", modifiers: [.command, .option])
-            .disabled(handler == nil)
-            // What the partner isn't sure about (#128)
-            Button("Review What to Check") {
-                if !NSApp.sendAction(#selector(SwashNSTextView.reviewPartnerMarks(_:)), to: nil, from: nil) {
-                    handler?(.reviewPartnerMarks)
+                .keyboardShortcut("p", modifiers: [.command, .option])
+                .disabled(!partnerMenuEnabled || effectivePartnerMode == .off)
+                Divider()
+                Button("Accept Suggestion") {
+                    if !NSApp.sendAction(#selector(SwashNSTextView.acceptSuggestion(_:)), to: nil, from: nil) {
+                        handler?(.acceptSuggestion)
+                    }
                 }
-            }
-            .keyboardShortcut("'", modifiers: [.command, .option])
-            .disabled(handler == nil)
-            Button("Next to Check") {
-                if !NSApp.sendAction(#selector(SwashNSTextView.nextPartnerMark(_:)), to: nil, from: nil) {
-                    handler?(.nextPartnerMark)
+                .keyboardShortcut(.return, modifiers: .option)
+                .disabled(!partnerMenuEnabled || effectivePartnerMode == .off)
+                Button("Dismiss Suggestion") {
+                    if !NSApp.sendAction(#selector(SwashNSTextView.dismissSuggestion(_:)), to: nil, from: nil) {
+                        handler?(.dismissSuggestion)
+                    }
                 }
-            }
-            .keyboardShortcut("]", modifiers: [.command, .option])
-            .disabled(handler == nil)
-            Button("Previous to Check") {
-                if !NSApp.sendAction(#selector(SwashNSTextView.previousPartnerMark(_:)), to: nil, from: nil) {
-                    handler?(.previousPartnerMark)
+                .disabled(!partnerMenuEnabled || effectivePartnerMode == .off)
+                // What the partner isn't sure about (#128)
+                Button("Review What to Check") {
+                    if !NSApp.sendAction(#selector(SwashNSTextView.reviewPartnerMarks(_:)), to: nil, from: nil) {
+                        handler?(.reviewPartnerMarks)
+                    }
                 }
+                .keyboardShortcut("'", modifiers: [.command, .option])
+                .disabled(!partnerMenuEnabled || effectivePartnerMode == .off)
+                Button("Next to Check") {
+                    if !NSApp.sendAction(#selector(SwashNSTextView.nextPartnerMark(_:)), to: nil, from: nil) {
+                        handler?(.nextPartnerMark)
+                    }
+                }
+                .keyboardShortcut("]", modifiers: [.command, .option])
+                .disabled(!partnerMenuEnabled || effectivePartnerMode == .off)
+                Button("Previous to Check") {
+                    if !NSApp.sendAction(#selector(SwashNSTextView.previousPartnerMark(_:)), to: nil, from: nil) {
+                        handler?(.previousPartnerMark)
+                    }
+                }
+                .keyboardShortcut("[", modifiers: [.command, .option])
+                .disabled(!partnerMenuEnabled || effectivePartnerMode == .off)
+                Button("Show Other Choice") {
+                    _ = NSApp.sendAction(#selector(SwashNSTextView.nextMarkCandidate(_:)), to: nil, from: nil)
+                }
+                .keyboardShortcut("'", modifiers: [.command, .option, .shift])
+                .disabled(!partnerMenuEnabled || effectivePartnerMode == .off)
+                Divider()
+                // What the partner changed this session, on its Copyedit and Ghostwrite layers (#229)
+                Button("Writing Partner Edits…") {
+                    handler?(.showPartnerEdits)
+                }
+                .keyboardShortcut("e", modifiers: [.command, .option, .shift])
+                .disabled(!partnerMenuEnabled)
             }
-            .keyboardShortcut("[", modifiers: [.command, .option])
-            .disabled(handler == nil)
-            Button("Show Other Choice") {
-                _ = NSApp.sendAction(#selector(SwashNSTextView.nextMarkCandidate(_:)), to: nil, from: nil)
-            }
-            .keyboardShortcut("'", modifiers: [.command, .option, .shift])
-            .disabled(handler == nil)
-            // What the partner changed this session, on its Copyedit and Ghostwrite layers (#229)
-            Button("Writing Partner Edits…") {
-                handler?(.showPartnerEdits)
-            }
-            .keyboardShortcut("e", modifiers: [.command, .option, .shift])
-            .disabled(handler == nil)
         }
         CommandGroup(after: .pasteboard) {
             Divider()

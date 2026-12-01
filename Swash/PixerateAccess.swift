@@ -75,6 +75,10 @@ final class PixerateAccess {
     /// Set after the server reports the customer or account needs Pro. Cleared by `refresh()` or a
     /// request that succeeds.
     var needsSubscription: Bool { store.needsSubscription }
+    /// Set after `start()` or `refresh()` has completed an entitlement check.
+    private(set) var hasLoadedEntitlements: Bool = false
+    /// Called when subscription or entitlement-load state changes so app-wide bridges stay in sync.
+    @ObservationIgnored var onEntitlementsChange: ((_ isSubscribed: Bool, _ hasLoadedEntitlements: Bool) -> Void)?
     /// Set after the server asks Swash to wait (HTTP 429).
     var pausedUntil: Date? { store.pausedUntil }
 
@@ -189,6 +193,8 @@ final class PixerateAccess {
         }
         store.resetRefusals()
         await store.start()
+        hasLoadedEntitlements = true
+        notifyEntitlementsChange()
     }
 
     /// Starts the shared store and refreshes entitlements at app launch.
@@ -209,6 +215,8 @@ final class PixerateAccess {
         )
         if account.isAuthenticated {
             await store.accountDidChange()
+            hasLoadedEntitlements = true
+            notifyEntitlementsChange()
         }
     }
 
@@ -221,24 +229,34 @@ final class PixerateAccess {
         }
         store.resetRefusals()
         await store.refreshEntitlements()
+        hasLoadedEntitlements = true
+        notifyEntitlementsChange()
     }
 
     func signOut() {
         account.signOut()
         store.resetRefusals()
+        notifyEntitlementsChange()
         guard !isPreview else { return }
         Task {
             await store.accountDidChange()
+            notifyEntitlementsChange()
         }
     }
 
     func selectTeam(_ teamId: String) {
         account.selectTeam(teamId)
         store.resetRefusals()
+        notifyEntitlementsChange()
         guard !isPreview else { return }
         Task {
             await store.accountDidChange()
+            notifyEntitlementsChange()
         }
+    }
+
+    private func notifyEntitlementsChange() {
+        onEntitlementsChange?(isSubscribed, hasLoadedEntitlements)
     }
 
     /// Labels the key on the person's Pixerate account. Only the kind of device, never its name.
@@ -300,12 +318,17 @@ final class PixerateAccess {
     /// pause tier passes a short one so a dropped connection falls back to the on-device partner
     /// at once rather than after a minute (#109).
     func post(path: String, body: Data, timeout: TimeInterval? = nil) async throws -> Data {
-        try await store.post(
-            path: path,
-            body: body,
-            timeout: timeout,
-            isFeatureEnabled: isFeatureEnabled
-        )
+        do {
+            return try await store.post(
+                path: path,
+                body: body,
+                timeout: timeout,
+                isFeatureEnabled: isFeatureEnabled
+            )
+        } catch {
+            notifyEntitlementsChange()
+            throw error
+        }
     }
 
     // MARK: Previews

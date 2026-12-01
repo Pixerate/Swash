@@ -294,7 +294,6 @@ private struct WritingPartnerSettingsView: View {
     @AppStorage(WritingPartnerDefaults.suggestions) private var suggestions = true
     @AppStorage(WritingPartnerDefaults.announceMarks) private var announceMarks = false
     @State private var showLearnedRules = false
-    @State private var showProPaywall = false
 
     private var activeStoredMode: WritingPartnerMode {
         previewStoredMode ?? mode
@@ -345,22 +344,6 @@ private struct WritingPartnerSettingsView: View {
     var body: some View {
         Form {
             Section {
-                if access.isSubscribed {
-                    Picker("Writing partner", selection: $mode) {
-                        ForEach(WritingPartnerMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                } else {
-                    WritingPartnerModePicker(
-                        selection: Binding(
-                            get: { effectiveMode },
-                            set: { mode = $0 }
-                        ),
-                        onRequirePro: { showProPaywall = true }
-                    )
-                }
                 Toggle(isOn: $suggestions) {
                     Text("Suggestions")
                     Text("Underlines fixes it isn't sure of instead of making them. Review with ⌥⌘' or the count in the status bar.")
@@ -379,7 +362,7 @@ private struct WritingPartnerSettingsView: View {
                     Text("Ghostwrite comes back with Swash Pro.")
                         .settingsFooterStyle()
                 }
-                Text(effectiveMode.isOn ? "\(effectiveMode.summary) Every fix is its own undo step. Edit › Writing Partner Edits shows what it changed this session, to revert one edit or a whole layer." : effectiveMode.summary)
+                Text(effectiveMode.isOn ? "\(effectiveMode.summary) Every fix is its own undo step. Edit › Writing Partner › Writing Partner Edits… shows what it changed this session, to revert one edit or a whole layer." : "The writing partner is off. Turn it on from Edit › Writing Partner.")
                     .settingsFooterStyle()
                 Link("What the writing partner sends", destination: URL(string: "https://github.com/Pixerate/Swash/blob/main/docs/writing-partner-privacy.md")!)
                     .font(.footnote)
@@ -494,67 +477,10 @@ private struct WritingPartnerSettingsView: View {
             guard !access.isPreview else { return }
             await access.start()
         }
-        .sheet(isPresented: $showProPaywall) {
-            SwashProPaywallSheet(access: access, onUnlocked: {
-                mode = .ghostwrite
-            })
-        }
         .onAppear { reloadStats() }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             reloadStats()
         }
-    }
-}
-
-/// Segmented mode picker used when Swash Pro is not active (#268): `Off` and `Copyedit` switch
-/// normally, while `Ghostwrite` shows a lock and opens Swash Pro instead of selecting.
-private struct WritingPartnerModePicker: View {
-    @Binding var selection: WritingPartnerMode
-    var onRequirePro: () -> Void
-
-    var body: some View {
-        LabeledContent("Writing partner") {
-            HStack(spacing: 2) {
-                segmentButton(title: WritingPartnerMode.off.title, isSelected: selection == .off) {
-                    selection = .off
-                }
-                segmentButton(title: WritingPartnerMode.copyedit.title, isSelected: selection == .copyedit) {
-                    selection = .copyedit
-                }
-                Button(action: onRequirePro) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "lock.fill")
-                            .font(.caption2)
-                        Text(WritingPartnerMode.ghostwrite.title)
-                    }
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Ghostwrite, Swash Pro")
-                .accessibilityHint("Opens Swash Pro")
-            }
-            .padding(2)
-            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
-        }
-    }
-
-    @ViewBuilder
-    private func segmentButton(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .fontWeight(isSelected ? .medium : .regular)
-                .foregroundStyle(isSelected ? .primary : .secondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(isSelected ? AnyShapeStyle(.background) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 5))
-                .shadow(color: isSelected ? .black.opacity(0.1) : .clear, radius: 1, y: 0.5)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
