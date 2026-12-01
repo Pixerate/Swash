@@ -320,6 +320,18 @@ do {
     check(WritingPartnerVoice.summary(for: .slack) == "Chat (Slack mrkdwn)", "Slack voice summary")
     check(WritingPartnerVoice.summary(for: .github) == "Punctuate (GitHub Markdown)", "GitHub voice summary")
     check(WritingPartnerVoice.chat.rules == [.pronounI, .contraction, .spelling], "Chat voice rules")
+    // Settings › Writing (#321): a note only where the voice differs, and the pause tier in plain words
+    check(WritingPartnerVoice.settingsNote(for: .github) == nil, "no voice note for GitHub")
+    check(WritingPartnerVoice.settingsNote(for: .slack)?.contains("lighter touch") == true, "voice note for Slack")
+    check(WritingPartnerProvider.pauseSummary(isSubscribed: true, provider: .none, device: "this Mac") == "Grammar and style suggestions, from Swash Pro", "pause tier: Pro")
+    check(WritingPartnerProvider.pauseSummary(isSubscribed: false, provider: .onDevice, device: "this Mac") == "Grammar suggestions, on this Mac", "pause tier: on device")
+    check(WritingPartnerProvider.pauseSummary(isSubscribed: false, provider: .none, device: "this Mac").hasPrefix("Nothing extra"), "pause tier: none")
+    // Learned rules list only what the partner has used (#313)
+    var learned = WritingPartnerStats()
+    check(!learned.hasUsed(.pronounI), "a new voice has used no rules")
+    learned.kept(.pronounI)
+    learned.undone(.contraction)
+    check(learned.hasUsed(.pronounI) && learned.hasUsed(.contraction) && !learned.hasUsed(.sentenceCase), "kept and undone rules count as used")
 }
 
 // The rest of the document is untouched

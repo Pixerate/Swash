@@ -224,6 +224,17 @@ nonisolated enum WritingPartnerVoice: String, CaseIterable, Identifiable, Sendab
         "\(WritingPartnerVoice(flavor: flavor).title) (\(flavor.displayName))"
     }
 
+    /// What Settings › Writing says about the voice for the current document, in plain words, or
+    /// `nil` when it's the usual one (#321). Not a setting: the voice follows the flavour.
+    static func settingsNote(for flavor: MarkdownFlavor) -> String? {
+        switch WritingPartnerVoice(flavor: flavor) {
+        case .punctuate:
+            return nil
+        case .chat:
+            return "In \(flavor.displayName) documents the partner has a lighter touch: it fixes spelling, “i” and contractions, and leaves capitals, full stops and typography as you typed them."
+        }
+    }
+
     /// The rules this voice uses.
     var rules: [PunctuationRule] {
         switch self {
@@ -618,6 +629,9 @@ nonisolated struct WritingPartnerStats: Codable, Equatable, Sendable {
 
     func weight(_ rule: PunctuationRule) -> Double { rules[rule.rawValue]?.weight ?? 1 }
     func isActive(_ rule: PunctuationRule) -> Bool { weight(rule) >= Self.minimumWeight }
+    /// Whether the partner has used `rule` in this voice: a fix you kept or undid. Settings lists
+    /// only these as learned rules (#313).
+    func hasUsed(_ rule: PunctuationRule) -> Bool { rules[rule.rawValue] != nil }
 
     mutating func kept(_ rule: PunctuationRule) {
         var entry = rules[rule.rawValue] ?? Entry()
@@ -714,6 +728,21 @@ nonisolated struct WritingPartnerStats: Codable, Equatable, Sendable {
 /// capital `I` and spelling, while leaving lowercase starts, message ends, `ok`, `lol` and other
 /// chat conventions, `:shortcode:` emoji, and Slack syntax (`<@user>`, `<#channel>`, `<!here>`,
 /// `<url|label>`, `*bold*`, `_italic_`, `~strike~` markers) alone.
+/// The page that says what the writing partner sends and why (#322), built on the site from
+/// `docs/writing-partner-privacy.md`.
+nonisolated enum WritingPartnerPrivacy {
+    static let url = URL(string: "https://swash.pixerate.com/privacy/writing-partner/")!
+
+    /// `sentence` followed by an inline link to the privacy page, for a settings footer.
+    static func footer(_ sentence: String, link: String = "What’s sent and why") -> AttributedString {
+        var text = AttributedString(sentence + " ")
+        var linkText = AttributedString(link)
+        linkText.link = url
+        text.append(linkText)
+        return text
+    }
+}
+
 nonisolated enum ChatVoice {
     /// The rules the Chat voice plays: the editor's `chat` profile (`TextMechanicsOptions.Profile.chat`)
     /// keeps chat shorthand, Slack syntax and lowercase starts, and runs no typography.

@@ -125,7 +125,11 @@ private struct GeneralSettingsView: View {
             } header: {
                 Text("Quick Note")
             } footer: {
-                Text("The shortcut opens a floating note from any app. Save it as a new document or add it to the last document you used.")
+                // The shortcut is a hot key Swash registers while it runs (#319). Closing the last
+                // window doesn't quit Swash, so the shortcut keeps working until you quit.
+                Text(opensAtLogin
+                     ? "The shortcut opens a floating note from any app while Swash is open, and Swash opens at login so it's always ready. Closing every window doesn't quit Swash. Save the note as a new document or add it to the last document you used."
+                     : "The shortcut opens a floating note from any app while Swash is open. Closing every window doesn't quit Swash; turn on Open Swash at login to have it ready whenever you need it. Save the note as a new document or add it to the last document you used.")
                     .settingsFooterStyle()
             }
         }
@@ -328,13 +332,16 @@ private struct WritingPartnerSettingsView: View {
         voice == .chat ? chatStats : proseStats
     }
 
+    /// Only the rules the partner has used in this voice (#313): before that, the list would read
+    /// like a second page of settings rather than something it learned.
     private var learnedRules: [PunctuationRule] {
-        PunctuationRule.allCases.filter { $0 != .spelling && ($0 != .curlyQuotes || curlyQuotes) }
+        PunctuationRule.allCases.filter { $0 != .spelling && ($0 != .curlyQuotes || curlyQuotes) && stats.hasUsed($0) }
     }
 
     private var learnedSummary: String {
+        if learnedRules.isEmpty { return "None yet" }
         let stopped = learnedRules.filter { voice.rules.contains($0) && !stats.isActive($0) }.count
-        return stopped == 0 ? "All on" : "\(stopped) stopped"
+        return stopped == 0 ? "\(learnedRules.count) learned" : "\(stopped) stopped"
     }
 
     private func reloadStats() {
@@ -352,10 +359,6 @@ private struct WritingPartnerSettingsView: View {
                 .disabled(effectiveMode == .off)
                 Toggle("Announce suggestions with VoiceOver", isOn: $announceMarks)
                     .disabled(effectiveMode == .off || !suggestions)
-                LabeledContent("Voice") {
-                    Text(WritingPartnerVoice.summary(for: flavor))
-                        .foregroundStyle(.secondary)
-                }
             } header: {
                 Text("Writing Partner")
             } footer: {
@@ -365,24 +368,21 @@ private struct WritingPartnerSettingsView: View {
                 }
                 Text(effectiveMode.isOn ? "\(effectiveMode.summary) Every fix is its own undo step. Edit › Writing Partner › Writing Partner Edits… shows what it changed this session, to revert one edit or a whole layer." : "The writing partner is off. Turn it on from Edit › Writing Partner.")
                     .settingsFooterStyle()
-                Link("What the writing partner sends", destination: URL(string: "https://github.com/Pixerate/Swash/blob/main/docs/writing-partner-privacy.md")!)
-                    .font(.footnote)
+                if let voiceNote = WritingPartnerVoice.settingsNote(for: flavor) {
+                    Text(voiceNote)
+                        .settingsFooterStyle()
+                }
             }
 
             WritingPartnerStyleSection(level: effectiveMode)
 
             Section {
                 LabeledContent("When you pause") {
-                    if access.isSubscribed {
-                        if let until = access.pausedUntil, until > .now {
-                            Text("Paused until \(until, style: .time)").foregroundStyle(.secondary)
-                        } else {
-                            Text("Pixerate")
-                        }
-                    } else if WritingPartnerDefaults.provider() == .onDevice {
-                        Text("On this Mac (Apple Intelligence)").foregroundStyle(.secondary)
+                    if access.isSubscribed, let until = access.pausedUntil, until > .now {
+                        Text("Paused until \(until, style: .time)").foregroundStyle(.secondary)
                     } else {
-                        Text("Basic fixes only").foregroundStyle(.secondary)
+                        Text(WritingPartnerProvider.pauseSummary(isSubscribed: access.isSubscribed, provider: provider, device: "this Mac"))
+                            .foregroundStyle(.secondary)
                     }
                 }
                 .disabled(effectiveMode == .off)
@@ -406,10 +406,10 @@ private struct WritingPartnerSettingsView: View {
                 }
             } footer: {
                 if !access.isSubscribed {
-                    Text("Copyedit works on this Mac without Swash Pro. Ghostwrite and Quick Note tidy-up require Swash Pro.")
+                    Text(WritingPartnerPrivacy.footer("Copyedit works on this Mac without Swash Pro. Ghostwrite and Quick Note tidy-up require Swash Pro.", link: "What the writing partner sends"))
                         .settingsFooterStyle()
                 } else {
-                    Text("Sends the paragraph you just wrote to Pixerate on pause: for corrections in Copyedit, and to rewrite it in Ghostwrite. Code, math, and tables are never sent. Offline, the partner carries on on this Mac.")
+                    Text(WritingPartnerPrivacy.footer("Sends the paragraph you just wrote to Pixerate on pause: for corrections in Copyedit, and to rewrite it in Ghostwrite. Code, math, and tables are never sent. Offline, the partner carries on on this Mac."))
                         .settingsFooterStyle()
                 }
             }
@@ -426,6 +426,10 @@ private struct WritingPartnerSettingsView: View {
 
             Section {
                 DisclosureGroup(isExpanded: $showLearnedRules) {
+                    if learnedRules.isEmpty {
+                        Text("Nothing yet. Rules appear here once the partner has used them.")
+                            .foregroundStyle(.secondary)
+                    }
                     ForEach(learnedRules, id: \.self) { rule in
                         LabeledContent {
                             if !voice.rules.contains(rule) {
