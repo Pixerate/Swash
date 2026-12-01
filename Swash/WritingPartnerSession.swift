@@ -342,7 +342,11 @@ final class WritingPartnerSession {
 
     private func handleDefaultsDidChange() {
         let effective = effectiveMode
-        guard effective != lastEffectiveMode else { return }
+        guard effective != lastEffectiveMode else {
+            // Suggestions switched on or off in Settings: the system's underlines follow (#315)
+            currentHost?.setSystemTextAssistsSuppressed(effective != .off && !isPaused && !hasActiveIntroduction)
+            return
+        }
         lastEffectiveMode = effective
         modeDidChange(in: currentHost)
     }
@@ -1718,6 +1722,9 @@ final class WritingPartnerSession {
     func prewarmBandleaderIfNeeded(in host: (any WritingPartnerHost)? = nil) {
         guard let host = host ?? currentHost, host.partnerCanEdit else { return }
         currentHost = host
+        // A document opening or coming to the front for writing: only one set of hints from the
+        // start, not the system's underlines until the first keystroke (#315)
+        host.setSystemTextAssistsSuppressed(effectiveMode != .off && !isPaused && !hasActiveIntroduction)
         guard effectiveMode != .off, !isPaused, !hasActiveIntroduction else { return }
 
         let factoryOverride = MainActor.assumeIsolated { WritingBandleaderFactory.overrideBandleader }
