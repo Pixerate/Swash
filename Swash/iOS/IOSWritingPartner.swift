@@ -171,7 +171,7 @@ final class IOSWritingPartnerHost: WritingPartnerHost {
     var partnerReducesMotion: Bool { UIAccessibility.isReduceMotionEnabled }
 
     var partnerUndoReminderText: String {
-        "Pause for this document in the Writing menu, or turn the partner off in Settings › Writing Partner."
+        "Pause or switch mode in the Writing menu while writing."
     }
 
     // MARK: Geometry

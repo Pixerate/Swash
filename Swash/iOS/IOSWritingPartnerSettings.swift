@@ -19,7 +19,6 @@ struct IOSWritingPartnerSettings: View {
     @AppStorage(WritingPartnerDefaults.announceMarks) private var announceMarks = false
     @State private var proseStats = WritingPartnerStats.load(voice: .punctuate)
     @State private var chatStats = WritingPartnerStats.load(voice: .chat)
-    @State private var showProPaywall = false
     var access: PixerateAccess = .shared
     var previewStoredMode: WritingPartnerMode?
     private let activeVoice = WritingPartnerActiveVoice.shared
@@ -50,22 +49,6 @@ struct IOSWritingPartnerSettings: View {
     var body: some View {
         Form {
             Section {
-                if access.isSubscribed {
-                    Picker("Writing partner", selection: $mode) {
-                        ForEach(WritingPartnerMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                } else {
-                    IOSWritingPartnerModePicker(
-                        selection: Binding(
-                            get: { effectiveMode },
-                            set: { mode = $0 }
-                        ),
-                        onRequirePro: { showProPaywall = true }
-                    )
-                }
                 Toggle(isOn: $suggestions) {
                     Text("Suggestions")
                     Text("Underlines fixes it isn't sure of instead of making them.")
@@ -79,7 +62,7 @@ struct IOSWritingPartnerSettings: View {
                     if hasLapsedGhostwrite {
                         Text("Ghostwrite comes back with Swash Pro.")
                     }
-                    Text(effectiveMode.isOn ? "\(effectiveMode.summary) Each fix is its own undo step. Writing Partner Edits in the editor's menu shows what it changed, to revert one edit or a whole layer." : effectiveMode.summary)
+                    Text(effectiveMode.isOn ? "\(effectiveMode.summary) Each fix is its own undo step. Writing Partner Edits in the Writing menu shows what it changed, to revert one edit or a whole layer." : "The writing partner is off. Turn it on from the Writing menu while writing.")
                 }
             }
 
@@ -146,11 +129,6 @@ struct IOSWritingPartnerSettings: View {
             guard !access.isPreview else { return }
             await access.start()
         }
-        .sheet(isPresented: $showProPaywall) {
-            SwashProPaywallSheet(access: access, onUnlocked: {
-                mode = .ghostwrite
-            })
-        }
         .onAppear { reloadStats() }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             reloadStats()
@@ -160,97 +138,6 @@ struct IOSWritingPartnerSettings: View {
     private func reloadStats() {
         proseStats = WritingPartnerStats.load(voice: .punctuate)
         chatStats = WritingPartnerStats.load(voice: .chat)
-    }
-}
-
-/// Native `UISegmentedControl` with Ghostwrite disabled and overlaid by a Swash Pro tap target
-/// when Pro is not active (#268).
-private struct IOSWritingPartnerModePicker: View {
-    @Binding var selection: WritingPartnerMode
-    var onRequirePro: () -> Void
-
-    var body: some View {
-        ZStack {
-            LockedSegmentedControl(selection: $selection)
-            HStack(spacing: 0) {
-                Color.clear
-                    .allowsHitTesting(false)
-                    .frame(maxWidth: .infinity)
-                Color.clear
-                    .allowsHitTesting(false)
-                    .frame(maxWidth: .infinity)
-                Button(action: onRequirePro) {
-                    HStack(spacing: 3) {
-                        Spacer(minLength: 0)
-                        Image(systemName: "lock.fill")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.trailing, 8)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Ghostwrite, Swash Pro")
-                .accessibilityHint("Opens Swash Pro")
-            }
-        }
-        .frame(height: 32)
-    }
-}
-
-private struct LockedSegmentedControl: UIViewRepresentable {
-    @Binding var selection: WritingPartnerMode
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(selection: $selection)
-    }
-
-    func makeUIView(context: Context) -> UISegmentedControl {
-        let control = UISegmentedControl(items: [
-            WritingPartnerMode.off.title,
-            WritingPartnerMode.copyedit.title,
-            WritingPartnerMode.ghostwrite.title
-        ])
-        control.setEnabled(false, forSegmentAt: 2)
-        control.selectedSegmentIndex = segmentIndex(for: selection)
-        control.addTarget(context.coordinator, action: #selector(Coordinator.valueChanged(_:)), for: .valueChanged)
-        return control
-    }
-
-    func updateUIView(_ uiView: UISegmentedControl, context: Context) {
-        let target = segmentIndex(for: selection)
-        if uiView.selectedSegmentIndex != target {
-            uiView.selectedSegmentIndex = target
-        }
-    }
-
-    private func segmentIndex(for mode: WritingPartnerMode) -> Int {
-        switch mode {
-        case .off: return 0
-        case .copyedit: return 1
-        case .ghostwrite: return 1
-        }
-    }
-
-    final class Coordinator: NSObject {
-        var selection: Binding<WritingPartnerMode>
-
-        init(selection: Binding<WritingPartnerMode>) {
-            self.selection = selection
-        }
-
-        @objc func valueChanged(_ sender: UISegmentedControl) {
-            switch sender.selectedSegmentIndex {
-            case 0: selection.wrappedValue = .off
-            case 1: selection.wrappedValue = .copyedit
-            default: sender.selectedSegmentIndex = segmentIndexFallback()
-            }
-        }
-
-        private func segmentIndexFallback() -> Int {
-            selection.wrappedValue == .off ? 0 : 1
-        }
     }
 }
 

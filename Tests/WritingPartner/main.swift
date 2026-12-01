@@ -2507,5 +2507,35 @@ do {
 runFormattingTests()
 runUnmatchedMarksTests()
 
+do {
+    let suiteName = "writing-partner-mode-pro-gating-\(UUID().uuidString)"
+    let suite = UserDefaults(suiteName: suiteName)!
+    defer { suite.removePersistentDomain(forName: suiteName) }
+
+    suite.set(WritingPartnerMode.ghostwrite.rawValue, forKey: WritingPartnerDefaults.mode)
+    check(WritingPartnerDefaults.effectiveMode(suite, hasPro: false) == .copyedit,
+          "Ghostwrite falls back to Copyedit when Swash Pro is unavailable")
+    check(WritingPartnerDefaults.storedMode(suite) == .ghostwrite,
+          "Fallback does not overwrite stored ghostwrite preference in UserDefaults")
+    check(WritingPartnerDefaults.effectiveMode(suite, hasPro: true) == .ghostwrite,
+          "Ghostwrite stays active when Swash Pro is available")
+
+    let freeBridge = WritingPartnerProBridge(isSubscribed: false, hasLoadedEntitlements: true)
+    suite.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+    var paywallOpened = 0
+    let switchedFree = freeBridge.selectMode(.ghostwrite, defaults: suite) { paywallOpened += 1 }
+    check(!switchedFree && paywallOpened == 1,
+          "Selecting Ghostwrite without Pro triggers paywall and returns false")
+    check(WritingPartnerDefaults.storedMode(suite) == .copyedit,
+          "Selecting Ghostwrite without Pro leaves stored mode unchanged")
+
+    let proBridge = WritingPartnerProBridge(isSubscribed: true, hasLoadedEntitlements: true)
+    let switchedPro = proBridge.selectMode(.ghostwrite, defaults: suite) { paywallOpened += 1 }
+    check(switchedPro && paywallOpened == 1,
+          "Selecting Ghostwrite with Pro succeeds without opening paywall")
+    check(WritingPartnerDefaults.storedMode(suite) == .ghostwrite,
+          "Selecting Ghostwrite with Pro writes ghostwrite to UserDefaults")
+}
+
 print("\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

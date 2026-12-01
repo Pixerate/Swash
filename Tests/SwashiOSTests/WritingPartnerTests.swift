@@ -824,6 +824,43 @@ private final class SourceEditorHarness {
         while Date() < deadline, !coordinator.writingPartner.isIdle { pump(0.02) }
         pump(0.1)
     }
+    func testEffectiveModeAndProGatingPreserveStoredGhostwrite() {
+        let suiteName = "swashiostests-pro-gating-\(UUID().uuidString)"
+        let suite = UserDefaults(suiteName: suiteName)!
+        defer { suite.removePersistentDomain(forName: suiteName) }
+
+        suite.set(WritingPartnerMode.ghostwrite.rawValue, forKey: WritingPartnerDefaults.mode)
+        XCTAssertEqual(WritingPartnerDefaults.effectiveMode(suite, hasPro: false), .copyedit)
+        XCTAssertEqual(WritingPartnerDefaults.storedMode(suite), .ghostwrite)
+        XCTAssertEqual(WritingPartnerDefaults.effectiveMode(suite, hasPro: true), .ghostwrite)
+
+        let freeBridge = WritingPartnerProBridge(isSubscribed: false, hasLoadedEntitlements: true)
+        suite.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+        var paywallCount = 0
+        XCTAssertFalse(freeBridge.selectMode(.ghostwrite, defaults: suite) { paywallCount += 1 })
+        XCTAssertEqual(paywallCount, 1)
+        XCTAssertEqual(WritingPartnerDefaults.storedMode(suite), .copyedit)
+
+        let proBridge = WritingPartnerProBridge(isSubscribed: true, hasLoadedEntitlements: true)
+        XCTAssertTrue(proBridge.selectMode(.ghostwrite, defaults: suite) { paywallCount += 1 })
+        XCTAssertEqual(paywallCount, 1)
+        XCTAssertEqual(WritingPartnerDefaults.storedMode(suite), .ghostwrite)
+    }
+
+    func testSwitchingToOffCancelsPendingPauseRequestImmediately() {
+        let harness = WritingPartnerHarness()
+        let stub = StubBandleader(provider: .onDevice, fails: false)
+        harness.coordinator.writingPartner.setBandleaderForTesting(stub)
+        UserDefaults.standard.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+
+        harness.type("Hello world.")
+        XCTAssertFalse(harness.coordinator.writingPartner.isIdle,
+                       "Typing a sentence with an active bandleader schedules a pause check")
+
+        UserDefaults.standard.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
+        XCTAssertTrue(harness.coordinator.writingPartner.isIdle,
+                      "Switching mode to Off cancels any pending pause request immediately")
+    }
 }
 
 /// A pause-tier bandleader that answers with nothing to change, or fails like a dropped connection.
