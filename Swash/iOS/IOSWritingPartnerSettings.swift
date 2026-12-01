@@ -8,6 +8,8 @@
 
 #if os(iOS)
 import SwiftUI
+import PixerateAccount
+import PixerateStore
 
 struct IOSWritingPartnerSettings: View {
     @AppStorage(WritingPartnerDefaults.mode) private var mode: WritingPartnerMode = .copyedit
@@ -18,7 +20,12 @@ struct IOSWritingPartnerSettings: View {
     @State private var proseStats = WritingPartnerStats.load(voice: .punctuate)
     @State private var chatStats = WritingPartnerStats.load(voice: .chat)
     var access: PixerateAccess = .shared
+    var previewStoredMode: WritingPartnerMode?
     private let activeVoice = WritingPartnerActiveVoice.shared
+
+    private var activeStoredMode: WritingPartnerMode { previewStoredMode ?? mode }
+    private var effectiveMode: WritingPartnerMode { activeStoredMode.effective(isSubscribed: access.isSubscribed) }
+    private var hasLapsedGhostwrite: Bool { activeStoredMode.hasLapsedGhostwrite(isSubscribed: access.isSubscribed) }
 
     private var provider: WritingPartnerProvider { WritingPartnerDefaults.provider() }
     private var languageReason: String? { activeVoice.unsupportedLanguageReason(for: provider) }
@@ -42,25 +49,24 @@ struct IOSWritingPartnerSettings: View {
     var body: some View {
         Form {
             Section {
-                Picker("Writing partner", selection: $mode) {
-                    ForEach(WritingPartnerMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
                 Toggle(isOn: $suggestions) {
                     Text("Suggestions")
                     Text("Underlines fixes it isn't sure of instead of making them.")
                 }
-                .disabled(mode == .off)
+                .disabled(effectiveMode == .off)
                 Toggle("Announce suggestions with VoiceOver", isOn: $announceMarks)
-                    .disabled(mode == .off || !suggestions)
+                    .disabled(effectiveMode == .off || !suggestions)
                 LabeledContent("Voice", value: WritingPartnerVoice.summary(for: flavor))
             } footer: {
-                Text(mode.isOn ? "\(mode.summary) Each fix is its own undo step. Writing Partner Edits in the editor's menu shows what it changed, to revert one edit or a whole layer." : mode.summary)
+                VStack(alignment: .leading, spacing: 6) {
+                    if hasLapsedGhostwrite {
+                        Text("Ghostwrite comes back with Swash Pro.")
+                    }
+                    Text(effectiveMode.isOn ? "\(effectiveMode.summary) Each fix is its own undo step. Writing Partner Edits in the Writing menu shows what it changed, to revert one edit or a whole layer." : "The writing partner is off. Turn it on from the Writing menu while writing.")
+                }
             }
 
-            IOSWritingPartnerStyleSection(level: mode)
+            IOSWritingPartnerStyleSection(level: effectiveMode)
 
             Section {
                 LabeledContent("When you pause", value: pauseTier)
@@ -71,17 +77,17 @@ struct IOSWritingPartnerSettings: View {
                 if access.isSubscribed {
                     Text("Sends the paragraph you just wrote to Pixerate when you pause: for corrections in Copyedit, and to rewrite it in Ghostwrite. Code, math and tables are never sent. Without a connection, the partner carries on with what this device can do.")
                 } else {
-                    Text("Copyedit works without Swash Pro. Without it, or offline, Ghostwrite uses Copyedit and Apple Intelligence on this device.")
+                    Text("Copyedit works on this device without Swash Pro. Ghostwrite requires Swash Pro.")
                 }
             }
-            .disabled(mode == .off)
+            .disabled(effectiveMode == .off)
 
             Section {
                 Toggle("Curly quotes", isOn: $curlyQuotes)
             } header: {
                 Text("Typography")
             }
-            .disabled(mode == .off)
+            .disabled(effectiveMode == .off)
 
             Section {
                 ForEach(learnedRules, id: \.self) { rule in
@@ -110,7 +116,7 @@ struct IOSWritingPartnerSettings: View {
             } footer: {
                 Text("Spelling, grammar and formatting are all on. Undoing or reverting a fix makes it less likely; two in a row stop it.")
             }
-            .disabled(mode == .off)
+            .disabled(effectiveMode == .off)
 
             Section {
                 Link("What the writing partner sends",
@@ -119,6 +125,10 @@ struct IOSWritingPartnerSettings: View {
         }
         .navigationTitle("Writing Partner")
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            guard !access.isPreview else { return }
+            await access.start()
+        }
         .onAppear { reloadStats() }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             reloadStats()
@@ -131,15 +141,47 @@ struct IOSWritingPartnerSettings: View {
     }
 }
 
-#Preview("Writing Partner") {
+#Preview("Writing Partner (Free)") {
     NavigationStack {
-        IOSWritingPartnerSettings(access: .preview())
+        IOSWritingPartnerSettings(access: .preview(distribution: .appStore))
+    }
+}
+
+#Preview("Writing Partner (Lapsed Ghostwrite)") {
+    NavigationStack {
+        IOSWritingPartnerSettings(
+            access: .preview(distribution: .appStore),
+            previewStoredMode: .ghostwrite
+        )
+    }
+}
+
+#Preview("Writing Partner (Swash Pro)") {
+    NavigationStack {
+        IOSWritingPartnerSettings(
+            access: .preview(
+                distribution: .appStore,
+                entitlements: PixerateEntitlements(
+                    entitlements: [PixerateEntitlement.swashPro],
+                    grants: [
+                        PixerateEntitlementGrant(
+                            entitlement: PixerateEntitlement.swashPro,
+                            source: "app_store",
+                            via: "customer",
+                            productId: "com.pixerate.swash.pro.monthly",
+                            ownership: "PURCHASED"
+                        )
+                    ],
+                    supportId: "SWSH-4X9Q"
+                )
+            )
+        )
     }
 }
 
 #Preview("Writing Partner - Dark Mode") {
     NavigationStack {
-        IOSWritingPartnerSettings(access: .preview())
+        IOSWritingPartnerSettings(access: .preview(distribution: .appStore))
     }
     .preferredColorScheme(.dark)
 }

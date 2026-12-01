@@ -1,20 +1,15 @@
 name: App Store Build
 
-# The App Store variants ("Swash (App Store)", Release-AppStore) build on main, not on every PR,
-# where each took 16-20 minutes of a job that already builds Release. A PR that breaks only these
-# builds is caught here after merging (GOTCHAS #133). Run it on a branch from the Actions tab to
-# check one before merging.
+# Builds both App Store variants ("Swash (App Store)", Release-AppStore) on demand: run it on a
+# branch from the Actions tab before merging a change to code behind `#if APP_STORE`,
+# `EXCLUDED_SOURCE_FILE_NAMES` or the Sparkle-key strip phase. It doesn't run on pushes to main:
+# every push there is a release, and release.yml already archives the Mac App Store build and runs
+# scripts/verify_app_store_build.sh, so a push-triggered run only took two more macOS jobs from
+# the small shared pool (GOTCHAS #133).
 on:
-  push:
-    branches:
-      - main
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-      - 'site/**'
   workflow_dispatch:
 
-# A burst of merges builds only the newest
+# A second run on the same branch replaces the first
 concurrency:
   group: app-store-build-${{ github.ref }}
   cancel-in-progress: true

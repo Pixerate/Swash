@@ -265,16 +265,178 @@ struct PixerateAccountSections: View {
     static func proFeatures() -> [String] {
         #if os(iOS)
         return [
+            "Ghostwrite: prose rewritten and filled out in place when you pause",
             "Paragraph structure and grammar suggestions when you pause",
             "Personal vocabulary and house style across devices",
             "Quick Note tidy-up on pause or save, on the Mac"
         ]
         #else
         return [
+            "Ghostwrite: prose rewritten and filled out in place when you pause",
             "Paragraph structure and grammar suggestions when you pause",
             "Quick Note tidy-up on pause or save",
             "Personal vocabulary and house style across devices"
         ]
+        #endif
+    }
+}
+
+/// Standalone Swash Pro paywall sheet presented when a Pro-only feature (such as Ghostwrite) is
+/// chosen without an active subscription (#268).
+struct SwashProPaywallSheet: View {
+    var access: PixerateAccess = .shared
+    var onUnlocked: (@MainActor () -> Void)?
+    var onDismiss: (() -> Void)?
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var signInError: String?
+
+    private var activeStore: PixerateStore { access.store }
+    private var account: PixerateAccountClient { access.account }
+
+    private func close() {
+        if let onDismiss {
+            onDismiss()
+        } else {
+            dismiss()
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    PixerateProPaywall(
+                        store: activeStore,
+                        title: "Swash Pro",
+                        features: PixerateAccountSections.proFeatures(),
+                        termsURL: PixerateAccess.termsURL,
+                        privacyURL: PixerateAccess.privacyURL,
+                        directMessage: "Sign in to use Pixerate Pro or a complimentary subscription."
+                    )
+                } header: {
+                    Text("Swash Pro")
+                }
+
+                if !account.isAuthenticated {
+                    Section {
+                        if account.isAuthenticating {
+                            HStack {
+                                ProgressView().controlSize(.small)
+                                Text("Waiting for Pixerate…")
+                                Spacer()
+                                Button("Cancel") { account.cancelSignIn() }
+                            }
+                        } else {
+                            HStack {
+                                Text("Have a Pixerate account?")
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Sign In with Pixerate…") {
+                                    Task { await signInAndLink() }
+                                }
+                            }
+                        }
+                        if let error = displayedError {
+                            Text(error)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                        }
+                    }
+                }
+            }
+            #if os(macOS)
+            .formStyle(.grouped)
+            .frame(minWidth: 420, idealWidth: 460, minHeight: 360)
+            #else
+            .navigationTitle("Swash Pro")
+            .navigationBarTitleDisplayMode(.inline)
+            .horizontalBarsOnly()
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { close() }
+                }
+            }
+        }
+        .task {
+            guard !access.isPreview else { return }
+            await access.start()
+        }
+        .onChange(of: access.isSubscribed) { _, subscribed in
+            if subscribed {
+                onUnlocked?()
+                close()
+            }
+        }
+    }
+
+    private var displayedError: String? {
+        if let signInError, !PixerateStoreError.isCancellationMessage(signInError) {
+            return signInError
+        }
+        if let error = account.error, !PixerateStoreError.isCancellationMessage(error) {
+            return error
+        }
+        return nil
+    }
+
+    private func signInAndLink() async {
+        signInError = nil
+        await access.signIn()
+        guard account.isAuthenticated, activeStore.distribution == .appStore else { return }
+        do {
+            try await activeStore.link()
+        } catch PixerateStoreError.unauthenticated, PixerateStoreError.customerSessionUnavailable {
+            // No App Store customer session to link yet; ignore quietly.
+        } catch where PixerateStoreError.isCancellation(error) {
+            // Ignore cancellation
+        } catch {
+            signInError = error.localizedDescription
+        }
+    }
+}
+
+/// Presents `SwashProPaywallSheet` over the active window or view controller (#268).
+@MainActor
+enum SwashProPaywallPresenter {
+    static func present(access: PixerateAccess? = nil, onUnlocked: (@MainActor () -> Void)? = nil) {
+        let access = access ?? .shared
+        if access.isSubscribed {
+            onUnlocked?()
+            return
+        }
+        #if os(macOS)
+        guard let targetWindow = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible }) else {
+            return
+        }
+        var sheetWindow: NSWindow?
+        let closeSheet: () -> Void = {
+            guard let sheet = sheetWindow else { return }
+            targetWindow.endSheet(sheet)
+            sheetWindow = nil
+        }
+        let controller = NSHostingController(rootView: SwashProPaywallSheet(
+            access: access,
+            onUnlocked: onUnlocked,
+            onDismiss: closeSheet
+        ))
+        let window = NSWindow(contentViewController: controller)
+        window.styleMask = [.titled, .closable]
+        sheetWindow = window
+        targetWindow.beginSheet(window)
+        #elseif os(iOS)
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        guard let root = scene?.windows.first(where: { $0.isKeyWindow })?.rootViewController ?? scene?.windows.first?.rootViewController else {
+            return
+        }
+        var top = root
+        while let next = top.presentedViewController {
+            top = next
+        }
+        let hosting = UIHostingController(rootView: SwashProPaywallSheet(access: access, onUnlocked: onUnlocked))
+        top.present(hosting, animated: true)
         #endif
     }
 }

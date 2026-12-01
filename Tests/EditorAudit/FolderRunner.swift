@@ -126,16 +126,67 @@ enum FolderRunner {
         let selectFailed = !workspace.select(welcome)
         check("switching files aborts when save fails", selectFailed && workspace.selectedFile == ideas && workspace.document.text == editedText,
               "selected: \(workspace.selectedFile?.lastPathComponent ?? "nil"), text: \(workspace.document.text)")
-        check("save failure reports an error message", workspace.errorMessage != nil && workspace.errorMessage!.contains("Ideas.md"),
-              workspace.errorMessage ?? "nil")
+        check("save failure reports SaveFailure and alert",
+              workspace.saveFailure != nil && workspace.saveFailure!.title.contains("Ideas.md") && workspace.shouldPresentSaveFailureAlert,
+              workspace.saveFailure?.errorDescription ?? "nil")
+        workspace.shouldPresentSaveFailureAlert = false
+        let autosaveFailed = !workspace.save(prompting: false)
+        check("repeated background autosave failure does not re-pop alert",
+              autosaveFailed && workspace.saveFailure != nil && !workspace.shouldPresentSaveFailureAlert)
+
         let linkHandled = workspace.openLink(URL(string: "Projects/Plan.md")!)
         check("openLink handles link but aborts switch on save failure", linkHandled && workspace.selectedFile == ideas && workspace.document.text == editedText)
         let renameFailed = workspace.rename(ideas, to: "Thoughts") == nil
         check("rename aborts when save fails", renameFailed && workspace.selectedFile == ideas && workspace.document.text == editedText)
+
+        // 1-click emergency rescue copy
+        let rescuedTempURL = try! workspace.rescueToEmergencyFile(revealInFinder: false)
+        check("rescueToEmergencyFile writes exact UTF-8 Markdown",
+              fm.fileExists(atPath: rescuedTempURL.path) && (try? String(contentsOf: rescuedTempURL, encoding: .utf8)) == editedText)
+        try? fm.removeItem(at: rescuedTempURL)
+
+        // Rescue via external Save As unblocks navigation
+        let externalRescue = outDir.appendingPathComponent("RescuedIdeas.md")
+        try? fm.removeItem(at: externalRescue)
+        workspace.document.text = editedText
+        try! workspace.rescueCurrentDocument(to: externalRescue, openExternalCopy: false)
+        check("rescueCurrentDocument writes external file and unblocks select",
+              (try? String(contentsOf: externalRescue, encoding: .utf8)) == editedText && workspace.saveFailure == nil && workspace.select(welcome) && workspace.selectedFile == welcome)
+        try? fm.removeItem(at: externalRescue)
+
+        // saveBeforeClosing on immutable file rescues edits instead of dropping them
+        workspace.select(ideas)
+        let closingEdits = "# Closing Rescue\nMust survive app quit.\n"
+        workspace.document.text = closingEdits
+        workspace.saveBeforeClosing(revealEmergencyInFinder: false)
+        let recoveryFolder = fm.temporaryDirectory.appendingPathComponent(DocumentSaveRecovery.macRecoveryFolderName, isDirectory: true)
+        let recoveredFiles = (try? fm.contentsOfDirectory(at: recoveryFolder, includingPropertiesForKeys: nil)) ?? []
+        let matchedClosing = recoveredFiles.first { (try? String(contentsOf: $0, encoding: .utf8)) == closingEdits }
+        check("saveBeforeClosing rescues edits on read-only failure", matchedClosing != nil)
+        if let matchedClosing { try? fm.removeItem(at: matchedClosing) }
+
         try! fm.setAttributes([.immutable: false], ofItemAtPath: ideas.path)
-        workspace.errorMessage = nil
+        workspace.select(ideas)
+        workspace.document.text = editedText
         check("save succeeds once permissions are restored", workspace.save() && !workspace.hasUnsavedChanges)
         check("selecting next file succeeds after successful save", workspace.select(welcome) && workspace.selectedFile == welcome)
+
+        // NSDocument save error enrichment checks
+        let roError = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteVolumeReadOnlyError, userInfo: nil)
+        let enrichedRO = DocumentSaveRecovery.enrichedSaveError(roError, for: nil, failedURL: ideas, title: "Ideas.md", textProvider: { "test" }) as NSError
+        check("enrichedSaveError adds Save As and Save Rescue Copy",
+              (enrichedRO.localizedRecoveryOptions ?? []).prefix(2) == ["Save As…", "Save Rescue Copy"] && enrichedRO.recoveryAttempter is SaveRecoveryAttempter)
+        if let attempter = enrichedRO.recoveryAttempter as? SaveRecoveryAttempter {
+            check("SaveRecoveryAttempter implements sync and async recovery selectors",
+                  attempter.responds(to: #selector(SaveRecoveryAttempter.attemptRecovery(fromError:optionIndex:))) &&
+                  attempter.responds(to: #selector(SaveRecoveryAttempter.attemptRecovery(fromError:optionIndex:delegate:didRecoverSelector:contextInfo:))))
+        }
+        let cancelled = NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError, userInfo: nil)
+        let enrichedCancelled = DocumentSaveRecovery.enrichedSaveError(cancelled, for: nil, failedURL: ideas, title: "Ideas.md", textProvider: { "" }) as NSError
+        check("enrichedSaveError leaves NSUserCancelledError untouched", enrichedCancelled.recoveryAttempter == nil)
+        let readError = NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoPermissionError, userInfo: nil)
+        let enrichedRead = DocumentSaveRecovery.enrichedSaveError(readError, for: nil, failedURL: ideas, title: "Ideas.md", textProvider: { "" }) as NSError
+        check("enrichedSaveError leaves read errors untouched", enrichedRead.recoveryAttempter == nil)
 
         write("Added.md", "# Added elsewhere\n")
         wait(4) { workspace.files.contains { $0.lastPathComponent == "Added.md" } }
@@ -339,6 +390,20 @@ enum FolderRunner {
         // Top-level rows: the Projects folder (collapsed) and the three top-level notes
         let rows = folderWindow.contentView.flatMap(findTable(in:))?.numberOfRows ?? 0
         check("the sidebar lists the tree", rows >= 4, "\(rows) rows")
+        if let toolbar = folderWindow.toolbar {
+            let allowed = Set((toolbar.delegate?.toolbarAllowedItemIdentifiers?(toolbar) ?? []).map(\.rawValue))
+            check("folder toolbar allows statistics and find", allowed.contains("statistics") && allowed.contains("find"))
+            toolbar.insertItem(withItemIdentifier: NSToolbarItem.Identifier("statistics"), at: 0)
+            toolbar.insertItem(withItemIdentifier: NSToolbarItem.Identifier("find"), at: 0)
+            pump(0.2)
+            // Switch selection in the sidebar to verify documentID change doesn't break customized toolbar
+            if let table = folderWindow.contentView.flatMap(findTable(in:)), table.numberOfRows > 1 {
+                let nextRow = table.selectedRow == 0 ? 1 : 0
+                table.selectRowIndexes(IndexSet(integer: nextRow), byExtendingSelection: false)
+                pump(0.5)
+            }
+            check("customized toolbar survives switching files", folderWindow.toolbar?.items.contains { $0.itemIdentifier.rawValue == "statistics" } == true)
+        }
         try? fm.createDirectory(at: outDir, withIntermediateDirectories: true)
         snapshot(folderWindow, outDir.appendingPathComponent("folder-window.png"))
         print("Folder window snapshot: \(outDir.appendingPathComponent("folder-window.png").path)")

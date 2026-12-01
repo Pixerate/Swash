@@ -1,5 +1,27 @@
 # swash
 
+## 1.60.0
+
+### Minor Changes
+
+- eed7fea: Add contextual Indent and Outdent buttons to the iOS Format Panel when the caret is inside a list item.
+- c325bd6: Attach a manifest-driven secondary UIMenu variant picker on recent format buttons in the iOS keyboard bar so tapping applies the recent variant immediately while long-pressing switches variants without opening the full Aa format panel.
+- 7892963: Require Swash Pro to select Ghostwrite across Settings, the first-run introduction, and VoiceOver actions on macOS, iPhone, and iPad; present the Swash Pro paywall when chosen without Pro, and preserve a saved Ghostwrite preference as Copyedit until Pro returns.
+- 46ae4f6: Writing partner: fix run-on sentences and comma splices on pause with a new `punctuation` suggestion kind, `Run-on sentences` rule that learns from Undo, updated on-device bandleader instructions, and run-on eval samples.
+- 23bc4cb: Add "Save As…" and 1-click local emergency rescue copy actions to save-failure alerts and persistent top banners across macOS standalone documents, macOS Folder workspaces, and iOS/iPadOS/iPhone Duo document scenes.
+- 3f6bb34: Punctuate short prose sentences (such as "Very true." and "I agree.") on pause when bounded by punctuated paragraphs, protect them from premature heading promotion, and route ambiguous single-word replies and bare verb phrases to Suggestions.
+- 3f08d35: Switch the writing partner mode (Off, Copyedit, Ghostwrite) directly from the Mac Edit › Writing Partner submenu, a customizable Mac toolbar item, and the iPhone/iPad toolbar Writing menu, with Swash Pro gating on Ghostwrite and removal of the duplicate Settings mode picker.
+- 3686538: Add the learned "Capitals in names, days and months" (`.properCapitals`) rule to Writing Partner, with context-disambiguated typing-tier capitalization for English, German (days/months), and Dutch (languages) and local pause-tier proper-noun suggestions via `NLTagger`.
+- bcd83d0: Suggest closing unmatched quotes and brackets on pause, and flipping mis-curled closing quotes (`“`/`‘` → `”`/`’`), as quiet dotted marks without auto-editing prose (Pixerate/Swash#267).
+
+### Patch Changes
+
+- df8b121: Debounce `DocumentOpener.saveOpenDocumentsOnBackground()` across transient `.inactive` scene deactivations, cancel pending saves when returning to `.active`, flush immediately on `.background`, coalesce overlapping in-flight saves, and skip `beginBackgroundTask` when no open document has unsaved changes.
+- 3e19b84: Automatically pair opening `[` and `(` characters from the iOS keyboard bar with `]` and `)`, positioning the caret inside or wrapping any active selection.
+- 9292e0a: On the Mac, a document being read moves into writing when you do something that edits it: a click that places a caret, typing (letters, Return, Tab, Delete), Paste or a drop, a Format or insert command, ticking a task box, editing a table cell, Replace in Find & Replace, or an edit by Pixie or another agent. The keystroke, paste or command then goes ahead as usual. Scrolling, selecting (dragging, double and triple clicks), copying, Find, arrows and other shortcuts stay in reading, and a read-only document ignores all of them. Converting a document to another Markdown flavor while reading now rewrites the text too. Documents still open for writing by default; Debug builds can start in reading with `-startInReading YES`.
+- 0a9c07f: Display a dismissible inline notification banner in macOS folder windows when an open file with unsaved edits is deleted externally and recreated on disk.
+- e4be384: Fix spacing around punctuation and collapse accidental doubled punctuation in the Writing Partner's Punctuate and Formatting voices.
+
 ## 1.59.0
 
 ### Minor Changes

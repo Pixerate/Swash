@@ -20,6 +20,21 @@ final class TestDocument: UIDocument {
     }
 }
 
+/// Saves normally until `failsToWrite` is set, so a test can open it first: `save(_:)` skips
+/// closed documents, and a never-saved `UIDocument` is closed.
+final class FailingTestDocument: UIDocument {
+    var failsToWrite = false
+
+    override func contents(forType typeName: String) throws -> Any {
+        if failsToWrite {
+            throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError, userInfo: nil)
+        }
+        return Data()
+    }
+
+    override func load(fromContents contents: Any, ofType typeName: String?) throws {}
+}
+
 @MainActor
 final class DocumentOpenerTests: XCTestCase {
     private var tempFolder: URL!
@@ -176,6 +191,51 @@ final class DocumentOpenerTests: XCTestCase {
     func testHandleRejectsNonSwashScheme() {
         let httpURL = URL(string: "https://example.com/note")!
         XCTAssertFalse(DocumentOpener.handle(httpURL))
+    }
+
+    func testSaveFailurePostsNotification() async {
+        let fileURL = tempFolder.appendingPathComponent("FailingDoc.md")
+        let doc = FailingTestDocument(fileURL: fileURL)
+        let created = await doc.save(to: fileURL, for: .forCreating)
+        XCTAssertTrue(created)
+        doc.failsToWrite = true
+        doc.updateChangeCount(.done)
+        XCTAssertTrue(doc.hasUnsavedChanges)
+
+        var notifiedDoc: UIDocument?
+        let token = NotificationCenter.default.addObserver(
+            forName: DocumentOpener.documentSaveDidFailNotification,
+            object: doc,
+            queue: .main
+        ) { note in
+            notifiedDoc = note.object as? UIDocument
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        let result = await DocumentOpener.save([doc])
+        XCTAssertFalse(result)
+        XCTAssertTrue(notifiedDoc === doc)
+    }
+
+    func testWriteEmergencyCopyCreatesCollisionFreeMarkdown() throws {
+        let rescue1 = try DocumentSaveRecovery.writeEmergencyCopy(text: "# Rescue 1", title: "My Note.md")
+        let rescue2 = try DocumentSaveRecovery.writeEmergencyCopy(text: "# Rescue 2", title: "My Note.md")
+        defer {
+            try? FileManager.default.removeItem(at: rescue1)
+            try? FileManager.default.removeItem(at: rescue2)
+        }
+        XCTAssertNotEqual(rescue1, rescue2)
+        XCTAssertEqual(try String(contentsOf: rescue1, encoding: .utf8), "# Rescue 1")
+        XCTAssertEqual(try String(contentsOf: rescue2, encoding: .utf8), "# Rescue 2")
+    }
+
+    func testPresentExportPickerPresentsDocumentPicker() {
+        var presentedVC: UIViewController?
+        IOSPresenter.onPresent = { vc in presentedVC = vc }
+        defer { IOSPresenter.onPresent = nil }
+
+        DocumentSaveRecovery.presentExportPicker(text: "# Exported", title: "Rescued Note") { _ in }
+        XCTAssertTrue(presentedVC is UIDocumentPickerViewController)
     }
 
     func testSaveOpenDocumentsOnBackgroundDoesNotSaveImmediatelyOnTransientDeactivation() async throws {

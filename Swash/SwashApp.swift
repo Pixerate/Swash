@@ -24,13 +24,26 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.appearance = NSAppearance(named: name == "dark" ? .darkAqua : .aqua)
         }
         GlobalHotKey.shared.register(QuickCaptureShortcut.current)
+        PixerateAccess.shared.onEntitlementsChange = { isSubscribed, hasLoadedEntitlements in
+            WritingPartnerProBridge.shared.isSubscribed = isSubscribed
+            WritingPartnerProBridge.shared.hasLoadedEntitlements = hasLoadedEntitlements
+        }
+        WritingPartnerProBridge.shared.isSubscribed = PixerateAccess.shared.isSubscribed
+        WritingPartnerProBridge.shared.hasLoadedEntitlements = PixerateAccess.shared.hasLoadedEntitlements
+        WritingPartnerProBridge.shared.makePaywallSheet = { AnyView(SwashProPaywallSheet()) }
         PixerateAccess.startAtLaunch()
         PixerateAccess.shared.isFeatureEnabled = {
             WritingPartnerDefaults.mode() != .off || WritingPartnerDefaults.quickNoteTidy()
         }
         WritingBandleaderFactory.installPixerateBandleader()
         WritingBandleaderFactory.installOnDeviceBandleader()
+        WritingBandleaderFactory.presentPaywall = { onUnlocked in
+            MainActor.assumeIsolated {
+                SwashProPaywallPresenter.present(onUnlocked: onUnlocked)
+            }
+        }
         MarkdownTitleSuggestion.installMacDraftNameHook()
+        DocumentSaveRecovery.installMacSaveErrorHook()
         AgentBridge.shared.startIfEnabled()
         DispatchQueue.main.async {
             DefaultAppManager.shared.checkAndPromptIfNecessary()
