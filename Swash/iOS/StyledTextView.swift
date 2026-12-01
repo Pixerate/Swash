@@ -166,8 +166,8 @@ struct StyledTextView: UIViewRepresentable {
         private var isCaretCentringHoldArmed = false
         /// The first centring after the hold is released scrolls smoothly rather than snapping.
         private var animatesNextCentring = false
-        /// Whether the insets last applied made room for typewriter scrolling; nil before the first.
-        private var insetsAllowTypewriter: Bool?
+        /// The view's height when the insets were last applied; nil before the first, 0 before layout.
+        private var insetsAppliedAtHeight: CGFloat?
         var showEmptyLineInsertAffordance: Bool {
             didSet {
                 guard showEmptyLineInsertAffordance != oldValue else { return }
@@ -1010,20 +1010,48 @@ struct StyledTextView: UIViewRepresentable {
             }
             let vertical: CGFloat = options.typewriter ? max(20, (textView.bounds.height / 2).rounded()) : 20
             let insets = UIEdgeInsets(top: vertical, left: side, bottom: vertical, right: side)
-            let typewriterChanged = insetsAllowTypewriter.map { $0 != options.typewriter } ?? false
-            insetsAllowTypewriter = options.typewriter
+            let wasLaidOut = (insetsAppliedAtHeight ?? 0) > 0
+            insetsAppliedAtHeight = textView.bounds.height
             let previous = textView.textContainerInset
             guard previous != insets else { return }
             textView.textContainerInset = insets
-            // Turning typewriter on or off moves the text by the change in the top inset: move the
-            // offset with it in the same pass, so typewriter turning on as the document enters
-            // writing doesn't move the text (plan section 3, item 2). Assigned, not
-            // `setContentOffset(_:animated:)` (GOTCHAS #132).
+            // A change in the top inset moves the text by that much: typewriter turning on as the
+            // document enters writing, and its half-screen inset following the view's height as the
+            // keyboard shrinks the editor. Move the offset with it in the same pass so the text stays
+            // where it was (plan section 3, item 2; GOTCHAS #141). Assigned, not
+            // `setContentOffset(_:animated:)` (GOTCHAS #132). Not before the first real layout,
+            // which has no reading position to keep.
             let shift = insets.top - previous.top
-            if typewriterChanged, shift != 0, textView.bounds.height > 0 {
+            if wasLaidOut, shift != 0, textView.bounds.height > 0 {
                 textView.contentOffset.y = max(-textView.adjustedContentInset.top, textView.contentOffset.y + shift)
             }
             centerCaret(in: textView)
+            revealHeldCaret(in: textView)
+        }
+
+        /// While centring is held after entering writing, a caret the keyboard now covers is
+        /// scrolled just into view, as UIKit does without typewriter, rather than centred.
+        func revealHeldCaret(in textView: StyledUITextView) {
+            guard isCaretCentringHeld, textView.isEditable,
+                  textView.bounds.height > 0, textView.textStorage.length > 0 else { return }
+            let layoutManager = textView.layoutManager
+            let location = min(textView.selectedRange.location, textView.textStorage.length - 1)
+            let glyph = layoutManager.glyphIndexForCharacter(at: location)
+            var line = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            line.origin.y += textView.textContainerInset.top
+            let insets = textView.adjustedContentInset
+            let visibleTop = textView.contentOffset.y + insets.top
+            let visibleBottom = textView.contentOffset.y + textView.bounds.height - insets.bottom
+            guard visibleBottom - visibleTop >= line.height else { return }
+            var y = textView.contentOffset.y
+            if line.maxY > visibleBottom {
+                y += line.maxY - visibleBottom
+            } else if line.minY < visibleTop {
+                y -= visibleTop - line.minY
+            } else {
+                return
+            }
+            textView.contentOffset.y = y.rounded()
         }
 
         // MARK: Writing modes
