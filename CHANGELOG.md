@@ -1,5 +1,16 @@
 # swash
 
+## 1.59.0
+
+### Minor Changes
+
+- 0331c20: Register `⌘+/` and `Escape` `UIKeyCommand` shortcuts in `MarkdownEditingTextView` to toggle and dismiss the Insert panel on iPadOS when a hardware keyboard is connected.
+
+### Patch Changes
+
+- 4a2ef6f: Fix macOS alerts and document save/revert confirmation sheets showing a blank placeholder icon grid instead of the Swash app icon.
+- 98142cd: Website & docs: link Privacy Policy and Terms of Service in the footer and identify Pixerate Limited (`17610585`) in `docs/writing-partner-privacy.md`.
+
 ## 1.58.0
 
 ### Minor Changes
