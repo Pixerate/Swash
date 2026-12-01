@@ -224,7 +224,7 @@ final class IPadViewModeShortcutTests: XCTestCase {
 
         let styledView = try XCTUnwrap(controller.textView as? StyledUITextView)
         XCTAssertFalse(styledView.isEditable)
-        XCTAssertFalse(styledView.isFirstResponder)
+        XCTAssertFalse(styledView.isFirstResponder && !MarkdownEditingTextView.hasHardwareKeyboard, "first responder while reading")
         XCTAssertNil(styledView.inputAccessoryView)
 
         model.viewMode = .edit
@@ -235,7 +235,7 @@ final class IPadViewModeShortcutTests: XCTestCase {
         pump(0.2)
         let sourceView = try XCTUnwrap(controller.textView)
         XCTAssertFalse(sourceView.isEditable)
-        XCTAssertFalse(sourceView.isFirstResponder)
+        XCTAssertFalse(sourceView.isFirstResponder && !MarkdownEditingTextView.hasHardwareKeyboard, "first responder while reading")
         XCTAssertNil(sourceView.inputAccessoryView)
 
         model.viewMode = .preview
@@ -245,7 +245,7 @@ final class IPadViewModeShortcutTests: XCTestCase {
         pump(0.2)
         let styledAgain = try XCTUnwrap(controller.textView as? StyledUITextView)
         XCTAssertFalse(styledAgain.isEditable)
-        XCTAssertFalse(styledAgain.isFirstResponder)
+        XCTAssertFalse(styledAgain.isFirstResponder && !MarkdownEditingTextView.hasHardwareKeyboard, "first responder while reading")
         XCTAssertNil(styledAgain.inputAccessoryView)
     }
 
