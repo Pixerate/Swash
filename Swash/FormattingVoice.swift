@@ -275,7 +275,12 @@ nonisolated enum FormattingVoice {
         let lower = words.first.map { $0.lowercased() } ?? ""
         let openers: Set<String> = ["hi", "hello", "hey", "dear", "thanks", "thank", "cheers", "best", "regards",
                                     "love", "sincerely", "yours", "kind", "warm", "ok", "okay", "yes", "no", "sure"]
-        guard !openers.contains(lower) else { return nil }
+        guard !openers.contains(lower), !PunctuateVoice.isGreetingOrSignOff(title) else { return nil }
+        if index > 0, case .paragraph = blocks[index - 1].kind,
+           PunctuateVoice.endsWithSentencePunctuation(ns.substring(with: blocks[index - 1].range)),
+           PunctuateVoice.isShortSentenceCandidate(title) {
+            return nil
+        }
 
         // Blank lines on both sides: a line straight after a paragraph is part of it
         let next = blocks[index + 1]
@@ -305,7 +310,7 @@ nonisolated enum FormattingVoice {
     }
 
     /// Whether a blank line separates `a` and `b`.
-    private static func hasBlankLine(between a: MarkdownNode, and b: MarkdownNode, ns: NSString) -> Bool {
+    static func hasBlankLine(between a: MarkdownNode, and b: MarkdownNode, ns: NSString) -> Bool {
         let start = NSMaxRange(lineSpan(of: a.range, in: ns))
         let end = lineSpan(of: b.range, in: ns).location
         guard end > start else { return false }
@@ -592,7 +597,7 @@ nonisolated enum FormattingVoice {
         }
     }
 
-    private static func isBrokenListOrTaskLine(_ line: NSRange, in ns: NSString, under prose: MarkdownNode) -> Bool {
+    static func isBrokenListOrTaskLine(_ line: NSRange, in ns: NSString, under prose: MarkdownNode) -> Bool {
         let str = ns as String
         if let m = missingOrderedSpacePattern.firstMatch(in: str, range: line),
            isPlainTextStart(line.location + m.range(at: 1).length, under: prose) { return true }

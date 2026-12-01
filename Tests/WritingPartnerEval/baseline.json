@@ -2,16 +2,16 @@
   "documents" : [
     {
       "caretWordEdits" : 0,
-      "f1" : 0.9841,
+      "f1" : 0.9859,
       "flavor" : "GitHub",
       "missed" : 1,
       "name" : "01-prose-and-dialogue.md",
-      "netScore" : 0.9841,
-      "precision" : 0.9841,
+      "netScore" : 0.9859,
+      "precision" : 0.9859,
       "protectedChanges" : 0,
-      "recall" : 0.9841,
-      "restored" : 62,
-      "stripped" : 63,
+      "recall" : 0.9859,
+      "restored" : 70,
+      "stripped" : 71,
       "wrongChanges" : 1
     },
     {
@@ -86,15 +86,15 @@
     },
     {
       "caretWordEdits" : 0,
-      "f1" : 0.9474,
+      "f1" : 0.961,
       "flavor" : "GitHub",
-      "missed" : 3,
+      "missed" : 2,
       "name" : "07-release-notes.md",
-      "netScore" : 0.9474,
-      "precision" : 0.973,
+      "netScore" : 0.961,
+      "precision" : 0.9737,
       "protectedChanges" : 0,
-      "recall" : 0.9231,
-      "restored" : 36,
+      "recall" : 0.9487,
+      "restored" : 37,
       "stripped" : 39,
       "wrongChanges" : 1
     },
@@ -131,14 +131,14 @@
   "maxScoreDropMargin" : 0.01,
   "overall" : {
     "caretWordEdits" : 0,
-    "f1" : 0.9791,
-    "missed" : 10,
-    "netScore" : 0.9791,
-    "precision" : 0.9929,
+    "f1" : 0.9814,
+    "missed" : 9,
+    "netScore" : 0.9814,
+    "precision" : 0.9932,
     "protectedChanges" : 0,
-    "recall" : 0.9656,
-    "restored" : 281,
-    "stripped" : 291,
+    "recall" : 0.9699,
+    "restored" : 290,
+    "stripped" : 299,
     "wrongChanges" : 2
   },
   "rules" : {
@@ -237,17 +237,17 @@
       "missed" : 0,
       "precision" : 1,
       "recall" : 1,
-      "restored" : 25,
-      "stripped" : 25,
+      "restored" : 26,
+      "stripped" : 26,
       "wrongChanges" : 0
     },
     "sentenceCase" : {
-      "f1" : 0.9845,
-      "missed" : 3,
+      "f1" : 0.99,
+      "missed" : 2,
       "precision" : 1,
-      "recall" : 0.9694,
-      "restored" : 95,
-      "stripped" : 98,
+      "recall" : 0.9802,
+      "restored" : 99,
+      "stripped" : 101,
       "wrongChanges" : 0
     },
     "spelling" : {
@@ -260,12 +260,12 @@
       "wrongChanges" : 0
     },
     "terminalPunctuation" : {
-      "f1" : 0.9538,
+      "f1" : 0.9589,
       "missed" : 2,
-      "precision" : 0.9688,
-      "recall" : 0.9394,
-      "restored" : 31,
-      "stripped" : 33,
+      "precision" : 0.9722,
+      "recall" : 0.9459,
+      "restored" : 35,
+      "stripped" : 37,
       "wrongChanges" : 1
     }
   },
