@@ -20,10 +20,19 @@ final class TestDocument: UIDocument {
     }
 }
 
+/// Saves normally until `failsToWrite` is set, so a test can open it first: `save(_:)` skips
+/// closed documents, and a never-saved `UIDocument` is closed.
 final class FailingTestDocument: UIDocument {
+    var failsToWrite = false
+
     override func contents(forType typeName: String) throws -> Any {
-        throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError, userInfo: nil)
+        if failsToWrite {
+            throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError, userInfo: nil)
+        }
+        return Data()
     }
+
+    override func load(fromContents contents: Any, ofType typeName: String?) throws {}
 }
 
 @MainActor
@@ -187,6 +196,9 @@ final class DocumentOpenerTests: XCTestCase {
     func testSaveFailurePostsNotification() async {
         let fileURL = tempFolder.appendingPathComponent("FailingDoc.md")
         let doc = FailingTestDocument(fileURL: fileURL)
+        let created = await doc.save(to: fileURL, for: .forCreating)
+        XCTAssertTrue(created)
+        doc.failsToWrite = true
         doc.updateChangeCount(.done)
         XCTAssertTrue(doc.hasUnsavedChanges)
 
