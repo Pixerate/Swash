@@ -92,6 +92,7 @@ final class SwashEditorController {
     @MainActor func applyActivity() {
         guard let textView, textView.isEditable != isWriting else { return }
         textView.isEditable = isWriting
+        if isWriting { coordinator?.holdCaretCentringForEntry() }
     }
 
     /// Moves the document into writing for a command that edits (a format or insert command, from
@@ -1811,6 +1812,17 @@ struct SwashTextView: NSViewRepresentable {
         var lastFlavor: MarkdownFlavor? = nil
         var lastBaseURL: URL? = nil
         var lastWritingOptions = WritingOptions()
+        /// Typewriter scrolling doesn't centre the caret as the document enters writing, so the
+        /// text stays where it was read (READING_AND_WRITING_PLAN.md section 3, item 2): centring
+        /// waits for the first edit or caret move after entering (`holdCaretCentringForEntry`).
+        var isCaretCentringHeld = false
+        /// Whether a selection change releases the hold: not until the trigger that entered writing
+        /// (a click's tracking loop, a key) has finished placing its caret.
+        var isCaretCentringHoldArmed = false
+        /// The first centring after the hold is released scrolls smoothly rather than snapping.
+        var animatesNextCentring = false
+        /// Whether the insets last applied made room for typewriter scrolling; nil before the first.
+        var insetsAllowTypewriter: Bool?
         /// Typography of the last styling pass.
         var lastTypography: EditorTypography? = nil
         
@@ -2246,6 +2258,7 @@ struct SwashTextView: NSViewRepresentable {
             guard let textView = notification.object as? NSTextView else { return }
             verifyWritingToolsState(in: textView)
             if !isHighlighting {
+                if !isUpdatingFromSwiftUI { releaseCaretCentringHold() }
                 applyFocus(in: textView)
                 centerCaret(in: textView)
             }
@@ -2966,7 +2979,7 @@ struct SwashTextView: NSViewRepresentable {
             if let overlay = WritingPartnerOverlay.existing(in: textView), overlay.hasExternalCarets {
                 overlay.render()
             }
-            if parent.writingOptions.typewriter {
+            if parent.writingOptions.typewriter, !isCaretCentringHeld {
                 centerCaret(in: textView)
             } else if let origin = savedScrollOrigin, let clipView = textView.enclosingScrollView?.contentView {
                 clipView.scroll(to: origin)

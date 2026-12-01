@@ -57,14 +57,22 @@ final class SizeClassContinuityTests: XCTestCase {
         } while Date() < deadline
     }
 
-    /// The document screen at compact width, with a long document.
-    private func hostDocument(startingIn activity: DocumentActivity? = nil) throws -> (UIHostingController<AnyView>, MarkdownEditingTextView) {
+    /// The document screen at compact width, with a long document. Without a file it's a new
+    /// document, which opens for writing; `existing` gives it one, so it opens for reading as
+    /// existing documents do (READING_AND_WRITING_PLAN.md PR 6).
+    private func hostDocument(startingIn activity: DocumentActivity? = nil, existing: Bool = false) throws -> (UIHostingController<AnyView>, MarkdownEditingTextView) {
         var text = "# Fold Test\n\n"
         for index in 1...60 { text += "## Section \(index)\n\nParagraph \(index): the quick brown fox.\n\n" }
         let box = DocumentBox(SwashDocument(text: text))
         self.box = box
         let binding = Binding(get: { box.document }, set: { box.document = $0 })
-        let host = UIHostingController(rootView: AnyView(NavigationStack { IOSContentView(document: binding, fileURL: nil, startingIn: activity) }))
+        var fileURL: URL?
+        if existing {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("Fold Test.md")
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            fileURL = url
+        }
+        let host = UIHostingController(rootView: AnyView(NavigationStack { IOSContentView(document: binding, fileURL: fileURL, startingIn: activity) }))
         self.host = host
         host.traitOverrides.horizontalSizeClass = .compact
 
@@ -122,6 +130,7 @@ final class SizeClassContinuityTests: XCTestCase {
     /// screen, above the retained editors, so folding keeps it: a document being written stays
     /// written, even with the keyboard down.
     func testWritingStateSurvivesSizeClassChanges() throws {
+        // A new document (no file) opens for writing
         let (host, original) = try hostDocument()
         let activity = try XCTUnwrap(original.controller?.activity, "the editor has no reading/writing state")
         XCTAssertTrue(activity.isWriting)
@@ -141,7 +150,7 @@ final class SizeClassContinuityTests: XCTestCase {
     /// Writing entered by a tap (READING_AND_WRITING_PLAN.md PR 5) keeps its caret, keyboard and
     /// state across folds.
     func testWritingEnteredByATapSurvivesSizeClassChanges() throws {
-        let (host, original) = try hostDocument(startingIn: .reading)
+        let (host, original) = try hostDocument(existing: true)
         let activity = try XCTUnwrap(original.controller?.activity)
         XCTAssertFalse(activity.isWriting)
         let visible = original.bounds.inset(by: original.adjustedContentInset)
@@ -166,10 +175,12 @@ final class SizeClassContinuityTests: XCTestCase {
         }
     }
 
-    /// A document still being read stays in reading across folds: folding isn't a trigger.
+    /// An existing document opens for reading, and stays in reading across folds: folding isn't a
+    /// trigger.
     func testReadingSurvivesSizeClassChanges() throws {
-        let (host, original) = try hostDocument(startingIn: .reading)
+        let (host, original) = try hostDocument(existing: true)
         let activity = try XCTUnwrap(original.controller?.activity)
+        XCTAssertFalse(activity.isWriting, "an existing document opened for writing")
         for sizeClass in sizeClasses {
             host.traitOverrides.horizontalSizeClass = sizeClass
             pump(0.6)

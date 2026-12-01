@@ -55,12 +55,13 @@ struct IOSContentView: View {
 
     // Explicit, because `typography` is a private stored property, which would
     // otherwise make the memberwise initializer private.
-    /// `startingIn` overrides what the document opens in (`DocumentActivityModel.openingActivity`),
-    /// for previews and tests of reading.
+    /// `startingIn` overrides what the document opens in (`DocumentActivityModel.openingActivity(isNew:)`:
+    /// reading, or writing for a document with no file or no text), for previews and tests.
     init(document: Binding<SwashDocument>, fileURL: URL?, startingIn: DocumentActivity? = nil) {
         _document = document
         self.fileURL = fileURL
-        _activity = State(initialValue: DocumentActivityModel(startingIn: startingIn ?? DocumentActivityModel.openingActivity))
+        let isNew = DocumentActivityModel.isNewDocument(text: document.wrappedValue.text, fileURL: fileURL)
+        _activity = State(initialValue: DocumentActivityModel(startingIn: startingIn ?? DocumentActivityModel.openingActivity(isNew: isNew)))
     }
 
     /// What the document screen shows around the editor.
@@ -853,6 +854,23 @@ struct IOSDocumentChrome: Equatable {
     NavigationStack {
         IOSContentView(document: $document, fileURL: nil, startingIn: .reading)
     }
+}
+
+/// Reading with Focus and Typewriter chosen: scroll, then tap. Writing starts without moving the
+/// text (Typewriter's inset is made up by the scroll offset, the caret isn't centred) and the
+/// dimming cross-dissolves in; centring starts with the first edit or caret move (plan section 3).
+#Preview("iOS Editor - Reading, Focus and Typewriter") {
+    @Previewable @State var document = SwashSampleDocument.standard
+    let defaults: UserDefaults = {
+        let suite = UserDefaults(suiteName: "reading-writing-switch-preview")!
+        suite.set(true, forKey: WritingDefaults.focusMode)
+        suite.set(true, forKey: WritingDefaults.typewriterScrolling)
+        return suite
+    }()
+    NavigationStack {
+        IOSContentView(document: $document, fileURL: nil, startingIn: .reading)
+    }
+    .defaultAppStorage(defaults)
 }
 
 #Preview("iOS Editor - Dark Mode") {

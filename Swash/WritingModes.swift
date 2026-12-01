@@ -212,27 +212,79 @@ struct WritingModeCommands: Commands {
 
 #if os(macOS)
 extension SwashTextView.Coordinator {
-    /// Applies changed writing options to the text view.
+    /// Applies changed writing options to the text view. Turning Focus on fades the dimming in
+    /// rather than snapping, as it does when the document enters writing (plan section 3, item 3).
     func applyWritingOptions(_ options: WritingOptions, in textView: NSTextView) {
         guard options != lastWritingOptions else { return }
+        let fadesFocusIn = lastWritingOptions.focus == nil && options.focus != nil
         lastWritingOptions = options
         updateWritingInsets(in: textView)
+        if fadesFocusIn { Self.fadeNextDraw(of: textView) }
         applyFocus(in: textView)
         centerCaret(in: textView)
     }
 
+    /// How long Focus dimming takes to fade in.
+    static let focusFadeDuration: CFTimeInterval = 0.2
+
+    /// Cross-fades what `textView` draws next, so a change of colour (Focus dimming) fades in.
+    static func fadeNextDraw(of textView: NSTextView) {
+        guard let layer = textView.enclosingScrollView?.contentView.layer ?? textView.layer else { return }
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = focusFadeDuration
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(fade, forKey: "focusFade")
+    }
+
     /// Typewriter scrolling needs half a screen of space above and below the text so the first and
-    /// last lines can be centred; the readable column insets the sides.
+    /// last lines can be centred; the readable column insets the sides. Turning typewriter on or off
+    /// moves the scroll origin by the change in the top inset in the same pass, so the text stays
+    /// where it is (typewriter turns on as the document enters writing, plan section 3, item 2).
     func updateWritingInsets(in textView: NSTextView) {
-        guard let clip = textView.enclosingScrollView?.contentView else { return }
+        guard let scrollView = textView.enclosingScrollView else { return }
+        let clip = scrollView.contentView
         let options = parent.writingOptions
         let width = options.readableColumn ? max(20, ((clip.bounds.width - options.columnWidth) / 2).rounded()) : 20
         let height = options.typewriter ? max(20, (clip.bounds.height / 2).rounded()) : 20
         let inset = NSSize(width: width, height: height)
-        if textView.textContainerInset != inset {
-            textView.textContainerInset = inset
-            centerCaret(in: textView)
+        let typewriterChanged = insetsAllowTypewriter.map { $0 != options.typewriter } ?? false
+        insetsAllowTypewriter = options.typewriter
+        let previous = textView.textContainerInset
+        guard previous != inset else { return }
+        textView.textContainerInset = inset
+        let shift = inset.height - previous.height
+        if typewriterChanged, shift != 0 {
+            // The frame grows (or shrinks) by the insets first, so the clip view can reach the new origin
+            textView.sizeToFit()
+            let y = max(0, clip.bounds.origin.y + shift)
+            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
+            scrollView.reflectScrolledClipView(clip)
+            lastKnownScrollOrigin = clip.bounds.origin
         }
+        centerCaret(in: textView)
+    }
+
+    /// Holds typewriter centring as the document enters writing: the text stays where it was
+    /// read, and centring starts with the first edit or caret move after the trigger that entered
+    /// writing has placed its caret (a click's tracking loop runs in the event-tracking mode, so
+    /// the hold is armed on the next pass of the default mode).
+    func holdCaretCentringForEntry() {
+        isCaretCentringHeld = true
+        isCaretCentringHoldArmed = false
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            guard let self, self.isCaretCentringHeld else { return }
+            self.isCaretCentringHoldArmed = true
+        }
+    }
+
+    /// The caret moved, or the text changed, after entering writing: centring starts again, and its
+    /// first scroll is animated.
+    func releaseCaretCentringHold() {
+        guard isCaretCentringHeld, isCaretCentringHoldArmed else { return }
+        isCaretCentringHeld = false
+        isCaretCentringHoldArmed = false
+        animatesNextCentring = true
     }
 
     /// Dims everything outside the focused paragraph or sentence. Temporary attributes leave the
@@ -254,9 +306,10 @@ extension SwashTextView.Coordinator {
         }
     }
 
-    /// Scrolls so the caret's line sits in the middle of the view (not while the mouse is selecting).
+    /// Scrolls so the caret's line sits in the middle of the view (not while the mouse is selecting,
+    /// nor while centring is held after entering writing).
     func centerCaret(in textView: NSTextView) {
-        guard parent.writingOptions.typewriter, NSEvent.pressedMouseButtons & 1 == 0,
+        guard parent.writingOptions.typewriter, !isCaretCentringHeld, NSEvent.pressedMouseButtons & 1 == 0,
               let layoutManager = textView.layoutManager, let storage = textView.textStorage,
               let scrollView = textView.enclosingScrollView else { return }
         let location = textView.selectedRange().location
@@ -273,9 +326,23 @@ extension SwashTextView.Coordinator {
         let clip = scrollView.contentView
         let maxY = max(0, textView.frame.height - clip.bounds.height)
         let y = min(max(0, (line.midY - clip.bounds.height / 2).rounded()), maxY)
+        let animated = animatesNextCentring
+        animatesNextCentring = false
         guard abs(clip.bounds.origin.y - y) > 0.5 else { return }
-        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
-        scrollView.reflectScrolledClipView(clip)
+        let target = NSPoint(x: clip.bounds.origin.x, y: y)
+        // An off-screen window doesn't run the animation, so it would never get there
+        if animated, textView.window?.isVisible == true {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.25
+                context.allowsImplicitAnimation = true
+                clip.animator().setBoundsOrigin(target)
+            } completionHandler: { [weak scrollView] in
+                scrollView?.reflectScrolledClipView(clip)
+            }
+        } else {
+            clip.scroll(to: target)
+            scrollView.reflectScrolledClipView(clip)
+        }
     }
 }
 #endif

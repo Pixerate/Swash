@@ -62,6 +62,37 @@ func makeEditor(_ box: TextBox, styled: Bool = true, flavor: MarkdownFlavor = .g
     return (tv, model, controller)
 }
 
+/// The document screen's editor as `ContentView` hosts it, for the switch from reading to writing:
+/// the writing options follow the model, so Focus (by paragraph) and Typewriter turn on when the
+/// document enters writing, on SwiftUI's next update.
+struct SwitchEditorHost: View {
+    let box: TextBox
+    let controller: SwashEditorController
+    let model: DocumentActivityModel
+    var body: some View {
+        let box = box
+        SwashTextView(text: Binding(get: { box.text }, set: { box.text = $0 }), selectedRange: .constant(nil), selectionRect: .constant(nil),
+                      isStyled: true, flavor: .github, controller: controller,
+                      writingOptions: WritingOptions(activity: model.activity, focus: .paragraph, typewriter: true, readableColumn: false))
+    }
+}
+
+@MainActor func makeSwitchEditor(_ box: TextBox) -> (NSTextView, DocumentActivityModel, SwashEditorController) {
+    let controller = SwashEditorController()
+    let model = DocumentActivityModel(startingIn: .reading)
+    controller.activity = model
+    let host = NSHostingView(rootView: SwitchEditorHost(box: box, controller: controller, model: model).frame(width: 600, height: 600))
+    host.frame = NSRect(x: 0, y: 0, width: 600, height: 600)
+    let win = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    win.contentView = host
+    windows.append(win)
+    host.layoutSubtreeIfNeeded()
+    pump(0.3)
+    let tv = findTextView(in: host)!
+    win.makeFirstResponder(tv)
+    return (tv, model, controller)
+}
+
 func caretAfter(_ needle: String, in tv: NSTextView) {
     let r = (tv.string as NSString).range(of: needle)
     tv.setSelectedRange(NSRange(location: r.location + r.length, length: 0))
@@ -2124,6 +2155,53 @@ struct InteractionRunner {
              log("read-only-ignores-triggers", "", "writing=\(model.isWriting) editable=\(tv.isEditable) paste=\(enabled) replace=\(replaced)/\(offered) text=\(b.text == triggerText ? "unchanged" : b.text)",
                  "a read-only document ignores clicks, keys, paste, Format commands, Replace and checkboxes",
                  expect: "writing=false editable=false paste=false replace=false/false text=unchanged") }
+
+        // ReadingWritingSwitchTests (READING_AND_WRITING_PLAN.md section 3, PR 6): entering writing
+        // with a click, scrolled to the middle of a long document with Focus and Typewriter on,
+        // doesn't move the text. Typewriter's half-screen inset is matched by the scroll origin in
+        // the same pass, the caret isn't centred on entry, and Focus dimming fades in.
+        do {
+            let b = TextBox((1...120).map { "Paragraph \($0) of a long document, with enough words to wrap onto a second line in a narrow window." }.joined(separator: "\n\n"))
+            let (tv, model, _) = makeSwitchEditor(b)
+            let clip = tv.enclosingScrollView!.contentView
+            tv.layoutManager!.ensureLayout(for: tv.textContainer!)
+            clip.scroll(to: NSPoint(x: 0, y: 3000)); tv.enclosingScrollView!.reflectScrolledClipView(clip); pump(0.3)
+            /// The lines on screen: first character and frame in the clip view's visible coordinates.
+            func visibleLines() -> [Int: NSRect] {
+                let lm = tv.layoutManager!, origin = tv.textContainerOrigin
+                let visible = clip.bounds.offsetBy(dx: -origin.x, dy: -origin.y)
+                var lines: [Int: NSRect] = [:]
+                lm.enumerateLineFragments(forGlyphRange: lm.glyphRange(forBoundingRect: visible, in: tv.textContainer!)) { rect, _, _, glyphs, _ in
+                    lines[lm.characterIndexForGlyph(at: glyphs.location)] = rect.offsetBy(dx: origin.x - clip.bounds.minX, dy: origin.y - clip.bounds.minY)
+                }
+                return lines
+            }
+            let before = visibleLines()
+            let textTopBefore = clip.bounds.minY - tv.textContainerOrigin.y
+            // A line in the lower part of the view, which centring would have moved up
+            let ns = tv.string as NSString
+            let lowLine = before.filter { $0.value.minY > clip.bounds.height * 0.7 && $0.value.maxY < clip.bounds.height - 10 }.keys.min() ?? before.keys.max()!
+            _ = click(tv, at: min(lowLine + 5, ns.length - 1))
+            pump(0.5)
+            let after = visibleLines()
+            let textTopAfter = clip.bounds.minY - tv.textContainerOrigin.y
+            let common = Set(before.keys).intersection(after.keys)
+            let worst = common.map { k in max(abs(before[k]!.minY - after[k]!.minY), abs(before[k]!.minX - after[k]!.minX), abs(before[k]!.height - after[k]!.height)) }.max() ?? .infinity
+            let inset = tv.textContainerInset.height
+            var dimmed = false
+            if let lm = tv.layoutManager { dimmed = lm.temporaryAttribute(.foregroundColor, atCharacterIndex: 0, effectiveRange: nil) != nil }
+            log("reading-writing-switch-no-jump", "",
+                "writing=\(model.isWriting) typewriter=\(inset > 100) dimmed=\(dimmed) offset=\(abs(textTopAfter - textTopBefore) <= 0.5) lines=\(common.count == before.count && worst <= 0.5)",
+                "text offset \(textTopBefore) → \(textTopAfter); \(common.count)/\(before.count) lines kept, worst move \(worst) pt",
+                expect: "writing=true typewriter=true dimmed=true offset=true lines=true")
+            // Centring starts with the first caret move after entering, scrolling to the caret
+            tv.moveDown(nil); pump(0.6)
+            let lm = tv.layoutManager!
+            let caretLine = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: tv.selectedRange().location), effectiveRange: nil)
+            let caretMid = caretLine.midY + tv.textContainerOrigin.y - clip.bounds.minY
+            log("reading-writing-switch-centres-after-move", "", "centred=\(abs(caretMid - clip.bounds.height / 2) <= caretLine.height)",
+                "caret line at \(caretMid) of \(clip.bounds.height)", expect: "centred=true")
+        }
 
         // SWA-82: Partner style settings section should not render the redundant treatment description footer
         do {

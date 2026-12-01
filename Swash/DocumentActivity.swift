@@ -8,9 +8,10 @@
 //  so the text views can ask `isWriting` and call `enterWriting` without new bindings.
 //
 //  While reading, the editors are read-only (no caret, keyboard, formatting bar or bubble menu)
-//  and the writing aids are off. Until existing documents open for reading (plan PR 6), every
-//  document starts in writing, except with the Debug-only `-startInReading YES`. Compiled into every target that compiles `Swash/`,
-//  the Quick Look extension included (GOTCHAS #119), so it uses Foundation and Observation only.
+//  and the writing aids are off. Existing documents open for reading (plan PR 6); new and empty
+//  ones open for writing (`openingActivity(isNew:)`). Compiled into every target that compiles
+//  `Swash/`, the Quick Look extension included (GOTCHAS #119), so it uses Foundation and
+//  Observation only.
 //
 
 import Foundation
@@ -56,8 +57,8 @@ final class DocumentActivityModel {
 
     var isWriting: Bool { activity == .writing }
 
-    /// Every document starts in writing until existing documents open for reading (plan PR 6). A
-    /// document that can't be written starts, and stays, in reading.
+    /// Starts in writing unless told otherwise; the document screens pass `openingActivity(isNew:)`.
+    /// A document that can't be written starts, and stays, in reading.
     init(canWrite: Bool = true, startingIn activity: DocumentActivity = .writing) {
         self.canWrite = canWrite
         self.activity = canWrite ? activity : .reading
@@ -87,18 +88,27 @@ final class DocumentActivityModel {
         writingHandlers[ObjectIdentifier(owner)] = handler
     }
 
-    /// What a document opens in. Writing until existing documents open for reading (plan PR 6);
-    /// Debug builds start in reading with the launch argument `-startInReading YES` (or the user
-    /// default `startInReading`), to try reading by hand.
-    static var openingActivity: DocumentActivity {
+    /// What a document opens in: reading for an existing document, writing for a new one (no file
+    /// yet, or no text), which has nothing to read. `DocumentCreation` (plan PR 7) will say more
+    /// precisely which documents were just created. Debug builds open every document for writing
+    /// with the launch argument `-startInWriting YES` (or the user default `startInWriting`), to
+    /// compare with how documents opened before reading.
+    static func openingActivity(isNew: Bool) -> DocumentActivity {
+        if isNew { return .writing }
         #if DEBUG
-        if UserDefaults.standard.bool(forKey: startInReadingKey) { return .reading }
+        if UserDefaults.standard.bool(forKey: startInWritingKey) { return .writing }
         #endif
-        return .writing
+        return .reading
     }
 
-    /// The Debug-only user default (and launch argument) behind `openingActivity`.
-    nonisolated static let startInReadingKey = "startInReading"
+    /// Whether a document opening with `text` at `fileURL` counts as new for `openingActivity(isNew:)`:
+    /// an untitled document (no file yet) or one with nothing but white space in it.
+    static func isNewDocument(text: String, fileURL: URL?) -> Bool {
+        fileURL == nil || text.allSatisfy(\.isWhitespace)
+    }
+
+    /// The Debug-only user default (and launch argument) behind `openingActivity(isNew:)`.
+    nonisolated static let startInWritingKey = "startInWriting"
 
     /// Nonisolated: an isolated deinit crashes on the iOS Simulator (GOTCHAS #103).
     nonisolated deinit {}
@@ -112,10 +122,13 @@ final class DocumentActivityStore {
     private var key: URL?
     private var model: DocumentActivityModel?
 
-    /// `startingIn` is what a new model starts in; nil for `DocumentActivityModel.openingActivity`.
-    func model(for key: URL?, canWrite: Bool, startingIn activity: DocumentActivity? = nil) -> DocumentActivityModel {
+    /// `startingIn` is what a new model starts in; nil for `DocumentActivityModel.openingActivity(isNew:)`,
+    /// asked only when a model is made (`isNew` is an autoclosure, so it isn't worked out on every
+    /// view update).
+    func model(for key: URL?, canWrite: Bool, startingIn activity: DocumentActivity? = nil,
+               isNew: @autoclosure () -> Bool = false) -> DocumentActivityModel {
         if let model, key == self.key, model.canWrite == canWrite { return model }
-        let model = DocumentActivityModel(canWrite: canWrite, startingIn: activity ?? DocumentActivityModel.openingActivity)
+        let model = DocumentActivityModel(canWrite: canWrite, startingIn: activity ?? DocumentActivityModel.openingActivity(isNew: isNew()))
         self.key = key
         self.model = model
         return model

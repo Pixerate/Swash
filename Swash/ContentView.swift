@@ -69,8 +69,8 @@ struct ContentView: View {
     /// False for documents SwiftUI opened read-only (a locked file, a version being browsed).
     /// Agent tools then only read (#49).
     var isEditable: Bool = true
-    /// What the document opens in; nil for the app's default (`DocumentActivityModel.openingActivity`).
-    /// Previews and tests set it to show reading.
+    /// What the document opens in; nil for the app's default (`DocumentActivityModel.openingActivity(isNew:)`:
+    /// reading, or writing for an untitled or empty document). Previews and tests set it.
     var startingIn: DocumentActivity? = nil
     /// Set by `FolderWorkspace` when an open file was deleted externally and recreated on disk.
     var recreatedFileURL: URL? = nil
@@ -96,7 +96,8 @@ struct ContentView: View {
     /// shows, and for a document that becomes read-only (READING_AND_WRITING.md).
     @State private var activities = DocumentActivityStore()
     private var activity: DocumentActivityModel {
-        activities.model(for: documentID, canWrite: isEditable, startingIn: startingIn)
+        activities.model(for: documentID, canWrite: isEditable, startingIn: startingIn,
+                         isNew: DocumentActivityModel.isNewDocument(text: document.text, fileURL: fileURL ?? documentID))
     }
     /// The document's agent tools, shared by MCP agents (`AgentToolsHookup`) and Pixie.
     @State private var agentSession = AgentDocumentSession()
@@ -2352,6 +2353,21 @@ struct WritingPartnerToolbarMenu: View {
 #Preview("macOS Editor - Reading") {
     @Previewable @State var document = SwashSampleDocument.standard
     ContentView(document: $document, startingIn: .reading)
+}
+
+/// Reading with Focus and Typewriter chosen: scroll, then click. Writing starts without moving the
+/// text (Typewriter's inset is made up by the scroll origin, the caret isn't centred) and the
+/// dimming fades in; centring starts with the next keystroke or caret move (plan section 3).
+#Preview("macOS Editor - Reading, Focus and Typewriter") {
+    @Previewable @State var document = SwashSampleDocument.standard
+    let defaults: UserDefaults = {
+        let suite = UserDefaults(suiteName: "reading-writing-switch-preview")!
+        suite.set(true, forKey: WritingDefaults.focusMode)
+        suite.set(true, forKey: WritingDefaults.typewriterScrolling)
+        return suite
+    }()
+    ContentView(document: $document, startingIn: .reading)
+        .defaultAppStorage(defaults)
 }
 
 /// A locked file or a version being browsed: it stays in reading (`DocumentActivityModel.canWrite`).
