@@ -74,7 +74,9 @@ struct IOSContentView: View {
         return folder
     }
 
-    var body: some View {
+    /// The document with its title menu, sheets and alerts; split from `body` so the type checker
+    /// keeps up with the chain.
+    private var withDialogs: some View {
         documentLayout
         .toolbarTitleMenu {
             if let suggestion = titleSuggestion, canRenameToSuggestion {
@@ -154,11 +156,17 @@ struct IOSContentView: View {
             }
             Button("Cancel", role: .cancel) {}
         }
+    }
+
+    var body: some View {
+        withDialogs
         // The same closures on every pass: a new one each body re-ran the scene's commands,
         // and so DocumentGroup's content, in a loop that left the screen blank (GOTCHAS #116)
         .focusedSceneValue(\.formatCommandHandler, sceneActions.formatCommand)
         .focusedSceneValue(\.distractionFreeToggle, DistractionFreeToggle(isOn: distractionFree,
                                                                            toggle: sceneActions.toggleDistractionFree))
+        .focusedSceneValue(\.viewModeSelection, ViewModeSelection(current: viewMode,
+                                                                   select: sceneActions.selectViewMode))
         .focusedSceneValue(\.documentActivity, activity.activity)
         .focusedSceneValue(\.showProPaywall, sceneActions.showProPaywall)
         .onChange(of: partnerPaused) { _, paused in
@@ -178,6 +186,7 @@ struct IOSContentView: View {
                     distractionFree.toggle()
                 }
             }
+            sceneActions.onSelectViewMode = { viewMode = $0 }
             sceneActions.onShowProPaywall = { features.showingProPaywall = true }
             editor.flavor = document.flavor
             editor.prewarmWritingPartner()
@@ -675,7 +684,11 @@ struct IOSContentView: View {
 
     /// Formatting writes the document's flavour: Slack mrkdwn gets `*bold*`, `_italic_`, `~strike~`
     /// and `<url|text>` links (SlackMarkdown.swift).
+    ///
+    /// Every format and insert command enters writing first, focusing the editor and keeping the
+    /// selection (a caret on the first fully visible line when there's none to act on).
     private func handleFormatCommand(_ command: FormatCommand) {
+        guard editor.enterWriting(.command, focus: true) else { return }
         let selection = editor.isAttached ? editor.selection : NSRange(location: (document.text as NSString).length, length: 0)
         if command == .link {
             let current = FormatCommandEdits.activeLink(text: document.text, selection: selection, flavor: document.flavor)
@@ -718,6 +731,7 @@ struct IOSContentView: View {
     private final class SceneActions {
         var onFormatCommand: (FormatCommand) -> Void = { _ in }
         var onToggleDistractionFree: () -> Void = {}
+        var onSelectViewMode: (ViewMode) -> Void = { _ in }
         var onShowProPaywall: () -> Void = {}
 
         /// A struct, not a bare closure: passing a closure to the generic `focusedSceneValue` wraps
@@ -727,6 +741,9 @@ struct IOSContentView: View {
         }
         private(set) lazy var toggleDistractionFree: () -> Void = { [unowned self] in
             onToggleDistractionFree()
+        }
+        private(set) lazy var selectViewMode: (ViewMode) -> Void = { [unowned self] in
+            onSelectViewMode($0)
         }
         private(set) lazy var showProPaywall = ProPaywallAction { [unowned self] in
             onShowProPaywall()
@@ -829,7 +846,8 @@ struct IOSDocumentChrome: Equatable {
 }
 
 /// Reading: no caret, keyboard, formatting bar or insert affordance, and read-only tables laid out
-/// as they are while writing.
+/// as they are while writing. A tap, a typed key, Paste, a Format command, a checkbox or a table
+/// cell enters writing; scrolling, selecting and Find don't.
 #Preview("iOS Editor - Reading") {
     @Previewable @State var document = SwashSampleDocument.tablesAndMath
     NavigationStack {

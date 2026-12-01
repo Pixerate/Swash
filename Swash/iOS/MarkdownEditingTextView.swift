@@ -12,6 +12,7 @@ import PhotosUI
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import GameController
 import MacAppKitExtras
 import PixerateMarkdown
 
@@ -83,10 +84,33 @@ final class IOSEditorController {
         textView?.applyMarkdownEdit(edit, actionName: actionName)
     }
 
+    /// Raw-Markdown selection and hardware-keyboard focus captured when switching editors.
+    private var pendingHandoff: (selection: NSRange, hadFocus: Bool)?
+
     func attach(_ textView: MarkdownEditingTextView) {
-        let isNewEditor = self.textView !== textView
+        let previous = self.textView
+        let isNewEditor = previous !== textView
+        let handoff: (selection: NSRange, hadFocus: Bool)?
+        if isNewEditor {
+            if let previous {
+                handoff = (previous.markdownSelection, isWriting && previous.isFirstResponder)
+                pendingHandoff = nil
+            } else {
+                handoff = pendingHandoff
+                pendingHandoff = nil
+            }
+        } else {
+            handoff = nil
+        }
+
         self.textView = textView
         textView.controller = self
+        if isNewEditor, let handoff {
+            textView.setMarkdownSelection(handoff.selection)
+            if handoff.hadFocus && isWriting {
+                EditorViewRetainer<MarkdownEditingTextView>.restoreFocus(of: textView)
+            }
+        }
         if isNewEditor, let find = pendingFind {
             pendingFind = nil
             // Once the editor is in its window: the find bar attaches to it there
@@ -107,8 +131,24 @@ final class IOSEditorController {
         }
     }
 
+    func detach(_ textView: MarkdownEditingTextView) {
+        guard self.textView === textView else { return }
+        pendingHandoff = (textView.markdownSelection, isWriting && textView.isFirstResponder)
+        self.textView = nil
+    }
+
     func focus() {
         textView?.becomeFirstResponder()
+    }
+
+    /// Moves the document into writing for `trigger` before it edits (READING_AND_WRITING_PLAN.md
+    /// section 1.2), through the editor on screen, so a trigger with no selection to act on gets a
+    /// caret on the first fully visible line. `focus` makes the editor first responder as it
+    /// enters writing. Returns false when the document can't be written, so the trigger stops.
+    @discardableResult
+    func enterWriting(_ trigger: WritingTrigger, focus: Bool) -> Bool {
+        if let textView { return textView.enterWriting(trigger, focus: focus) }
+        return activity?.enterWriting(trigger) ?? true
     }
 
     // MARK: Find and replace (#271)
@@ -192,7 +232,7 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
     /// Keeps giving the keyboard back for a moment: the old host can take it away after the new
     /// one is built, and the text view may not be in the new window yet on the first try (a slow
     /// device or CI runner).
-    private static func restoreFocus(of textView: TextView, until deadline: Date) {
+    static func restoreFocus(of textView: TextView, until deadline: Date = Date().addingTimeInterval(1)) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak textView] in
             guard let textView else { return }
             if textView.window != nil, !textView.isFirstResponder { textView.restoreFocusAfterMove() }
@@ -239,12 +279,14 @@ class MarkdownEditingTextView: UITextView {
         super.init(frame: frame, textContainer: textContainer)
         observeRecentFormats()
         installFind()
+        installWritingTriggers()
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         observeRecentFormats()
         installFind()
+        installWritingTriggers()
     }
 
     override func didMoveToWindow() {
@@ -264,6 +306,7 @@ class MarkdownEditingTextView: UITextView {
             }
         }
         writingPartner?.prewarmBandleaderIfNeeded(in: writingPartnerHost)
+        claimHardwareKeysWhileReading()
     }
 
     nonisolated deinit {
@@ -275,6 +318,9 @@ class MarkdownEditingTextView: UITextView {
         }
         if let storageObserver {
             NotificationCenter.default.removeObserver(storageObserver)
+        }
+        if let keyboardObserver {
+            NotificationCenter.default.removeObserver(keyboardObserver)
         }
     }
 
@@ -408,6 +454,14 @@ class MarkdownEditingTextView: UITextView {
     /// The selection in raw-Markdown offsets.
     var markdownSelection: NSRange { selectedRange }
 
+    /// Moves the selection to `rawSelection` (in raw-Markdown UTF-16 offsets), clamped to the text.
+    func setMarkdownSelection(_ rawSelection: NSRange) {
+        let length = (text as NSString?)?.length ?? 0
+        let location = min(max(0, rawSelection.location), length)
+        let clampedLength = min(max(0, rawSelection.length), length - location)
+        selectedRange = NSRange(location: location, length: clampedLength)
+    }
+
     /// The document as raw Markdown.
     var markdownText: String { text ?? "" }
 
@@ -486,11 +540,24 @@ class MarkdownEditingTextView: UITextView {
     // MARK: Paste
 
     override func paste(_ sender: Any?) {
+        guard enterWriting(.paste, focus: true) else { return }
         performTrackedPaste { super.paste(sender) }
     }
 
     override func pasteAndMatchStyle(_ sender: Any?) {
+        guard enterWriting(.paste, focus: true) else { return }
         performTrackedPaste { super.pasteAndMatchStyle(sender) }
+    }
+
+    /// UITextView offers Paste only while editable. While reading it's offered when there's text or
+    /// an image to paste, and pasting enters writing first (READING_AND_WRITING_PLAN.md 1.2).
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if !isEditable, controller?.activity?.canWrite == true,
+           action == #selector(paste(_:)) || action == #selector(pasteAndMatchStyle(_:)) {
+            let pasteboard = UIPasteboard.general
+            return action == #selector(paste(_:)) ? pasteboard.hasStrings || pasteboard.hasImages : pasteboard.hasStrings
+        }
+        return super.canPerformAction(action, withSender: sender)
     }
 
     /// UITextView's own paste reaches the delegate later, after `isPasting` would be reset, so
@@ -756,6 +823,7 @@ class MarkdownEditingTextView: UITextView {
     }
 
     @objc private func indentLine() {
+        guard enterWriting(.typing, focus: true) else { return }
         if acceptPartnerSuggestionAtCaret() { return }
         let text = markdownText
         let currentFlavor = controller?.flavor ?? flavor
@@ -769,6 +837,7 @@ class MarkdownEditingTextView: UITextView {
     }
 
     @objc private func outdentLine() {
+        guard enterWriting(.typing, focus: true) else { return }
         let text = markdownText
         let currentFlavor = controller?.flavor ?? flavor
         let document = cachedDocument(for: text, flavor: currentFlavor)
@@ -831,7 +900,7 @@ class MarkdownEditingTextView: UITextView {
             let blockLocation = block.fullRange.location
             func action(_ title: String, _ value: String?) -> UIAction {
                 UIAction(title: title, state: (value ?? "") == current ? .on : .off) { [weak self] _ in
-                    guard let self = self else { return }
+                    guard let self = self, self.enterWriting(.command, focus: true) else { return }
                     let text = self.markdownText
                     guard let edit = MarkdownEditingCommands.setCodeLanguage(value, text: text, location: blockLocation) else { return }
                     // The command puts the caret at the block's start; keep the selection instead,
@@ -964,6 +1033,216 @@ class MarkdownEditingTextView: UITextView {
     /// Called after `isEditable` changes with the document's state, for subclasses' own reading
     /// state (the Edit Text editor's tables and insert affordance).
     func editabilityDidChange() {}
+
+    // MARK: What moves reading to writing (READING_AND_WRITING_PLAN.md section 1.2)
+
+    /// Moves the document into writing before a trigger edits, as `IOSEditorController.enterWriting`
+    /// describes. A trigger with no selection to act on (a key or command after only scrolling)
+    /// gets a caret on the first fully visible line, so nothing scrolls; a selection made while
+    /// reading is kept, so typing replaces it and a format command applies to it. A tap places its
+    /// own caret (`.caret`). Returns false when the document can't be written.
+    @discardableResult
+    func enterWriting(_ trigger: WritingTrigger, focus: Bool) -> Bool {
+        guard let activity = controller?.activity, !activity.isWriting else { return true }
+        guard activity.canWrite else { return false }
+        if trigger != .caret, selectedRange.length == 0 { placeCaretOnFirstVisibleLine() }
+        activity.enterWriting(trigger)
+        // The controller's handler flips the editor on screen; one that isn't (yet) gets it here
+        applyActivity()
+        if focus, !isFirstResponder { becomeFirstResponder() }
+        return true
+    }
+
+    /// Whether the document is being read, so a trigger applies.
+    var isReading: Bool { controller?.isWriting == false }
+
+    /// The caret at the start of the first line wholly inside the visible area (below the bars).
+    func placeCaretOnFirstVisibleLine() {
+        selectedRange = NSRange(location: firstFullyVisibleCharacter(), length: 0)
+    }
+
+    /// The first character of the first line fragment that starts at or below the top of the
+    /// visible area. TextKit 1, like the rest of the editors' geometry.
+    func firstFullyVisibleCharacter() -> Int {
+        guard textStorage.length > 0 else { return 0 }
+        let visibleTop = contentOffset.y + adjustedContentInset.top - textContainerInset.top
+        layoutManager.ensureLayout(forBoundingRect: CGRect(x: 0, y: max(0, visibleTop), width: textContainer.size.width, height: bounds.height),
+                                   in: textContainer)
+        var glyph = layoutManager.glyphIndex(for: CGPoint(x: 0, y: max(0, visibleTop)), in: textContainer)
+        var lineGlyphs = NSRange()
+        let line = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &lineGlyphs)
+        if line.minY < visibleTop - 0.5, NSMaxRange(lineGlyphs) < layoutManager.numberOfGlyphs {
+            glyph = NSMaxRange(lineGlyphs)
+            layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &lineGlyphs)
+        }
+        return min(layoutManager.characterIndexForGlyph(at: lineGlyphs.location), textStorage.length)
+    }
+
+    /// The tap that places a caret while reading. Inactive while writing, when UIKit's own taps
+    /// place the caret.
+    private(set) var readingTapRecognizer: UITapGestureRecognizer?
+    private let writingTriggerFilter = ReadingTapFilter()
+    /// Whether the touch that the reading tap saw began over a selection, which a tap only clears.
+    fileprivate var readingTapBeganWithSelection = false
+    private nonisolated(unsafe) var keyboardObserver: NSObjectProtocol?
+
+    private func installWritingTriggers() {
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleReadingTap(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesEnded = false
+        writingTriggerFilter.textView = self
+        tap.delegate = writingTriggerFilter
+        addGestureRecognizer(tap)
+        readingTapRecognizer = tap
+        textDropDelegate = writingTriggerFilter
+        // A hardware keyboard connected while reading: take its keys, so typing enters writing
+        keyboardObserver = NotificationCenter.default.addObserver(forName: .GCKeyboardDidConnect, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.claimHardwareKeysWhileReading() }
+        }
+    }
+
+    /// The touch the reading tap saw and when it began (`UITouch.timestamp`, which moves on to
+    /// the time of its latest phase).
+    fileprivate weak var readingTapTouch: UITouch?
+    fileprivate var readingTapBeganAt: TimeInterval = 0
+    /// Held down longer than this is a long press, which selects and stays in reading: UIKit's tap
+    /// recogniser still ends after one. Measured from touch-down to touch-up, not to the action,
+    /// which waits for a double tap to fail.
+    static let longestReadingTap: TimeInterval = 0.4
+
+    @objc private func handleReadingTap(_ recognizer: UITapGestureRecognizer) {
+        let heldFor = readingTapTouch.map { $0.timestamp - readingTapBeganAt } ?? 0
+        guard recognizer.state == .ended, !readingTapBeganWithSelection,
+              heldFor <= Self.longestReadingTap, selectedRange.length == 0 else { return }
+        handleReadingTap(at: recognizer.location(in: self))
+    }
+
+    /// A tap while reading: enters writing with the caret at the tap and the keyboard up.
+    func handleReadingTap(at point: CGPoint) {
+        guard isReading, let position = closestPosition(to: point) else { return }
+        let offset = self.offset(from: beginningOfDocument, to: position)
+        guard enterWriting(.caret, focus: false) else { return }
+        selectedRange = NSRange(location: offset, length: 0)
+        becomeFirstResponder()
+    }
+
+    /// Whether the reading tap may place a caret at `point`: not on a link, which opens as it
+    /// does while reading, nor on what subclasses handle themselves (task checkboxes).
+    func readingTapShouldBegin(at point: CGPoint) -> Bool {
+        guard textStorage.length > 0 else { return true }
+        let containerPoint = CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top)
+        var fraction: CGFloat = 0
+        let index = layoutManager.characterIndex(for: containerPoint, in: textContainer,
+                                                 fractionOfDistanceBetweenInsertionPoints: &fraction)
+        guard index < textStorage.length else { return true }
+        let glyphs = layoutManager.glyphRange(forCharacterRange: NSRange(location: index, length: 1), actualCharacterRange: nil)
+        let box = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+        guard box.contains(containerPoint) else { return true }
+        return textStorage.attribute(.link, at: index, effectiveRange: nil) == nil
+    }
+
+    /// While reading with a hardware keyboard, the read-only editor is first responder (it shows
+    /// no caret or keyboard: GOTCHAS #132), so its keys reach `pressesBegan`. Without a hardware
+    /// keyboard there are no keys to take, and it isn't.
+    /// Whether a hardware keyboard is connected (in the simulator, when the Mac's keyboard is).
+    static var hasHardwareKeyboard: Bool { GCKeyboard.coalesced != nil }
+
+    func claimHardwareKeysWhileReading() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isReading, let window = self.window, !self.isFirstResponder,
+                  Self.hasHardwareKeyboard, window.firstResponderView == nil else { return }
+            self.becomeFirstResponder()
+        }
+    }
+
+    /// What a key typed while reading does: insert, delete, or nothing (it doesn't edit, so the
+    /// document stays in reading: arrows, Page Up/Down, Home/End, Escape and ⌘ or ⌃ shortcuts).
+    enum ReadingKeyEdit: Equatable {
+        case insert(String)
+        case deleteBackward
+        case deleteForward
+    }
+
+    static func readingKeyEdit(characters: String, modifiers: UIKeyModifierFlags, keyCode: UIKeyboardHIDUsage) -> ReadingKeyEdit? {
+        if !modifiers.isDisjoint(with: [.command, .control]) { return nil }
+        switch keyCode {
+        case .keyboardReturnOrEnter, .keypadEnter: return .insert("\n")
+        case .keyboardTab: return .insert("\t")
+        case .keyboardDeleteOrBackspace: return .deleteBackward
+        case .keyboardDeleteForward: return .deleteForward
+        case .keyboardEscape, .keyboardUpArrow, .keyboardDownArrow, .keyboardLeftArrow, .keyboardRightArrow,
+             .keyboardPageUp, .keyboardPageDown, .keyboardHome, .keyboardEnd: return nil
+        default: break
+        }
+        guard !characters.isEmpty else { return nil }
+        let printable = characters.unicodeScalars.allSatisfy { scalar in
+            !CharacterSet.controlCharacters.contains(scalar)
+                && !(0xF700...0xF8FF).contains(scalar.value) // function keys
+        }
+        return printable ? .insert(characters) : nil
+    }
+
+    /// Presses that entered writing, so their ends don't reach UIKit's text input either.
+    private var handledReadingPresses = Set<UIPress>()
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        guard isReading else { return super.pressesBegan(presses, with: event) }
+        var rest = Set<UIPress>()
+        for press in presses {
+            if let key = press.key,
+               let edit = Self.readingKeyEdit(characters: key.characters, modifiers: key.modifierFlags, keyCode: key.keyCode),
+               performReadingKeyEdit(edit) {
+                handledReadingPresses.insert(press)
+            } else {
+                rest.insert(press)
+            }
+        }
+        if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let rest = presses.subtracting(handledReadingPresses)
+        handledReadingPresses.subtract(presses)
+        if !rest.isEmpty { super.pressesEnded(rest, with: event) }
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let rest = presses.subtracting(handledReadingPresses)
+        handledReadingPresses.subtract(presses)
+        if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
+    }
+
+    /// Enters writing and makes the key's edit, as the keyboard would: the delegate is asked first,
+    /// so the editors' Markdown-aware Return, Backspace and Tab run. False when the document can't
+    /// be written, and the key goes to UIKit, which ignores it in a read-only view.
+    @discardableResult
+    func performReadingKeyEdit(_ edit: ReadingKeyEdit) -> Bool {
+        guard enterWriting(.typing, focus: true) else { return false }
+        // The text input system picks up that the first responder became editable
+        reloadInputViews()
+        let selection = selectedRange
+        func shouldChange(_ range: NSRange, _ replacement: String) -> Bool {
+            delegate?.textView?(self, shouldChangeTextIn: range, replacementText: replacement) ?? true
+        }
+        switch edit {
+        case .insert("\t"):
+            indentLine()
+        case .insert(let text):
+            if shouldChange(selection, text) { insertText(text) }
+        case .deleteBackward:
+            let range = selection.length > 0 ? selection
+                : NSRange(location: max(0, selection.location - 1), length: selection.location > 0 ? 1 : 0)
+            if range.length > 0, shouldChange(range, "") { deleteBackward() }
+        case .deleteForward:
+            let range = selection.length > 0 ? selection
+                : NSRange(location: selection.location, length: selection.location < textStorage.length ? 1 : 0)
+            if range.length > 0, shouldChange(range, "") {
+                selectedRange = range
+                deleteBackward()
+            }
+        }
+        return true
+    }
 
     // MARK: Formatting bar
 
@@ -2132,4 +2411,63 @@ final class IOSImagePickerCoordinator: NSObject, PHPickerViewControllerDelegate,
         return candidate
     }
 }
+/// The reading tap's delegate and the editors' drop delegate (a scroll view is already the
+/// delegate of its own gestures, GOTCHAS on `TaskTapFilter`).
+private final class ReadingTapFilter: NSObject, UIGestureRecognizerDelegate, UITextDropDelegate {
+    weak var textView: MarkdownEditingTextView?
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        // Only while reading, and only on the text itself (not a hosted table or a code badge)
+        guard let textView, textView.isReading, touch.view === textView else { return false }
+        textView.readingTapBeganWithSelection = textView.selectedRange.length > 0
+        textView.readingTapTouch = touch
+        textView.readingTapBeganAt = touch.timestamp
+        return textView.readingTapShouldBegin(at: touch.location(in: textView))
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
+    }
+
+    /// A double tap selects a word and stays in reading, so the single tap waits for it to fail.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
+        guard let textView, let tap = other as? UITapGestureRecognizer, other.view?.isDescendant(of: textView) == true else { return false }
+        return tap.numberOfTapsRequired > 1
+    }
+
+    // MARK: Drops
+
+    /// A read-only text view takes drops only if it says so; it's editable for the drop, which
+    /// enters writing as it lands (`willPerformDrop`).
+    func textDroppableView(_ textDroppableView: UIView & UITextDroppable,
+                           willBecomeEditableForDrop drop: UITextDropRequest) -> UITextDropEditability {
+        guard let textView, textView.isReading else { return .no }
+        return textView.controller?.activity?.canWrite == true ? .temporary : .no
+    }
+
+    func textDroppableView(_ textDroppableView: UIView & UITextDroppable, willPerformDrop drop: UITextDropRequest) {
+        textView?.enterWriting(.drop, focus: false)
+    }
+
+    /// `.temporary` puts the view back to read-only after the drop: it's being written now.
+    func textDroppableView(_ textDroppableView: UIView & UITextDroppable, dropSessionDidEnd session: UIDropSession) {
+        guard let textView else { return }
+        textView.applyActivity()
+        DispatchQueue.main.async { [weak textView] in textView?.applyActivity() }
+    }
+}
+
+private extension UIView {
+    /// The first responder among this view and its subviews, if any.
+    var firstResponderView: UIView? {
+        if isFirstResponder { return self }
+        for subview in subviews {
+            if let found = subview.firstResponderView { return found }
+        }
+        return nil
+    }
+}
+
 #endif

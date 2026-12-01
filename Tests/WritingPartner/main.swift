@@ -282,8 +282,8 @@ expect("ok so i dont know\n\n", "ok so I don't know\n\n", flavor: .slack)
 expect("hey i think its really good but i cant make it today\n",
        "hey I think it's really good but I can't make it today\n", flavor: .slack)
 expect("what could be happening here\n", "what could be happening here\n", flavor: .slack)
-// At the start of a message the tagger reads "id" as a noun, so it stays (the editor's rule asks the tagger)
-expect("id like to help and ill be there soon ", "id like to help and I'll be there soon ", flavor: .slack)
+// "id" followed by a verb like "like" reads as "I'd" (the editor's TextMechanics, 0.91.0)
+expect("id like to help and ill be there soon ", "I'd like to help and I'll be there soon ", flavor: .slack)
 expect("done. next message starts lowercase ", "done. next message starts lowercase ", flavor: .slack)
 expect("lol ok tbh imo idk btw brb lgtm ", "lol ok tbh imo idk btw brb lgtm ", flavor: .slack)
 expect("nice work :thumbsup: :thumbs_up: :+1: :dont: :i: ",
