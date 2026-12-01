@@ -139,6 +139,7 @@ struct StyledTextView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ textView: StyledUITextView, coordinator: Coordinator) {
+        coordinator.parent.controller.detach(textView)
         coordinator.retainer.dismantled(textView)
     }
 
@@ -228,6 +229,13 @@ struct StyledTextView: UIViewRepresentable {
             let mapped = offsetMap(for: textView).storageRange(forRaw: range)
             let start = min(max(0, mapped.location), length)
             return NSRange(location: start, length: min(mapped.length, length - start))
+        }
+
+        func setMarkdownSelection(_ rawSelection: NSRange, in textView: StyledUITextView) {
+            if forceFullRestyle || isRestylePending {
+                pendingRawSelection = rawSelection
+            }
+            textView.selectedRange = storageRange(forRaw: rawSelection, in: textView)
         }
 
         // MARK: Writing partner
@@ -1159,6 +1167,11 @@ final class StyledUITextView: MarkdownEditingTextView {
 
     override var markdownSelection: NSRange {
         coordinator?.rawRange(forStorage: selectedRange, in: self) ?? selectedRange
+    }
+
+    override func setMarkdownSelection(_ rawSelection: NSRange) {
+        guard let coordinator else { return super.setMarkdownSelection(rawSelection) }
+        coordinator.setMarkdownSelection(rawSelection, in: self)
     }
 
     override var markdownText: String {

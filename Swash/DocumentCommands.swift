@@ -6,8 +6,62 @@
 //  focused values ContentView publishes for them.
 //
 
-#if os(macOS)
 import SwiftUI
+
+extension ViewMode {
+    /// Hardware-keyboard shortcut in the View menu (⌘1 Formatted, ⌘2 Source).
+    var shortcutKey: KeyEquivalent {
+        switch self {
+        case .preview: return KeyEquivalent("1")
+        case .edit: return KeyEquivalent("2")
+        }
+    }
+}
+
+/// The focused document's view mode and a way to switch it, for the View menu.
+struct ViewModeSelection {
+    let current: ViewMode
+    let select: (ViewMode) -> Void
+
+    static func binding(for mode: ViewMode, in selection: ViewModeSelection?) -> Binding<Bool> {
+        Binding(
+            get: { selection?.current == mode },
+            set: { isOn in
+                guard isOn, let selection, selection.current != mode else { return }
+                selection.select(mode)
+            }
+        )
+    }
+}
+
+struct ViewModeSelectionKey: FocusedValueKey {
+    typealias Value = ViewModeSelection
+}
+
+extension FocusedValues {
+    var viewModeSelection: ViewModeSelection? {
+        get { self[ViewModeSelectionKey.self] }
+        set { self[ViewModeSelectionKey.self] = newValue }
+    }
+}
+
+/// View › Formatted (⌘1) and Source (⌘2), shared across macOS and iPadOS.
+struct ViewModeCommands: Commands {
+    @FocusedValue(\.viewModeSelection) private var viewMode
+
+    var body: some Commands {
+        CommandGroup(before: .toolbar) {
+            ForEach(ViewMode.menuOrder) { mode in
+                Toggle(mode.rawValue, isOn: ViewModeSelection.binding(for: mode, in: viewMode))
+                    .keyboardShortcut(mode.shortcutKey, modifiers: .command)
+                    .disabled(viewMode == nil)
+            }
+            Divider()
+        }
+    }
+}
+
+#if os(macOS)
 import AppKit
 import PixerateMarkdown
 
@@ -55,22 +109,7 @@ struct DocumentWritingKey: FocusedValueKey {
     typealias Value = Bool
 }
 
-/// The focused document's view mode and a way to switch it, for the View menu.
-struct ViewModeSelection {
-    let current: ViewMode
-    let select: (ViewMode) -> Void
-}
-
-struct ViewModeSelectionKey: FocusedValueKey {
-    typealias Value = ViewModeSelection
-}
-
 extension FocusedValues {
-    var viewModeSelection: ViewModeSelection? {
-        get { self[ViewModeSelectionKey.self] }
-        set { self[ViewModeSelectionKey.self] = newValue }
-    }
-
     var documentCommandHandler: DocumentCommandHandler? {
         get { self[DocumentCommandHandlerKey.self] }
         set { self[DocumentCommandHandlerKey.self] = newValue }
@@ -105,7 +144,6 @@ extension FocusedValues {
 /// Edit menu "Copy …" items and the View menu's view modes and outline toggle.
 struct DocumentMenuCommands: Commands {
     @FocusedValue(\.documentCommandHandler) private var handler
-    @FocusedValue(\.viewModeSelection) private var viewMode
     @FocusedValue(\.documentFileURL) private var fileURL
     @FocusedValue(\.outlineVisibility) private var showOutline
     @FocusedValue(\.pixieVisibility) private var showPixie
@@ -230,15 +268,6 @@ struct DocumentMenuCommands: Commands {
             .disabled(handler == nil)
         }
         CommandGroup(before: .toolbar) {
-            ForEach(Array(ViewMode.menuOrder.enumerated()), id: \.element) { index, mode in
-                Toggle(mode.rawValue, isOn: Binding(
-                    get: { viewMode?.current == mode },
-                    set: { if $0 { viewMode?.select(mode) } }
-                ))
-                .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
-                .disabled(viewMode == nil)
-            }
-            Divider()
             Button(showOutline?.wrappedValue == true ? "Hide Outline" : "Show Outline") { showOutline?.wrappedValue.toggle() }
                 .keyboardShortcut("s", modifiers: [.command, .control])
                 .disabled(showOutline == nil)

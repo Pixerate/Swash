@@ -12,6 +12,7 @@
 		046013C430045F6A00853817 /* PixerateMarkdown in Frameworks */ = {isa = PBXBuildFile; productRef = 046013C330045F6A00853817 /* PixerateMarkdown */; };
 		046013CA30045F6A00853817 /* PixerateMarkdown in Frameworks */ = {isa = PBXBuildFile; productRef = 046013C930045F6A00853817 /* PixerateMarkdown */; };
 		046013C630045F6A00853817 /* PixerateCore in Frameworks */ = {isa = PBXBuildFile; productRef = 046013C530045F6A00853817 /* PixerateCore */; };
+		046013CC30045F6A00853817 /* PixerateCoreUI in Frameworks */ = {isa = PBXBuildFile; productRef = 046013CB30045F6A00853817 /* PixerateCoreUI */; };
 		046013C830045F6A00853817 /* PixerateCore in Frameworks */ = {isa = PBXBuildFile; productRef = 046013C730045F6A00853817 /* PixerateCore */; };
 		0460F1A630045F6A00853817 /* FlairEffects in Frameworks */ = {isa = PBXBuildFile; productRef = 0460F1A530045F6A00853817 /* FlairEffects */; };
 		0460F1A830045F6A00853817 /* FlairEffects in Frameworks */ = {isa = PBXBuildFile; productRef = 0460F1A730045F6A00853817 /* FlairEffects */; };
@@ -274,6 +275,7 @@
 				046013C230045F6A00853817 /* PixerateMarkdown in Frameworks */,
 				046013E230045F6A00853817 /* PixerateStickers in Frameworks */,
 				046013C630045F6A00853817 /* PixerateCore in Frameworks */,
+				046013CC30045F6A00853817 /* PixerateCoreUI in Frameworks */,
 				0460F1A630045F6A00853817 /* FlairEffects in Frameworks */,
 				046013F230045F6A00853817 /* PixerateAccount in Frameworks */,
 				046013F430045F6A00853817 /* PixerateStore in Frameworks */,
@@ -380,6 +382,7 @@
 				046013C130045F6A00853817 /* PixerateMarkdown */,
 				046013E130045F6A00853817 /* PixerateStickers */,
 				046013C530045F6A00853817 /* PixerateCore */,
+				046013CB30045F6A00853817 /* PixerateCoreUI */,
 				0460F1A530045F6A00853817 /* FlairEffects */,
 				046013F130045F6A00853817 /* PixerateAccount */,
 				046013F330045F6A00853817 /* PixerateStore */,
@@ -830,7 +833,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.60.0;
+				MARKETING_VERSION = 1.61.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -880,7 +883,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.60.0;
+				MARKETING_VERSION = 1.61.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -1033,7 +1036,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../Contents/Frameworks",
 				);
-				MARKETING_VERSION = 1.60.0;
+				MARKETING_VERSION = 1.61.0;
 				LM_SKIP_METADATA_EXTRACTION = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.QuickLookExtension;
 				PRODUCT_MODULE_NAME = SwashQuickLookExtension;
@@ -1064,7 +1067,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../Contents/Frameworks",
 				);
-				MARKETING_VERSION = 1.60.0;
+				MARKETING_VERSION = 1.61.0;
 				LM_SKIP_METADATA_EXTRACTION = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.QuickLookExtension;
 				PRODUCT_MODULE_NAME = SwashQuickLookExtension;
@@ -1107,7 +1110,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../Contents/Frameworks",
 				);
-				MARKETING_VERSION = 1.60.0;
+				MARKETING_VERSION = 1.61.0;
 				LM_SKIP_METADATA_EXTRACTION = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.ShareExtension;
 				PRODUCT_MODULE_NAME = SwashShareExtension;
@@ -1150,7 +1153,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../Contents/Frameworks",
 				);
-				MARKETING_VERSION = 1.60.0;
+				MARKETING_VERSION = 1.61.0;
 				LM_SKIP_METADATA_EXTRACTION = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.ShareExtension;
 				PRODUCT_MODULE_NAME = SwashShareExtension;
@@ -1180,7 +1183,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../Contents/Frameworks",
 				);
-				MARKETING_VERSION = 1.60.0;
+				MARKETING_VERSION = 1.61.0;
 				LM_SKIP_METADATA_EXTRACTION = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.ThumbnailExtension;
 				PRODUCT_MODULE_NAME = SwashThumbnailExtension;
@@ -1210,7 +1213,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../Contents/Frameworks",
 				);
-				MARKETING_VERSION = 1.60.0;
+				MARKETING_VERSION = 1.61.0;
 				LM_SKIP_METADATA_EXTRACTION = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.ThumbnailExtension;
 				PRODUCT_MODULE_NAME = SwashThumbnailExtension;
@@ -1252,7 +1255,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../Contents/Frameworks",
 				);
-				MARKETING_VERSION = 1.60.0;
+				MARKETING_VERSION = 1.61.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.WidgetExtension;
 				PRODUCT_MODULE_NAME = SwashWidgetExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1293,7 +1296,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../Contents/Frameworks",
 				);
-				MARKETING_VERSION = 1.60.0;
+				MARKETING_VERSION = 1.61.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.WidgetExtension;
 				PRODUCT_MODULE_NAME = SwashWidgetExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1315,7 +1318,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.60.0;
+				MARKETING_VERSION = 1.61.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.SwashiOSTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1340,7 +1343,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.60.0;
+				MARKETING_VERSION = 1.61.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.SwashiOSTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1373,7 +1376,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				LM_SKIP_METADATA_EXTRACTION = YES;
-				MARKETING_VERSION = 1.60.0;
+				MARKETING_VERSION = 1.61.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.Stickers;
 				PRODUCT_MODULE_NAME = SwashStickers;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1409,7 +1412,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				LM_SKIP_METADATA_EXTRACTION = YES;
-				MARKETING_VERSION = 1.60.0;
+				MARKETING_VERSION = 1.61.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.Stickers;
 				PRODUCT_MODULE_NAME = SwashStickers;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1465,7 +1468,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.60.0;
+				MARKETING_VERSION = 1.61.0;
 				OTHER_LDFLAGS = "$(inherited) -Wl,-dead_strip_dylibs";
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1557,7 +1560,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../Contents/Frameworks",
 				);
-				MARKETING_VERSION = 1.60.0;
+				MARKETING_VERSION = 1.61.0;
 				LM_SKIP_METADATA_EXTRACTION = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.QuickLookExtension;
 				PRODUCT_MODULE_NAME = SwashQuickLookExtension;
@@ -1600,7 +1603,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../Contents/Frameworks",
 				);
-				MARKETING_VERSION = 1.60.0;
+				MARKETING_VERSION = 1.61.0;
 				LM_SKIP_METADATA_EXTRACTION = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.ShareExtension;
 				PRODUCT_MODULE_NAME = SwashShareExtension;
@@ -1630,7 +1633,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../Contents/Frameworks",
 				);
-				MARKETING_VERSION = 1.60.0;
+				MARKETING_VERSION = 1.61.0;
 				LM_SKIP_METADATA_EXTRACTION = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.ThumbnailExtension;
 				PRODUCT_MODULE_NAME = SwashThumbnailExtension;
@@ -1672,7 +1675,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../Contents/Frameworks",
 				);
-				MARKETING_VERSION = 1.60.0;
+				MARKETING_VERSION = 1.61.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.WidgetExtension;
 				PRODUCT_MODULE_NAME = SwashWidgetExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1694,7 +1697,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.60.0;
+				MARKETING_VERSION = 1.61.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.SwashiOSTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1727,7 +1730,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				LM_SKIP_METADATA_EXTRACTION = YES;
-				MARKETING_VERSION = 1.60.0;
+				MARKETING_VERSION = 1.61.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.Stickers;
 				PRODUCT_MODULE_NAME = SwashStickers;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1861,7 +1864,7 @@
 			repositoryURL = "https://github.com/Pixerate/editor";
 			requirement = {
 				kind = upToNextMinorVersion;
-				minimumVersion = 0.90.0;
+				minimumVersion = 0.91.0;
 			};
 		};
 		046013F030045F6A00853817 /* XCRemoteSwiftPackageReference "PixerateAccount" */ = {
@@ -1927,6 +1930,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor" */;
 			productName = PixerateCore;
+		};
+		046013CB30045F6A00853817 /* PixerateCoreUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor" */;
+			productName = PixerateCoreUI;
 		};
 		046013C730045F6A00853817 /* PixerateCore */ = {
 			isa = XCSwiftPackageProductDependency;

@@ -4,9 +4,9 @@
 //
 //  Runs an in-process Streamable HTTP MCP server on 127.0.0.1 so AI agents (Antigravity,
 //  Claude Code, Cursor, etc.) can read and edit open documents directly without an external
-//  bridge process. Off by default: Settings › Agents turns it on. The server, its security checks
-//  and the routing to open documents are PixerateCore's (`MCPServerController`, `MCPToolRouter`);
-//  this file supplies Swash's documents, settings and tool catalogue.
+//  bridge process. Off by default: Settings › Agents turns it on. Server lifecycle, settings
+//  persistence, and target routing are PixerateCore's (`MCPAppBridge`); this file supplies
+//  Swash's configuration, tool catalogue, and Markdown document bindings.
 //
 
 #if os(macOS)
@@ -15,126 +15,61 @@ import Observation
 import PixerateCore
 import SwiftUI
 
-enum AgentBridgeDefaults {
-    static let enabled = "agentBridgeEnabled"
-    static let port = "agentBridgePort"
-    static let token = "agentBridgeToken"
-    /// Swash's own port. Not 4477, which `pixerate-mcp-bridge` uses (`toolBridgeDefaultPort`).
-    static let defaultPort: UInt16 = 4478
-    /// The default before Swash moved off the bridge's port (GOTCHAS #90).
-    static let legacyDefaultPort = 4477
-
-    /// Keeps 4477 for people who turned the server on while it was the default, so the MCP config
-    /// they copied still works. Everyone else gets `defaultPort`.
-    static func migrateStoredPort(_ defaults: UserDefaults = .standard) {
-        if defaults.object(forKey: port) == nil && defaults.bool(forKey: enabled) {
-            defaults.set(legacyDefaultPort, forKey: port)
-        }
-    }
-}
-
 /// Hosts the local Streamable HTTP MCP server and routes tool calls to open documents.
 @MainActor
 @Observable
 final class AgentBridge {
     static let shared = AgentBridge()
 
-    private(set) var documentCount = 0
-    /// Starts, stops and reports the server (observable, for Settings › Agents).
-    let server: MCPServerController
+    /// Underlying `PixerateCore` bridge owning the HTTP server, `UserDefaults` settings, and
+    /// `MCPToolRouter` target lifecycle.
+    let mcp: MCPAppBridge
 
-    @ObservationIgnored private let router: MCPToolRouter
     /// A document-less, editable session whose registry is the full tool catalogue: `tools/list`
     /// must not depend on which documents are open (GOTCHAS #88).
     @ObservationIgnored private let catalog = AgentDocumentSession()
 
     private init() {
-        AgentBridgeDefaults.migrateStoredPort()
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
-        router = MCPToolRouter(
+        mcp = MCPAppBridge(
             configuration: .init(
-                serverName: "Swash",
+                serverName: "swash",
+                displayName: "Swash",
                 serverVersion: version,
+                defaultPort: 4478,
+                legacyDefaultPort: 4477,
                 singular: "document",
                 listToolDescription: "Lists the Markdown documents currently open in Swash, most recently active first, with their id, name, flavor, and readOnly status. Pass an id or name as the `document` argument of any other tool.",
-                noTargetsMessage: "No documents are open in Swash. Open a Markdown document first."
+                noTargetsMessage: "No documents are open in Swash. Open a Markdown document first.",
+                unauthorizedMessage: "Unauthorized: send \"Authorization: Bearer <token>\" with the token from Swash Settings › Agents.",
+                logSubsystem: "com.pixerate.Swash"
             ),
             catalog: catalog.registry
         )
-        server = MCPServerController(serverName: "swash", realm: "Swash", defaultPort: AgentBridgeDefaults.defaultPort, logSubsystem: "com.pixerate.Swash") { [weak router] method, params in
-            guard let router else { return .failure(code: -32603, message: "Server shut down.") }
-            // Name the agent's caret after the client that connected (GOTCHAS #96).
-            if method == "initialize" { router.actor = AgentBridge.actor(forInitialize: params) }
-            return await router.handle(method: method, params: params)
-        }
-        server.unauthorizedMessage = "Unauthorized: send \"Authorization: Bearer <token>\" with the token from Swash Settings › Agents."
     }
-
-    /// The tool actor for a client that sent `initialize`: one per client name, so a client that
-    /// reconnects keeps its caret and colour. PixerateCore's server passes the handler no headers
-    /// (no `Mcp-Session-Id`), so calls are attributed to the client that initialized last.
-    static func actor(forInitialize params: JSONObject?) -> ToolActor {
-        let info = params?["clientInfo"]?.objectValue
-        let name = (info?["title"]?.stringValue ?? info?["name"]?.stringValue ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty ? ToolActor(id: "mcp", name: "MCP Client") : ToolActor(id: "mcp:\(name)", name: name)
-    }
-
-    private var defaults: UserDefaults { .standard }
-    var isEnabled: Bool { defaults.bool(forKey: AgentBridgeDefaults.enabled) }
-
-    /// The port from Settings, or the default when it is missing or out of range.
-    var port: UInt16 { server.validatedPort(defaults.object(forKey: AgentBridgeDefaults.port) as? Int) }
-
-    var token: String? {
-        defaults.string(forKey: AgentBridgeDefaults.token).flatMap { $0.isEmpty ? nil : $0 }
-    }
-
-    var status: MCPServerStatus { server.status }
-    var endpointURL: String { MCPHTTP.endpointURL(port: port) }
 
     /// Starts the MCP server at app launch when enabled in Settings.
     func startIfEnabled() {
-        if isEnabled { settingsChanged() }
+        mcp.startIfEnabled()
     }
 
     /// Starts serving a document's tools and makes it the default document.
     func attach(_ session: AgentDocumentSession) {
-        router.attach(session.target)
-        documentCount = router.orderedTargets.count
-        if isEnabled && server.status == .stopped { settingsChanged() }
+        mcp.attach(session.target)
     }
 
     /// Makes a document the default target for tool calls (its window became active).
     func activate(_ session: AgentDocumentSession) {
-        router.activate(session.target)
+        mcp.activate(session.target)
     }
 
     /// Stops serving a document's tools.
     func detach(_ session: AgentDocumentSession) {
         session.removeAllAgents()
-        router.detach(session.target)
-        documentCount = router.orderedTargets.count
-        if documentCount == 0 { WritingPartnerActiveVoice.shared.documentFlavor = nil }
-    }
-
-    /// Applies the settings: starts when enabled, restarts if the port changed or the last
-    /// listener failed, stops when off. Token changes apply to the next request.
-    func settingsChanged() {
-        server.update(enabled: isEnabled, port: port, token: token)
-    }
-
-    /// Restarts the listener (waiting for the old socket to close before rebinding).
-    func restartServer() {
-        guard isEnabled else { return settingsChanged() }
-        settingsChanged()
-        // `update` already (re)started it when the port changed or it had failed.
-        if server.status != .starting { server.restart() }
-    }
-
-    /// Builds the `mcpServers` JSON snippet for Settings › Copy MCP Config (`"type": "http"`).
-    func mcpConfigSnippet() -> String {
-        MCPHTTP.configSnippet(serverName: "swash", url: endpointURL, token: token)
+        mcp.detach(session.target)
+        if mcp.targetCount == 0 {
+            WritingPartnerActiveVoice.shared.documentFlavor = nil
+        }
     }
 }
 
