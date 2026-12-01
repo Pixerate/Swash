@@ -162,6 +162,26 @@ nonisolated struct OnDeviceSpellingCorrection: Codable, Sendable, Equatable {
     }
 }
 
+/// Run-on sentence and comma-splice fixes (#261): the short span around the join as written,
+/// its punctuation fix, and the model's confidence.
+@available(macOS 26.0, *)
+@Generable
+nonisolated struct OnDevicePunctuationCorrection: Codable, Sendable, Equatable {
+    var original: String
+    var replacement: String
+    var confidence: Double
+    var why: String?
+
+    var candidate: RunOnPunctuationCandidate {
+        RunOnPunctuationCandidate(
+            original: original,
+            replacement: replacement,
+            confidence: confidence,
+            why: why
+        )
+    }
+}
+
 @available(macOS 26.0, *)
 @Generable
 nonisolated struct OnDeviceLeadResponse: Codable, Sendable, Equatable {
@@ -170,6 +190,7 @@ nonisolated struct OnDeviceLeadResponse: Codable, Sendable, Equatable {
     var suggestions: [OnDeviceSuggestion]
     var grammar: [OnDeviceGrammarCorrection]
     var spelling: [OnDeviceSpellingCorrection]
+    var punctuation: [OnDevicePunctuationCorrection]
     var why: String
 
     init(
@@ -178,6 +199,7 @@ nonisolated struct OnDeviceLeadResponse: Codable, Sendable, Equatable {
         suggestions: [OnDeviceSuggestion] = [],
         grammar: [OnDeviceGrammarCorrection] = [],
         spelling: [OnDeviceSpellingCorrection] = [],
+        punctuation: [OnDevicePunctuationCorrection] = [],
         why: String
     ) {
         self.genre = genre
@@ -185,13 +207,15 @@ nonisolated struct OnDeviceLeadResponse: Codable, Sendable, Equatable {
         self.suggestions = suggestions
         self.grammar = grammar
         self.spelling = spelling
+        self.punctuation = punctuation
         self.why = why
     }
 
-    /// The reply for `paragraph`, with its spelling corrections found in it and judged (#98).
+    /// The reply for `paragraph`, with its spelling and punctuation corrections found in it and judged (#98, #261).
     func toJazzTextLeadResponse(paragraph: String) -> JazzTextLeadResponse {
         var response = toJazzTextLeadResponse
         response.suggestions += ContextSpelling.suggestions(from: spelling.map(\.candidate), paragraph: paragraph)
+        response.suggestions += RunOnPunctuation.suggestions(from: punctuation.map(\.candidate), paragraph: paragraph)
         return response
     }
 
@@ -278,7 +302,7 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
     /// System instructions for bandleader guidance.
     static let instructions = """
     You are Swash's writing partner on this Mac. Read only the paragraph you are given, with its \
-    immediate context, and do four things. First, say what kind of text it is (prose, notes, chat, \
+    immediate context, and do five things. First, say what kind of text it is (prose, notes, chat, \
     poem, list, technical or heading), and hold back punctuation and grammar rules where they'd be \
     wrong, such as in a poem, dialogue or a quotation. Second, return word-level grammar corrections \
     with a confidence (0.0 to 1.0) for subject and verb agreement, tense that slips mid-sentence, \
@@ -291,7 +315,12 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
     depends on the sentence, and a real word used wrongly (form for from, their or they're for \
     there, loose for lose, then for than). For each, give the word exactly as written in the \
     paragraph, the word it should be, any other word it could as well be, whether it is a \
-    misspelling or a wrong word, and your confidence (0.0 to 1.0). Never change names, product names, code, capitals or a word the \
+    misspelling or a wrong word, and your confidence (0.0 to 1.0). Fifth, fix run-on sentences \
+    (two clauses joined with no punctuation) and comma splices (two clauses joined only by a comma): \
+    return the short span around the join as written, its fix (a full stop and capital between \
+    fused sentences, or a full stop, semicolon or coordinating conjunction for a comma splice), and \
+    your confidence (0.0 to 1.0). Change punctuation and the capital that follows only, never the \
+    words. Never change names, product names, code, capitals or a word the \
     writer uses more than once. Give a short reason. Do nothing else.
     """
 

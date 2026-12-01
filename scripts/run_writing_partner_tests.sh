@@ -15,5 +15,5 @@ swiftc -target arm64-apple-macos14.0 -sdk "$(xcrun --show-sdk-path --sdk macosx)
   Swash/MarkdownFlavor.swift Swash/SlackMarkdown.swift \
   Swash/WritingPartner.swift Swash/EditLayers.swift Swash/FormattingVoice.swift Swash/PartnerMarks.swift Swash/PixerateAccess.swift Swash/WritingBandleader.swift Swash/PixerateWritingBandleader.swift \
   Swash/OnDeviceWritingBandleader.swift \
-  Tests/WritingPartner/main.swift Tests/WritingPartner/FormattingTests.swift -o "$OUT/runner"
+  Tests/WritingPartner/main.swift Tests/WritingPartner/FormattingTests.swift Tests/WritingPartner/UnmatchedMarksTests.swift -o "$OUT/runner"
 SPEC_FIXTURES="$PIXERATE_EDITOR/packages/swift/Tests/PixerateMarkdownTests/Fixtures" "$OUT/runner"

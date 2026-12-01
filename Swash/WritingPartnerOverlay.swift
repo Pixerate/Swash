@@ -155,6 +155,7 @@ final class WritingPartnerOverlay: NSView {
     func showIntroduction(
         at rect: NSRect,
         onChooseMode: @escaping (WritingPartnerMode) -> Void,
+        onRequirePro: @escaping () -> Void = {},
         onDismiss: @escaping () -> Void
     ) {
         let intro: PartnerIntroductionView
@@ -165,6 +166,7 @@ final class WritingPartnerOverlay: NSView {
             introductionView = intro
         }
 
+        let isSubscribed = WritingBandleaderFactory.isPixerateAvailable()
         let targetWindow = window ?? enclosingScrollView?.window
         if let targetWindow {
             intro.isPresentedAsSheet = true
@@ -173,6 +175,11 @@ final class WritingPartnerOverlay: NSView {
                     self?.hideIntroduction()
                     onChooseMode(mode)
                 },
+                onRequirePro: { [weak self] in
+                    self?.hideIntroduction()
+                    onRequirePro()
+                },
+                isSubscribed: isSubscribed,
                 onDismiss: { [weak self] in
                     self?.hideIntroduction()
                     onDismiss()
@@ -201,7 +208,12 @@ final class WritingPartnerOverlay: NSView {
                 intro.removeFromSuperview()
                 addSubview(intro)
             }
-            intro.configure(onChooseMode: onChooseMode, onDismiss: onDismiss)
+            intro.configure(
+                onChooseMode: onChooseMode,
+                onRequirePro: onRequirePro,
+                isSubscribed: isSubscribed,
+                onDismiss: onDismiss
+            )
             let size = PartnerIntroductionView.preferredSize
             let margin: CGFloat = 12
             let originX = max(margin, min(rect.minX, max(margin, bounds.width - size.width - margin)))
@@ -879,6 +891,7 @@ final class SuggestionPromptView: NSView {
         case .spelling, .wrongWord: symbolName = "textformat.abc"
         case .houseStyle: symbolName = "person.2"
         case .tone: symbolName = "waveform"
+        case .punctuation: symbolName = "textformat"
         }
         iconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: title)
 
@@ -1117,7 +1130,9 @@ final class PartnerIntroductionView: NSView {
     private let iconView = NSImageView()
 
     var onChooseMode: ((WritingPartnerMode) -> Void)?
+    var onRequirePro: (() -> Void)?
     var onDismiss: (() -> Void)?
+    private var isSubscribed: Bool = true
 
     override var isFlipped: Bool { true }
 
@@ -1207,14 +1222,31 @@ final class PartnerIntroductionView: NSView {
 
     func configure(
         onChooseMode: @escaping (WritingPartnerMode) -> Void,
+        onRequirePro: (() -> Void)? = nil,
+        isSubscribed: Bool = WritingBandleaderFactory.isPixerateAvailable(),
         onDismiss: @escaping () -> Void
     ) {
         self.onChooseMode = onChooseMode
+        self.onRequirePro = onRequirePro
+        self.isSubscribed = isSubscribed
         self.onDismiss = onDismiss
         sampleView.style = WritingPartnerDefaults.style()
         let privacy = Self.privacyText(signedIn: WritingPartnerDefaults.provider() == .pixerate)
         privacyLabel.stringValue = privacy
-        setAccessibilityLabel("\(Self.noteText). \(privacy) Choose Copyedit, Ghostwrite, or Not now.")
+        if isSubscribed {
+            ghostwriteButton.title = WritingPartnerMode.ghostwrite.title
+            ghostwriteButton.image = nil
+            ghostwriteButton.toolTip = "Copyedit, and rewrite what you wrote in place when you pause"
+            ghostwriteButton.setAccessibilityLabel("Turn on Ghostwrite")
+            setAccessibilityLabel("\(Self.noteText). \(privacy) Choose Copyedit, Ghostwrite, or Not now.")
+        } else {
+            ghostwriteButton.title = "\(WritingPartnerMode.ghostwrite.title) · Pro"
+            ghostwriteButton.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)
+            ghostwriteButton.imagePosition = .imageLeading
+            ghostwriteButton.toolTip = "Ghostwrite comes with Swash Pro: rewrites and fills out what you wrote when you pause"
+            ghostwriteButton.setAccessibilityLabel("Ghostwrite, requires Swash Pro")
+            setAccessibilityLabel("\(Self.noteText). \(privacy) Choose Copyedit, Ghostwrite with Swash Pro, or Not now.")
+        }
         needsLayout = true
     }
 
@@ -1227,7 +1259,11 @@ final class PartnerIntroductionView: NSView {
     }
 
     @objc private func ghostwriteClicked() {
-        onChooseMode?(.ghostwrite)
+        if isSubscribed {
+            onChooseMode?(.ghostwrite)
+        } else {
+            onRequirePro?()
+        }
     }
 
     @objc private func notNowClicked() {
@@ -1279,7 +1315,7 @@ final class PartnerIntroductionView: NSView {
         let buttonH: CGFloat = 24
         let buttonY = bounds.height - padY - buttonH
         let notNowW: CGFloat = 76
-        let ghostwriteW: CGFloat = 92
+        let ghostwriteW: CGFloat = isSubscribed ? 92 : 128
         let copyeditW: CGFloat = 92
 
         if isPresentedAsSheet {
