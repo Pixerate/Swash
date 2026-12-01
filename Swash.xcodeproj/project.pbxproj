@@ -12,6 +12,7 @@
 		046013C430045F6A00853817 /* PixerateMarkdown in Frameworks */ = {isa = PBXBuildFile; productRef = 046013C330045F6A00853817 /* PixerateMarkdown */; };
 		046013CA30045F6A00853817 /* PixerateMarkdown in Frameworks */ = {isa = PBXBuildFile; productRef = 046013C930045F6A00853817 /* PixerateMarkdown */; };
 		046013C630045F6A00853817 /* PixerateCore in Frameworks */ = {isa = PBXBuildFile; productRef = 046013C530045F6A00853817 /* PixerateCore */; };
+		046013CC30045F6A00853817 /* PixerateCoreUI in Frameworks */ = {isa = PBXBuildFile; productRef = 046013CB30045F6A00853817 /* PixerateCoreUI */; };
 		046013C830045F6A00853817 /* PixerateCore in Frameworks */ = {isa = PBXBuildFile; productRef = 046013C730045F6A00853817 /* PixerateCore */; };
 		0460F1A630045F6A00853817 /* FlairEffects in Frameworks */ = {isa = PBXBuildFile; productRef = 0460F1A530045F6A00853817 /* FlairEffects */; };
 		0460F1A830045F6A00853817 /* FlairEffects in Frameworks */ = {isa = PBXBuildFile; productRef = 0460F1A730045F6A00853817 /* FlairEffects */; };
@@ -274,6 +275,7 @@
 				046013C230045F6A00853817 /* PixerateMarkdown in Frameworks */,
 				046013E230045F6A00853817 /* PixerateStickers in Frameworks */,
 				046013C630045F6A00853817 /* PixerateCore in Frameworks */,
+				046013CC30045F6A00853817 /* PixerateCoreUI in Frameworks */,
 				0460F1A630045F6A00853817 /* FlairEffects in Frameworks */,
 				046013F230045F6A00853817 /* PixerateAccount in Frameworks */,
 				046013F430045F6A00853817 /* PixerateStore in Frameworks */,
@@ -380,6 +382,7 @@
 				046013C130045F6A00853817 /* PixerateMarkdown */,
 				046013E130045F6A00853817 /* PixerateStickers */,
 				046013C530045F6A00853817 /* PixerateCore */,
+				046013CB30045F6A00853817 /* PixerateCoreUI */,
 				0460F1A530045F6A00853817 /* FlairEffects */,
 				046013F130045F6A00853817 /* PixerateAccount */,
 				046013F330045F6A00853817 /* PixerateStore */,
@@ -1861,7 +1864,7 @@
 			repositoryURL = "https://github.com/Pixerate/editor";
 			requirement = {
 				kind = upToNextMinorVersion;
-				minimumVersion = 0.90.0;
+				minimumVersion = 0.91.0;
 			};
 		};
 		046013F030045F6A00853817 /* XCRemoteSwiftPackageReference "PixerateAccount" */ = {
@@ -1927,6 +1930,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor" */;
 			productName = PixerateCore;
+		};
+		046013CB30045F6A00853817 /* PixerateCoreUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor" */;
+			productName = PixerateCoreUI;
 		};
 		046013C730045F6A00853817 /* PixerateCore */ = {
 			isa = XCSwiftPackageProductDependency;
