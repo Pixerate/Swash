@@ -74,7 +74,9 @@ struct IOSContentView: View {
         return folder
     }
 
-    var body: some View {
+    /// The document with its title menu, sheets and alerts; split from `body` so the type checker
+    /// keeps up with the chain.
+    private var withDialogs: some View {
         documentLayout
         .toolbarTitleMenu {
             if let suggestion = titleSuggestion, canRenameToSuggestion {
@@ -154,11 +156,17 @@ struct IOSContentView: View {
             }
             Button("Cancel", role: .cancel) {}
         }
+    }
+
+    var body: some View {
+        withDialogs
         // The same closures on every pass: a new one each body re-ran the scene's commands,
         // and so DocumentGroup's content, in a loop that left the screen blank (GOTCHAS #116)
         .focusedSceneValue(\.formatCommandHandler, sceneActions.formatCommand)
         .focusedSceneValue(\.distractionFreeToggle, DistractionFreeToggle(isOn: distractionFree,
                                                                            toggle: sceneActions.toggleDistractionFree))
+        .focusedSceneValue(\.viewModeSelection, ViewModeSelection(current: viewMode,
+                                                                   select: sceneActions.selectViewMode))
         .focusedSceneValue(\.documentActivity, activity.activity)
         .focusedSceneValue(\.showProPaywall, sceneActions.showProPaywall)
         .onChange(of: partnerPaused) { _, paused in
@@ -178,6 +186,7 @@ struct IOSContentView: View {
                     distractionFree.toggle()
                 }
             }
+            sceneActions.onSelectViewMode = { viewMode = $0 }
             sceneActions.onShowProPaywall = { features.showingProPaywall = true }
             editor.flavor = document.flavor
             editor.prewarmWritingPartner()
@@ -722,6 +731,7 @@ struct IOSContentView: View {
     private final class SceneActions {
         var onFormatCommand: (FormatCommand) -> Void = { _ in }
         var onToggleDistractionFree: () -> Void = {}
+        var onSelectViewMode: (ViewMode) -> Void = { _ in }
         var onShowProPaywall: () -> Void = {}
 
         /// A struct, not a bare closure: passing a closure to the generic `focusedSceneValue` wraps
@@ -731,6 +741,9 @@ struct IOSContentView: View {
         }
         private(set) lazy var toggleDistractionFree: () -> Void = { [unowned self] in
             onToggleDistractionFree()
+        }
+        private(set) lazy var selectViewMode: (ViewMode) -> Void = { [unowned self] in
+            onSelectViewMode($0)
         }
         private(set) lazy var showProPaywall = ProPaywallAction { [unowned self] in
             onShowProPaywall()

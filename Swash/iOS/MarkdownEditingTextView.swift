@@ -84,10 +84,33 @@ final class IOSEditorController {
         textView?.applyMarkdownEdit(edit, actionName: actionName)
     }
 
+    /// Raw-Markdown selection and hardware-keyboard focus captured when switching editors.
+    private var pendingHandoff: (selection: NSRange, hadFocus: Bool)?
+
     func attach(_ textView: MarkdownEditingTextView) {
-        let isNewEditor = self.textView !== textView
+        let previous = self.textView
+        let isNewEditor = previous !== textView
+        let handoff: (selection: NSRange, hadFocus: Bool)?
+        if isNewEditor {
+            if let previous {
+                handoff = (previous.markdownSelection, isWriting && previous.isFirstResponder)
+                pendingHandoff = nil
+            } else {
+                handoff = pendingHandoff
+                pendingHandoff = nil
+            }
+        } else {
+            handoff = nil
+        }
+
         self.textView = textView
         textView.controller = self
+        if isNewEditor, let handoff {
+            textView.setMarkdownSelection(handoff.selection)
+            if handoff.hadFocus && isWriting {
+                EditorViewRetainer<MarkdownEditingTextView>.restoreFocus(of: textView)
+            }
+        }
         if isNewEditor, let find = pendingFind {
             pendingFind = nil
             // Once the editor is in its window: the find bar attaches to it there
@@ -106,6 +129,12 @@ final class IOSEditorController {
                 self?.onRequestProPaywall?()
             }
         }
+    }
+
+    func detach(_ textView: MarkdownEditingTextView) {
+        guard self.textView === textView else { return }
+        pendingHandoff = (textView.markdownSelection, isWriting && textView.isFirstResponder)
+        self.textView = nil
     }
 
     func focus() {
@@ -203,7 +232,7 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
     /// Keeps giving the keyboard back for a moment: the old host can take it away after the new
     /// one is built, and the text view may not be in the new window yet on the first try (a slow
     /// device or CI runner).
-    private static func restoreFocus(of textView: TextView, until deadline: Date) {
+    static func restoreFocus(of textView: TextView, until deadline: Date = Date().addingTimeInterval(1)) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak textView] in
             guard let textView else { return }
             if textView.window != nil, !textView.isFirstResponder { textView.restoreFocusAfterMove() }
@@ -424,6 +453,14 @@ class MarkdownEditingTextView: UITextView {
 
     /// The selection in raw-Markdown offsets.
     var markdownSelection: NSRange { selectedRange }
+
+    /// Moves the selection to `rawSelection` (in raw-Markdown UTF-16 offsets), clamped to the text.
+    func setMarkdownSelection(_ rawSelection: NSRange) {
+        let length = (text as NSString?)?.length ?? 0
+        let location = min(max(0, rawSelection.location), length)
+        let clampedLength = min(max(0, rawSelection.length), length - location)
+        selectedRange = NSRange(location: location, length: clampedLength)
+    }
 
     /// The document as raw Markdown.
     var markdownText: String { text ?? "" }

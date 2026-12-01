@@ -21,6 +21,7 @@ struct SwashApp: App {
         .commands {
             // The iPadOS menu bar and hardware-keyboard shortcuts, as on the Mac
             FormatMenuCommands()
+            ViewModeCommands()
             WritingModeCommands()
             IOSWritingPartnerCommands()
         }
