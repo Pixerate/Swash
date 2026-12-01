@@ -439,6 +439,196 @@ final class StyledTextViewTests: XCTestCase {
         XCTAssertEqual(panel.groups.last?.map(\.command), [.bulletList, .numberedList, .taskList, .quote, .codeBlock])
     }
 
+    func testListIndentationStateEvaluate() {
+        func state(in text: String, after anchor: String) -> ListIndentationState {
+            let ns = text as NSString
+            let range = ns.range(of: anchor)
+            precondition(range.location != NSNotFound, "missing anchor: \(anchor)")
+            return ListIndentationState.evaluate(text: text, selection: NSRange(location: NSMaxRange(range), length: 0))
+        }
+
+        XCTAssertEqual(state(in: "Plain paragraph", after: "Plain"), .none, "plain paragraph")
+        XCTAssertEqual(state(in: "# Heading", after: "Heading"), .none, "heading")
+        XCTAssertEqual(state(in: "```\n- item\n```", after: "- it"), .none, "fenced code block")
+        XCTAssertEqual(
+            state(in: "- First", after: "- First"),
+            ListIndentationState(isInListItem: true, canIndent: false, canOutdent: false),
+            "first top-level item"
+        )
+        XCTAssertEqual(
+            state(in: "- First\n- Second", after: "- Second"),
+            ListIndentationState(isInListItem: true, canIndent: true, canOutdent: false),
+            "sibling bullet item"
+        )
+        XCTAssertEqual(
+            state(in: "- First\n  - Nested", after: "- Nested"),
+            ListIndentationState(isInListItem: true, canIndent: false, canOutdent: true),
+            "nested bullet item"
+        )
+        XCTAssertEqual(
+            state(in: "- First\n  - Child\n  - Sibling", after: "- Sibling"),
+            ListIndentationState(isInListItem: true, canIndent: true, canOutdent: true),
+            "nested sibling bullet item"
+        )
+        XCTAssertEqual(
+            state(in: "- First\n- ", after: "\n- "),
+            ListIndentationState(isInListItem: true, canIndent: true, canOutdent: false),
+            "empty bullet item"
+        )
+        XCTAssertEqual(
+            state(in: "1. First\n2. ", after: "2. "),
+            ListIndentationState(isInListItem: true, canIndent: true, canOutdent: false),
+            "empty numbered item"
+        )
+        XCTAssertEqual(
+            state(in: "- [ ] First\n- [ ] ", after: "\n- [ ] "),
+            ListIndentationState(isInListItem: true, canIndent: true, canOutdent: false),
+            "empty task item"
+        )
+        XCTAssertEqual(
+            state(in: "> - First\n> - Second", after: "> - Second"),
+            ListIndentationState(isInListItem: true, canIndent: true, canOutdent: false),
+            "quoted list item"
+        )
+    }
+
+    func testFormatPanelListIndentationInStyledTextView() throws {
+        let suiteName = "SwashFormatPanelIndentStyledTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let initial = "| A | B |\n|---|---|\n| 1 | 2 |\n\nParagraph\n\n1. First\n2. Second"
+        let e = try editor(initial)
+        e.textView.recentFormats = RecentFormatCommands(defaults: defaults)
+        let initialRecents = e.textView.recentFormats.commands
+
+        // Open FormatPanel on a plain paragraph
+        e.caret(after: "Paragraph")
+        e.textView.toggleFormatPanel()
+        let panel = try XCTUnwrap(e.textView.inputView as? FormatPanelInputView)
+        XCTAssertEqual(panel.rootView.listIndentation, .none)
+
+        // Move caret into the second numbered list item (after the collapsed table attachment)
+        e.caret(after: "2. Second")
+        e.textView.delegate?.textViewDidChangeSelection?(e.textView)
+        XCTAssertEqual(
+            panel.rootView.listIndentation,
+            ListIndentationState(isInListItem: true, canIndent: true, canOutdent: false)
+        )
+
+        // Indent via FormatPanel keeps panel open, renumbers nested item, and registers "Indent" undo
+        panel.rootView.indent()
+        e.pumpUntilStyled()
+        XCTAssertTrue(e.textView.isShowingFormatPanel)
+        XCTAssertTrue(e.text.contains("1. First\n   1. Second"))
+        XCTAssertEqual(
+            panel.rootView.listIndentation,
+            ListIndentationState(isInListItem: true, canIndent: false, canOutdent: true)
+        )
+        XCTAssertEqual(e.textView.recentFormats.commands, initialRecents, "indenting does not pollute RecentFormatCommands")
+
+        let undoManager = try XCTUnwrap(e.textView.undoManager)
+        XCTAssertEqual(undoManager.undoActionName, "Indent")
+
+        // Outdent via FormatPanel restores sibling item and registers "Outdent" undo
+        panel.rootView.outdent()
+        e.pumpUntilStyled()
+        XCTAssertTrue(e.textView.isShowingFormatPanel)
+        XCTAssertEqual(e.text, initial)
+        XCTAssertEqual(
+            panel.rootView.listIndentation,
+            ListIndentationState(isInListItem: true, canIndent: true, canOutdent: false)
+        )
+        XCTAssertEqual(undoManager.undoActionName, "Outdent")
+
+        undoManager.undo()
+        e.pumpUntilStyled()
+        XCTAssertTrue(e.text.contains("1. First\n   1. Second"))
+        undoManager.undo()
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, initial)
+
+        // Toggling a paragraph into a Bullet List from FormatPanel enables list indentation row immediately
+        e.caret(after: "Paragraph")
+        e.textView.delegate?.textViewDidChangeSelection?(e.textView)
+        XCTAssertEqual(panel.rootView.listIndentation, .none)
+        panel.rootView.apply(.bulletList)
+        e.pumpUntilStyled()
+        XCTAssertTrue(panel.rootView.listIndentation.isInListItem)
+    }
+
+    func testFormatPanelListIndentationInSourceTextView() throws {
+        let initial = "- First\n- Second"
+        let box = EditorHarness.TextBox(initial)
+        let controller = IOSEditorController()
+        let binding = Binding(get: { box.text }, set: { box.text = $0 })
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let host = UIHostingController(rootView: SourceTextView(text: binding, controller: controller))
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.rootViewController = host
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+
+        let sourceTextView = try XCTUnwrap(EditorHarness.find(MarkdownEditingTextView.self, in: host.view))
+        _ = sourceTextView.becomeFirstResponder()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        // Caret on first item: indent/outdent disabled; hardware Tab does not push an empty undo group
+        let firstEnd = (initial as NSString).range(of: "- First")
+        sourceTextView.selectedRange = NSRange(location: NSMaxRange(firstEnd), length: 0)
+        sourceTextView.toggleFormatPanel()
+        let panel = try XCTUnwrap(sourceTextView.inputView as? FormatPanelInputView)
+        XCTAssertEqual(
+            panel.rootView.listIndentation,
+            ListIndentationState(isInListItem: true, canIndent: false, canOutdent: false)
+        )
+
+        let undoManager = try XCTUnwrap(sourceTextView.undoManager)
+        XCTAssertFalse(undoManager.canUndo)
+        sourceTextView.perform(NSSelectorFromString("indentLine"))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertFalse(undoManager.canUndo, "Tab on un-indentable first item must not push a no-op undo group")
+
+        // Move caret to second item: live update enables Indent
+        let secondEnd = (initial as NSString).range(of: "- Second")
+        sourceTextView.selectedRange = NSRange(location: NSMaxRange(secondEnd), length: 0)
+        sourceTextView.delegate?.textViewDidChangeSelection?(sourceTextView)
+        XCTAssertEqual(
+            panel.rootView.listIndentation,
+            ListIndentationState(isInListItem: true, canIndent: true, canOutdent: false)
+        )
+
+        panel.rootView.indent()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(sourceTextView.isShowingFormatPanel)
+        XCTAssertEqual(box.text, "- First\n  - Second")
+        XCTAssertEqual(
+            panel.rootView.listIndentation,
+            ListIndentationState(isInListItem: true, canIndent: false, canOutdent: true)
+        )
+        XCTAssertEqual(undoManager.undoActionName, "Indent")
+
+        panel.rootView.outdent()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(sourceTextView.isShowingFormatPanel)
+        XCTAssertEqual(box.text, initial)
+        XCTAssertEqual(
+            panel.rootView.listIndentation,
+            ListIndentationState(isInListItem: true, canIndent: true, canOutdent: false)
+        )
+        XCTAssertEqual(undoManager.undoActionName, "Outdent")
+
+        undoManager.undo()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(box.text, "- First\n  - Second")
+    }
+
     // MARK: "/" block menu
 
     private func blockMenuButtons(in e: EditorHarness) -> [String: UIButton] {
@@ -1964,7 +2154,7 @@ final class StyledTextViewTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        let e = try editor("1. first\n2. second\n\nPlain text")
+        let e = try editor("1. first\n2. second\n\n# Alpha\n\n# Beta\n\n## Gamma\n\nPlain text")
         e.textView.recentFormats = RecentFormatCommands(defaults: defaults)
 
         // Moving within the same list type keeps the long-press menu; leaving the list rebuilds it
@@ -1980,6 +2170,207 @@ final class StyledTextViewTests: XCTestCase {
         XCTAssertFalse(listButton.menu === numberedMenu, "leaving the list rebuilds the menu")
         let plainActions = listButton.menu?.children.compactMap { $0 as? UIAction } ?? []
         XCTAssertTrue(plainActions.allSatisfy { $0.state == .off })
+
+        // Moving within the same heading level keeps the menu; switching levels or leaving rebuilds it
+        e.caret(after: "Alp")
+        e.textView.delegate?.textViewDidChangeSelection?(e.textView)
+        let headingButton = try XCTUnwrap(e.textView.recentButton(for: .heading(1)))
+        let h1Menu = try XCTUnwrap(headingButton.menu)
+        e.caret(after: "Bet")
+        e.textView.delegate?.textViewDidChangeSelection?(e.textView)
+        XCTAssertTrue(headingButton.menu === h1Menu, "same heading level keeps the same menu")
+
+        e.caret(after: "Gam")
+        e.textView.delegate?.textViewDidChangeSelection?(e.textView)
+        let h2Menu = try XCTUnwrap(headingButton.menu)
+        XCTAssertFalse(h2Menu === h1Menu, "switching heading level rebuilds the menu")
+        let h2Actions = h2Menu.children.compactMap { $0 as? UIAction }
+        XCTAssertEqual(h2Actions.first { $0.title == "Heading 2" }?.state, .on)
+        XCTAssertEqual(h2Actions.first { $0.title == "Heading 1" }?.state, .off)
+
+        e.caret(after: "Plain")
+        e.textView.delegate?.textViewDidChangeSelection?(e.textView)
+        XCTAssertFalse(headingButton.menu === h2Menu, "leaving headings rebuilds the menu")
+        let plainHeadingActions = headingButton.menu?.children.compactMap { $0 as? UIAction } ?? []
+        XCTAssertTrue(plainHeadingActions.allSatisfy { $0.state == .off })
+    }
+
+    func testManifestVariantEntriesResolutionAndNonVariantButtons() throws {
+        let headingVariants = FormatManifestLayout.manifestVariantEntries(for: .heading(1))
+        XCTAssertEqual(headingVariants.map(\.command), [.heading(1), .heading(2), .heading(3)])
+        XCTAssertEqual(headingVariants.map(\.label), ["Heading 1", "Heading 2", "Heading 3"])
+        XCTAssertEqual(headingVariants.compactMap(\.shortcut).count, headingVariants.count)
+
+        let nonVariantCommands: [FormatCommand] = [
+            .bold, .italic, .strikethrough, .code, .link, .paragraph, .quote, .codeBlock
+        ]
+        for command in nonVariantCommands {
+            XCTAssertTrue(
+                FormatManifestLayout.manifestVariantEntries(for: command).isEmpty,
+                "non-variant command \(command) should have no manifest variant entries"
+            )
+        }
+
+        let suiteName = "SwashNonVariantMenuTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let e = try editor("Plain text")
+        var recents = RecentFormatCommands(defaults: defaults)
+        recents.record(.quote)
+        recents.record(.codeBlock)
+        recents.record(.bold)
+        e.textView.recentFormats = recents
+
+        for command in [FormatCommand.bold, .italic, .link, .quote, .codeBlock] {
+            let button = try XCTUnwrap(e.textView.recentButton(for: command))
+            XCTAssertNil(button.menu, "non-variant button for \(command) must not attach a menu")
+            XCTAssertFalse(button.showsMenuAsPrimaryAction)
+        }
+    }
+
+    func testKeyboardBarVariantPickerFormattedMode() throws {
+        let suiteName = "SwashVariantPickerFormattedTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let e = try editor("Hello world")
+        e.textView.recentFormats = RecentFormatCommands(defaults: defaults)
+
+        let headingButton = try XCTUnwrap(e.textView.recentButton(for: .heading(1)))
+        XCTAssertFalse(headingButton.showsMenuAsPrimaryAction, "tap must apply immediately, not open menu")
+        let initialMenu = try XCTUnwrap(headingButton.menu)
+        XCTAssertEqual(initialMenu.title, FormatCommand.heading(1).definition?.label ?? "Heading")
+        let initialActions = initialMenu.children.compactMap { $0 as? UIAction }
+        XCTAssertEqual(initialActions.map(\.title), ["Heading 1", "Heading 2", "Heading 3"])
+        XCTAssertTrue(initialActions.allSatisfy { $0.state == .off })
+
+        // Tapping applies Heading 1 immediately without opening the Aa format panel, and tapping again toggles off
+        e.caret(after: "Hello")
+        headingButton.sendActions(for: .primaryActionTriggered)
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, "# Hello world")
+        XCTAssertFalse(e.textView.isShowingFormatPanel)
+
+        let updatedH1Button = try XCTUnwrap(e.textView.recentButton(for: .heading(1)))
+        updatedH1Button.sendActions(for: .primaryActionTriggered)
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, "Hello world")
+        XCTAssertFalse(e.textView.isShowingFormatPanel)
+
+        // Apply Heading 1 again, then switch to Heading 2 and Heading 3 via the secondary menu's UIActions
+        e.caret(after: "Hello")
+        try XCTUnwrap(e.textView.recentButton(for: .heading(1))).sendActions(for: .primaryActionTriggered)
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, "# Hello world")
+
+        let h1ButtonAfterApply = try XCTUnwrap(e.textView.recentButton(for: .heading(1)))
+        let h2Action = try XCTUnwrap(
+            h1ButtonAfterApply.menu?.children.compactMap { $0 as? UIAction }.first { $0.title == "Heading 2" }
+        )
+        h2Action.performWithSender(nil, target: nil)
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, "## Hello world")
+        XCTAssertFalse(e.textView.isShowingFormatPanel)
+        XCTAssertEqual(e.textView.recentFormats.commands.first, .heading(2), "chosen variant becomes its own MRU slot")
+        XCTAssertTrue(e.textView.recentFormats.commands.contains(.heading(1)), "existing Heading 1 slot stays in MRU")
+
+        let h2Button = try XCTUnwrap(e.textView.recentButton(for: .heading(2)))
+        XCTAssertFalse(h2Button.showsMenuAsPrimaryAction)
+        let h2MenuActions = h2Button.menu?.children.compactMap { $0 as? UIAction } ?? []
+        XCTAssertEqual(h2MenuActions.first { $0.title == "Heading 2" }?.state, .on)
+        XCTAssertEqual(h2MenuActions.first { $0.title == "Heading 1" }?.state, .off)
+
+        let h3Action = try XCTUnwrap(h2MenuActions.first { $0.title == "Heading 3" })
+        h3Action.performWithSender(nil, target: nil)
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, "### Hello world")
+        XCTAssertFalse(e.textView.isShowingFormatPanel)
+
+        // Single undoable step reverts Heading 3 back to Heading 2
+        e.textView.undoManager?.undo()
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, "## Hello world")
+    }
+
+    func testKeyboardBarVariantPickerSourceMode() throws {
+        let suiteName = "SwashVariantPickerSourceTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        final class TextBox {
+            var text: String
+            init(_ text: String) { self.text = text }
+            nonisolated deinit {}
+        }
+
+        let box = TextBox("Hello world")
+        let controller = IOSEditorController()
+        controller.flavor = .github
+        let binding = Binding(get: { box.text }, set: { box.text = $0 })
+        let host = UIHostingController(rootView: SourceTextView(text: binding, controller: controller))
+
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            throw XCTSkip("no window scene")
+        }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: CGSize(width: 390, height: 800))
+        window.rootViewController = host
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let textView = try XCTUnwrap(EditorHarness.find(MarkdownEditingTextView.self, in: host.view))
+        controller.onFormatCommand = { command in
+            guard let edit = FormatCommandEdits.edit(for: command, text: box.text, selection: controller.selection, flavor: .github) else { return }
+            controller.apply(edit, actionName: command.label ?? "Format")
+            box.text = edit.text
+        }
+        textView.recentFormats = RecentFormatCommands(defaults: defaults)
+        textView.undoManager?.groupsByEvent = false
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        textView.selectedRange = NSRange(location: 5, length: 0)
+        textView.delegate?.textViewDidChangeSelection?(textView)
+
+        let headingButton = try XCTUnwrap(textView.recentButton(for: .heading(1)))
+        XCTAssertFalse(headingButton.showsMenuAsPrimaryAction)
+        XCTAssertEqual(headingButton.menu?.title, FormatCommand.heading(1).definition?.label ?? "Heading")
+
+        // Tap applies Heading 1 immediately without opening Aa format panel, and tapping again toggles off
+        headingButton.sendActions(for: .primaryActionTriggered)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(box.text, "# Hello world")
+        XCTAssertFalse(textView.isShowingFormatPanel)
+
+        let h1ButtonAfterTap = try XCTUnwrap(textView.recentButton(for: .heading(1)))
+        h1ButtonAfterTap.sendActions(for: .primaryActionTriggered)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(box.text, "Hello world")
+        XCTAssertFalse(textView.isShowingFormatPanel)
+
+        // Secondary menu action switches directly to Heading 2 and registers a single undoable step
+        let h1Button = try XCTUnwrap(textView.recentButton(for: .heading(1)))
+        let h2Action = try XCTUnwrap(
+            h1Button.menu?.children.compactMap { $0 as? UIAction }.first { $0.title == "Heading 2" }
+        )
+        h2Action.performWithSender(nil, target: nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(box.text, "## Hello world")
+        XCTAssertFalse(textView.isShowingFormatPanel)
+        XCTAssertEqual(textView.recentFormats.commands.first, .heading(2))
+
+        let h2Button = try XCTUnwrap(textView.recentButton(for: .heading(2)))
+        let h2MenuActions = h2Button.menu?.children.compactMap { $0 as? UIAction } ?? []
+        XCTAssertEqual(h2MenuActions.first { $0.title == "Heading 2" }?.state, .on)
+        XCTAssertEqual(h2MenuActions.first { $0.title == "Heading 1" }?.state, .off)
+
+        textView.undoManager?.undo()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(box.text, "Hello world")
     }
 
     // MARK: - Find and replace (#271)

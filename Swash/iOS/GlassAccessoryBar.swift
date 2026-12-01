@@ -204,19 +204,61 @@ private extension NSLayoutConstraint {
 
 // MARK: - Format panel
 
+/// Whether the current selection is inside a Markdown list item and can be indented or outdented.
+struct ListIndentationState: Equatable, Sendable {
+    var isInListItem: Bool = false
+    var canIndent: Bool = false
+    var canOutdent: Bool = false
+
+    static let none = ListIndentationState()
+
+    /// Evaluates list indentation capabilities for `selection` in `text` using `MarkdownEditingCommands`.
+    static func evaluate(text: String, selection: NSRange, document: MarkdownDocument? = nil) -> ListIndentationState {
+        let indentEdit = MarkdownEditingCommands.indent(text: text, selection: selection, document: document)
+        let outdentEdit = MarkdownEditingCommands.outdent(text: text, selection: selection, document: document)
+        return ListIndentationState(
+            isInListItem: indentEdit != nil,
+            canIndent: indentEdit.map { $0.text != text } ?? false,
+            canOutdent: outdentEdit.map { $0.text != text } ?? false
+        )
+    }
+}
+
 /// The format panel that replaces the keyboard when Aa is tapped, as in Notes: text styles,
 /// inline formats and block types in one place, at keyboard height.
 final class FormatPanelInputView: UIInputView {
     private let entries: [FormatMenuEntry]
     private let apply: (FormatCommand) -> Void
+    private let indent: () -> Void
+    private let outdent: () -> Void
     private let close: () -> Void
     private let host: UIHostingController<FormatPanel>
 
-    init(entries: [FormatMenuEntry], activeFormats: Set<FormatCommand> = [], apply: @escaping (FormatCommand) -> Void, close: @escaping () -> Void) {
+    var rootView: FormatPanel { host.rootView }
+
+    init(
+        entries: [FormatMenuEntry],
+        activeFormats: Set<FormatCommand> = [],
+        listIndentation: ListIndentationState = .none,
+        apply: @escaping (FormatCommand) -> Void,
+        indent: @escaping () -> Void = {},
+        outdent: @escaping () -> Void = {},
+        close: @escaping () -> Void
+    ) {
         self.entries = entries
         self.apply = apply
+        self.indent = indent
+        self.outdent = outdent
         self.close = close
-        host = UIHostingController(rootView: FormatPanel(entries: entries, activeFormats: activeFormats, apply: apply, close: close))
+        host = UIHostingController(rootView: FormatPanel(
+            entries: entries,
+            activeFormats: activeFormats,
+            listIndentation: listIndentation,
+            apply: apply,
+            indent: indent,
+            outdent: outdent,
+            close: close
+        ))
         super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 300), inputViewStyle: .keyboard)
         allowsSelfSizing = true
         autoresizingMask = .flexibleWidth
@@ -232,8 +274,16 @@ final class FormatPanelInputView: UIInputView {
         ])
     }
 
-    func update(activeFormats: Set<FormatCommand>) {
-        host.rootView = FormatPanel(entries: entries, activeFormats: activeFormats, apply: apply, close: close)
+    func update(activeFormats: Set<FormatCommand>, listIndentation: ListIndentationState = .none) {
+        host.rootView = FormatPanel(
+            entries: entries,
+            activeFormats: activeFormats,
+            listIndentation: listIndentation,
+            apply: apply,
+            indent: indent,
+            outdent: outdent,
+            close: close
+        )
     }
 
     required init?(coder: NSCoder) {
@@ -285,7 +335,10 @@ final class InsertPanelInputView: UIInputView {
 struct FormatPanel: View {
     let entries: [FormatMenuEntry]
     var activeFormats: Set<FormatCommand> = []
+    var listIndentation: ListIndentationState = .none
     let apply: (FormatCommand) -> Void
+    var indent: () -> Void = {}
+    var outdent: () -> Void = {}
     let close: () -> Void
 
     var textStyles: [FormatMenuEntry] {
@@ -317,34 +370,78 @@ struct FormatPanel: View {
                 .buttonBorderShape(.circle)
                 .accessibilityLabel("Close Format Panel")
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(textStyles, id: \.label) { entry in
-                        let isSelected = activeFormats.contains(entry.command)
-                        Button { apply(entry.command) } label: {
-                            Text(entry.label)
-                                .font(Self.font(for: entry.command))
-                                .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
-                                .lineLimit(1)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(textStyles, id: \.label) { entry in
+                                let isSelected = activeFormats.contains(entry.command)
+                                Button { apply(entry.command) } label: {
+                                    Text(entry.label)
+                                        .font(Self.font(for: entry.command))
+                                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                                        .lineLimit(1)
+                                }
+                                .buttonStyle(.glass)
+                                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                            }
                         }
-                        .buttonStyle(.glass)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        .padding(.vertical, 2)
+                    }
+                    .scrollClipDisabled()
+                    ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+                        GlassEffectContainer {
+                            HStack(spacing: 8) {
+                                ForEach(group, id: \.label) { entry in iconButton(entry) }
+                            }
+                        }
+                    }
+                    if listIndentation.isInListItem {
+                        listIndentationRow
                     }
                 }
-                .padding(.vertical, 2)
+                .padding(.bottom, 12)
             }
-            .scrollClipDisabled()
-            ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
-                GlassEffectContainer {
-                    HStack(spacing: 8) {
-                        ForEach(group, id: \.label) { entry in iconButton(entry) }
-                    }
-                }
-            }
-            Spacer(minLength: 0)
+            .scrollBounceBehavior(.basedOnSize)
         }
         .padding(.horizontal, 16)
         .padding(.top, 14)
+    }
+
+    private var listIndentationRow: some View {
+        GlassEffectContainer {
+            HStack(spacing: 8) {
+                indentationButton(
+                    title: "Outdent",
+                    systemImage: "decrease.indent",
+                    enabled: listIndentation.canOutdent,
+                    action: outdent
+                )
+                indentationButton(
+                    title: "Indent",
+                    systemImage: "increase.indent",
+                    enabled: listIndentation.canIndent,
+                    action: indent
+                )
+            }
+        }
+    }
+
+    private func indentationButton(
+        title: String,
+        systemImage: String,
+        enabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.45))
+                .frame(maxWidth: .infinity, minHeight: 28)
+        }
+        .buttonStyle(.glass)
+        .disabled(!enabled)
+        .accessibilityLabel(title)
     }
 
     private func iconButton(_ entry: FormatMenuEntry) -> some View {
@@ -390,5 +487,23 @@ struct FormatPanel: View {
         close: {}
     )
     .frame(height: 220)
+}
+
+#Preview("Format Panel - List Indentation") {
+    @Previewable @State var listIndentation = ListIndentationState(
+        isInListItem: true,
+        canIndent: true,
+        canOutdent: true
+    )
+    FormatPanel(
+        entries: FormatManifestLayout.formatPanelEntries,
+        activeFormats: [.bulletList],
+        listIndentation: listIndentation,
+        apply: { _ in },
+        indent: { listIndentation.canIndent.toggle() },
+        outdent: { listIndentation.canOutdent.toggle() },
+        close: {}
+    )
+    .frame(height: 280)
 }
 #endif

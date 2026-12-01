@@ -56,6 +56,24 @@ final class PreviewSnapshotTests: XCTestCase {
             PreviewCase(name: "iOS-FormatPanel-Dark", style: .dark, size: CGSize(width: 393, height: 260)) {
                 AnyView(FormatPanel(entries: formatEntries, apply: { _ in }, close: {}))
             },
+            PreviewCase(name: "iOS-FormatPanel-List-Light", style: .light, size: CGSize(width: 393, height: 280)) {
+                AnyView(FormatPanel(
+                    entries: formatEntries,
+                    activeFormats: [.bulletList],
+                    listIndentation: ListIndentationState(isInListItem: true, canIndent: true, canOutdent: true),
+                    apply: { _ in },
+                    close: {}
+                ))
+            },
+            PreviewCase(name: "iOS-FormatPanel-List-Dark", style: .dark, size: CGSize(width: 393, height: 280)) {
+                AnyView(FormatPanel(
+                    entries: formatEntries,
+                    activeFormats: [.bulletList],
+                    listIndentation: ListIndentationState(isInListItem: true, canIndent: true, canOutdent: true),
+                    apply: { _ in },
+                    close: {}
+                ))
+            },
             PreviewCase(name: "iOS-InsertPanel-Light", style: .light, size: CGSize(width: 393, height: 260)) {
                 AnyView(InsertPanelView(onSelect: { _ in }, close: {}))
             },
