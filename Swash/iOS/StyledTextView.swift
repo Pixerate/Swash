@@ -156,6 +156,17 @@ struct StyledTextView: UIViewRepresentable {
         var lastBaseURL: URL?
         var lastTypography = EditorTypography()
         var lastWritingOptions = WritingOptions()
+        /// Typewriter scrolling doesn't centre the caret as the document enters writing, so the
+        /// text stays where it was read (READING_AND_WRITING_PLAN.md section 3, item 2): centring
+        /// waits for the first edit or caret move after entering (`holdCaretCentringForEntry`).
+        private(set) var isCaretCentringHeld = false
+        /// Whether a selection change releases the hold: not until the trigger that entered writing
+        /// (a tap placing its caret) has finished.
+        private var isCaretCentringHoldArmed = false
+        /// The first centring after the hold is released scrolls smoothly rather than snapping.
+        private var animatesNextCentring = false
+        /// Whether the insets last applied made room for typewriter scrolling; nil before the first.
+        private var insetsAllowTypewriter: Bool?
         var showEmptyLineInsertAffordance: Bool {
             didSet {
                 guard showEmptyLineInsertAffordance != oldValue else { return }
@@ -498,6 +509,7 @@ struct StyledTextView: UIViewRepresentable {
             }
             sanitizeTypingAttributes(textView)
             if let styled = textView as? StyledUITextView {
+                releaseCaretCentringHold()
                 applyFocus(in: styled)
                 centerCaret(in: styled)
                 styled.refreshFormattingBarState()
@@ -883,7 +895,7 @@ struct StyledTextView: UIViewRepresentable {
             isHighlighting = false
             textView.typingAttributes = baseAttributes
             applyFocus(in: textView)
-            if parent.writingOptions.typewriter {
+            if parent.writingOptions.typewriter, !isCaretCentringHeld {
                 centerCaret(in: textView)
             } else if textView.contentOffset != savedOffset, !textView.isFirstResponder || textView.isDragging || textView.isDecelerating {
                 textView.contentOffset = savedOffset
@@ -990,19 +1002,64 @@ struct StyledTextView: UIViewRepresentable {
             }
             let vertical: CGFloat = options.typewriter ? max(20, (textView.bounds.height / 2).rounded()) : 20
             let insets = UIEdgeInsets(top: vertical, left: side, bottom: vertical, right: side)
-            guard textView.textContainerInset != insets else { return }
+            let typewriterChanged = insetsAllowTypewriter.map { $0 != options.typewriter } ?? false
+            insetsAllowTypewriter = options.typewriter
+            let previous = textView.textContainerInset
+            guard previous != insets else { return }
             textView.textContainerInset = insets
+            // Turning typewriter on or off moves the text by the change in the top inset: move the
+            // offset with it in the same pass, so typewriter turning on as the document enters
+            // writing doesn't move the text (plan section 3, item 2). Assigned, not
+            // `setContentOffset(_:animated:)` (GOTCHAS #132).
+            let shift = insets.top - previous.top
+            if typewriterChanged, shift != 0, textView.bounds.height > 0 {
+                textView.contentOffset.y = max(-textView.adjustedContentInset.top, textView.contentOffset.y + shift)
+            }
             centerCaret(in: textView)
         }
 
         // MARK: Writing modes
 
+        /// How long Focus dimming takes to fade in (plan section 3, item 3).
+        static let focusFadeDuration: TimeInterval = 0.2
+
         func applyWritingOptions(_ options: WritingOptions, in textView: StyledUITextView) {
             guard options != lastWritingOptions else { return }
+            let fadesFocusIn = lastWritingOptions.focus == nil && options.focus != nil && textView.window != nil
             lastWritingOptions = options
             updateColumnInsets(in: textView)
-            applyFocus(in: textView)
+            if fadesFocusIn {
+                // Focus dimming changes only colour: cross-dissolve to it rather than snapping
+                UIView.transition(with: textView, duration: Self.focusFadeDuration,
+                                  options: [.transitionCrossDissolve, .allowUserInteraction, .allowAnimatedContent]) {
+                    self.applyFocus(in: textView)
+                    textView.layoutIfNeeded()
+                }
+            } else {
+                applyFocus(in: textView)
+            }
             centerCaret(in: textView)
+        }
+
+        /// Holds typewriter centring as the document enters writing: the text stays where it was
+        /// read, and centring starts with the first edit or caret move after the trigger that
+        /// entered writing has placed its caret (armed on the next turn of the main queue).
+        func holdCaretCentringForEntry() {
+            isCaretCentringHeld = true
+            isCaretCentringHoldArmed = false
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.isCaretCentringHeld else { return }
+                self.isCaretCentringHoldArmed = true
+            }
+        }
+
+        /// The caret moved, or the text changed, after entering writing: centring starts again,
+        /// and its first scroll is animated.
+        private func releaseCaretCentringHold() {
+            guard isCaretCentringHeld, isCaretCentringHoldArmed else { return }
+            isCaretCentringHeld = false
+            isCaretCentringHoldArmed = false
+            animatesNextCentring = true
         }
 
         /// Dims everything outside the focused paragraph or sentence in `StyledLayoutManager`,
@@ -1031,7 +1088,7 @@ struct StyledTextView: UIViewRepresentable {
 
         /// Scrolls so the caret's line sits in the middle of the visible area (not while the user is dragging).
         func centerCaret(in textView: StyledUITextView) {
-            guard parent.writingOptions.typewriter, !textView.isDragging, !textView.isTracking,
+            guard parent.writingOptions.typewriter, !isCaretCentringHeld, !textView.isDragging, !textView.isTracking,
                   textView.bounds.height > 0 else { return }
             let layoutManager = textView.layoutManager
             let storage = textView.textStorage
@@ -1053,8 +1110,20 @@ struct StyledTextView: UIViewRepresentable {
             let maxY = max(minY, textView.contentSize.height - textView.bounds.height + insets.bottom)
             let targetY = (line.midY - insets.top - visibleHeight / 2).rounded()
             let y = min(max(minY, targetY), maxY)
+            let animated = animatesNextCentring
+            animatesNextCentring = false
             guard abs(textView.contentOffset.y - y) > 0.5 else { return }
-            textView.setContentOffset(CGPoint(x: textView.contentOffset.x, y: y), animated: false)
+            let target = CGPoint(x: textView.contentOffset.x, y: y)
+            if animated, textView.window != nil {
+                // The offset is set at once (only its drawing animates), so UITextView records it:
+                // an in-flight `setContentOffset(_:animated: true)` is undone when the text
+                // container next changes size (`_updateContentSize` restores the recorded position)
+                UIView.animate(withDuration: 0.25, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                    textView.contentOffset = target
+                }
+            } else {
+                textView.setContentOffset(target, animated: false)
+            }
         }
     }
 }
@@ -1612,6 +1681,8 @@ final class StyledUITextView: MarkdownEditingTextView {
     /// table's state.
     override func editabilityDidChange() {
         super.editabilityDidChange()
+        // Entering writing: typewriter centring waits for the first edit or caret move
+        if isEditable { coordinator?.holdCaretCentringForEntry() }
         if !isEditable {
             coordinator?.cancelInsertAffordanceTimer()
             hideInsertAffordance(animated: false)

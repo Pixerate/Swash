@@ -13,8 +13,8 @@ import Testing
 
 @MainActor
 struct DocumentActivityTests {
-    @Test func documentsStartInWritingForNow() {
-        // Until existing documents open for reading (plan PR 6), nothing changes for people
+    @Test func modelsStartInWritingUnlessTold() {
+        // The document screens say what to start in (`openingActivity(isNew:)`)
         let model = DocumentActivityModel()
         #expect(model.activity == .writing)
         #expect(model.isWriting)
@@ -66,7 +66,8 @@ struct DocumentActivityTests {
         let first = store.model(for: URL(fileURLWithPath: "/tmp/a.md"), canWrite: true)
         let second = store.model(for: URL(fileURLWithPath: "/tmp/b.md"), canWrite: true)
         #expect(second !== first)
-        #expect(second.isWriting)
+        // An existing file opens for reading
+        #expect(!second.isWriting)
         // Coming back to the first file is opening it again, too
         #expect(store.model(for: URL(fileURLWithPath: "/tmp/a.md"), canWrite: true) !== first)
     }
@@ -114,15 +115,35 @@ struct DocumentActivityTests {
         #expect(calls == 0)
     }
 
-    @Test func documentsOpenInWritingUnlessTheDebugDefaultSaysReading() {
-        let key = DocumentActivityModel.startInReadingKey
+    @Test func existingDocumentsOpenForReadingAndNewOnesForWriting() {
+        let key = DocumentActivityModel.startInWritingKey
         let saved = UserDefaults.standard.object(forKey: key)
         defer { UserDefaults.standard.set(saved, forKey: key) }
         UserDefaults.standard.removeObject(forKey: key)
-        #expect(DocumentActivityModel.openingActivity == .writing)
-        UserDefaults.standard.set(true, forKey: key)
-        // The tests run a Debug build, where `-startInReading YES` is honoured
-        #expect(DocumentActivityModel.openingActivity == .reading)
+        #expect(DocumentActivityModel.openingActivity(isNew: false) == .reading)
+        #expect(DocumentActivityModel.openingActivity(isNew: true) == .writing)
         #expect(DocumentActivityStore().model(for: nil, canWrite: true).activity == .reading)
+        #expect(DocumentActivityStore().model(for: nil, canWrite: true, isNew: true).activity == .writing)
+        // The tests run a Debug build, where `-startInWriting YES` opens everything for writing
+        UserDefaults.standard.set(true, forKey: key)
+        #expect(DocumentActivityModel.openingActivity(isNew: false) == .writing)
+    }
+
+    @Test func untitledAndEmptyDocumentsCountAsNew() {
+        let file = URL(fileURLWithPath: "/tmp/notes.md")
+        #expect(DocumentActivityModel.isNewDocument(text: "# Notes", fileURL: nil))
+        #expect(DocumentActivityModel.isNewDocument(text: "", fileURL: file))
+        #expect(DocumentActivityModel.isNewDocument(text: " \n\n", fileURL: file))
+        #expect(!DocumentActivityModel.isNewDocument(text: "# Notes", fileURL: file))
+    }
+
+    @Test func aStoreAsksWhetherTheDocumentIsNewOnlyWhenItMakesAModel() {
+        let store = DocumentActivityStore()
+        var asked = 0
+        func isNew() -> Bool { asked += 1; return false }
+        let first = store.model(for: nil, canWrite: true, isNew: isNew())
+        let again = store.model(for: nil, canWrite: true, isNew: isNew())
+        #expect(first === again)
+        #expect(asked == 1)
     }
 }
