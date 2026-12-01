@@ -238,6 +238,19 @@ enum Stripper {
         "wouldn't", "shouldn't", "couldn't",
     ]
 
+    private static let properCapitalsWords: Set<String> = [
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+        "mondays", "tuesdays", "wednesdays", "thursdays", "fridays", "saturdays", "sundays",
+        "january", "february", "march", "april", "may", "june",
+        "july", "august", "september", "october", "november", "december",
+        "english", "french", "german", "spanish", "italian", "portuguese", "dutch",
+        "japanese", "chinese", "korean", "arabic", "russian", "hindi", "greek",
+        "turkish", "swedish", "norwegian", "finnish", "irish", "scottish", "welsh",
+        "british", "american", "canadian", "australian", "european", "asian", "african",
+        "latin", "hebrew", "ukrainian", "czech", "hungarian", "vietnamese", "thai",
+        "polish", "china", "danish", "mandarin",
+    ]
+
     static func strip(
         name: String,
         original: String,
@@ -309,6 +322,12 @@ enum Stripper {
             // "OK" (non-Slack)
             if flavor != .slack, normalizedWord == "OK" {
                 rawEdits.append(RawEdit(range: wordRange, originalText: rawWord, replacement: "ok", rules: [.capitals]))
+                continue
+            }
+
+            // Days, months, languages/nationalities (non-Slack, mid-sentence title case)
+            if flavor != .slack, !atSentenceStart, isTitleCase, properCapitalsWords.contains(lower) {
+                rawEdits.append(RawEdit(range: wordRange, originalText: rawWord, replacement: lower, rules: [.properCapitals]))
                 continue
             }
 
@@ -927,9 +946,10 @@ nonisolated enum Scorer {
                         isRestored = finalNorm.first == origNorm.first
                     case .contraction, .spelling:
                         isRestored = finalNorm.lowercased() == origNorm.lowercased()
-                    case .pronounI, .capitals, .terminalPunctuation, .clauseComma, .curlyQuotes, .dashes, .ellipses,
+                    case .pronounI, .capitals, .properCapitals, .terminalPunctuation, .clauseComma, .runOnSentences, .curlyQuotes, .dashes, .ellipses,
                          .doubledWords, .aAndAn, .agreementAndTense, .missingWords,
-                         .formatLists, .formatHeadings, .formatSpacing, .formatSpans, .formatEmphasis, .formatTasks, .formatTables, .formatLinks, .formatTitleLines:
+                         .formatLists, .formatHeadings, .formatSpacing, .formatSpans, .formatEmphasis, .formatTasks, .formatTables, .formatLinks, .formatTitleLines,
+                         .unmatchedMarks:
                         isRestored = finalNorm == origNorm
                     }
                     if isRestored {
@@ -948,9 +968,10 @@ nonisolated enum Scorer {
                         isWrong = finalNorm.first != origNorm.first
                     case .contraction, .spelling:
                         isWrong = finalNorm.lowercased() != origNorm.lowercased()
-                    case .pronounI, .capitals, .terminalPunctuation, .clauseComma, .curlyQuotes, .dashes, .ellipses,
+                    case .pronounI, .capitals, .properCapitals, .terminalPunctuation, .clauseComma, .runOnSentences, .curlyQuotes, .dashes, .ellipses,
                          .doubledWords, .aAndAn, .agreementAndTense, .missingWords,
-                         .formatLists, .formatHeadings, .formatSpacing, .formatSpans, .formatEmphasis, .formatTasks, .formatTables, .formatLinks, .formatTitleLines:
+                         .formatLists, .formatHeadings, .formatSpacing, .formatSpans, .formatEmphasis, .formatTasks, .formatTables, .formatLinks, .formatTitleLines,
+                         .unmatchedMarks:
                         isWrong = finalNorm != origNorm
                     }
                     if isWrong {
@@ -1070,7 +1091,7 @@ nonisolated struct EvalBaseline: Codable, Equatable, Sendable {
 
     static func from(summary: EvalSummary, seed: UInt64, margin: Double, ruleMargin: Double) -> EvalBaseline {
         var rulesMap: [String: RuleMetrics] = [:]
-        for rule in PunctuationRule.allCases where !rule.isFormatting {
+        for rule in PunctuationRule.allCases where !rule.isFormatting && !rule.isSuggestionOnly {
             let s = summary.perRule[rule] ?? RuleScore()
             rulesMap[rule.rawValue] = RuleMetrics(
                 stripped: s.stripped,
@@ -1219,7 +1240,7 @@ nonisolated enum ReportGenerator {
         md.append("")
         md.append("| Rule | Description | Stripped | Restored | Missed | Wrong | Precision | Recall | F1 |")
         md.append("| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
-        for rule in PunctuationRule.allCases where !rule.isFormatting {
+        for rule in PunctuationRule.allCases where !rule.isFormatting && !rule.isSuggestionOnly {
             let s = summary.perRule[rule] ?? RuleScore()
             md.append(
                 "| `\(rule.rawValue)` | \(rule.title) | \(s.stripped) | \(s.restored) | \(s.missed) | \(s.wrong) | \(pct(s.precision)) | \(pct(s.recall)) | \(pct(s.f1)) |"
@@ -1436,7 +1457,117 @@ if !failures.isEmpty {
     exit(1)
 }
 
-print("WRITING PARTNER EVAL PASSED — Net Score: \(ReportGenerator.pct(summary.netScore)), Precision: \(ReportGenerator.pct(summary.totalRuleScore.precision)), Recall: \(ReportGenerator.pct(summary.totalRuleScore.recall)), Protected Changes: \(summary.protectedChanges), Caret Edits: \(summary.caretWordEdits)")
+// Pause-tier run-on and comma-splice samples (#261)
+struct RunOnEvalSample {
+    var name: String
+    var document: String
+    var genre: JazzTextGenre
+    var flavor: MarkdownFlavor
+    var candidates: [RunOnPunctuationCandidate]
+    var expectedAutomaticReplacements: [String]
+    var expectedOfferedReplacements: [String]
+}
+
+let runOnSamples: [RunOnEvalSample] = [
+    RunOnEvalSample(
+        name: "fused-sentences",
+        document: "We were thinking about where to go next very strange behaviour.",
+        genre: .prose,
+        flavor: .github,
+        candidates: [RunOnPunctuationCandidate(original: "next very", replacement: "next. Very", confidence: 0.92, why: "Fused sentences")],
+        expectedAutomaticReplacements: ["next. Very"],
+        expectedOfferedReplacements: []
+    ),
+    RunOnEvalSample(
+        name: "comma-splice-period",
+        document: "It was late, we went home.",
+        genre: .prose,
+        flavor: .github,
+        candidates: [RunOnPunctuationCandidate(original: "late, we", replacement: "late. We", confidence: 0.90, why: "Comma splice")],
+        expectedAutomaticReplacements: ["late. We"],
+        expectedOfferedReplacements: []
+    ),
+    RunOnEvalSample(
+        name: "comma-splice-semicolon",
+        document: "It was late, we went home.",
+        genre: .prose,
+        flavor: .github,
+        candidates: [RunOnPunctuationCandidate(original: "late, we", replacement: "late; we", confidence: 0.72, why: "Comma splice")],
+        expectedAutomaticReplacements: [],
+        expectedOfferedReplacements: ["late; we"]
+    ),
+    RunOnEvalSample(
+        name: "comma-splice-conjunction",
+        document: "It was late, we went home.",
+        genre: .prose,
+        flavor: .github,
+        candidates: [RunOnPunctuationCandidate(original: "late, we", replacement: "late, so we", confidence: 0.88, why: "Comma splice")],
+        expectedAutomaticReplacements: ["late, so we"],
+        expectedOfferedReplacements: []
+    ),
+    RunOnEvalSample(
+        name: "held-back-in-poem",
+        document: "It was late, we went home.",
+        genre: .poem,
+        flavor: .github,
+        candidates: [RunOnPunctuationCandidate(original: "late, we", replacement: "late. We", confidence: 0.95, why: "Poem")],
+        expectedAutomaticReplacements: [],
+        expectedOfferedReplacements: []
+    ),
+    RunOnEvalSample(
+        name: "held-back-in-dialogue",
+        document: "\"It was late, we went home.\"",
+        genre: .prose,
+        flavor: .github,
+        candidates: [RunOnPunctuationCandidate(original: "late, we", replacement: "late. We", confidence: 0.95, why: "Dialogue")],
+        expectedAutomaticReplacements: [],
+        expectedOfferedReplacements: []
+    ),
+    RunOnEvalSample(
+        name: "rejects-word-rewrite",
+        document: "It was late, we went home.",
+        genre: .prose,
+        flavor: .github,
+        candidates: [RunOnPunctuationCandidate(original: "It was late, we went home.", replacement: "Because it was late, we went home.", confidence: 0.95, why: "Rewrite")],
+        expectedAutomaticReplacements: [],
+        expectedOfferedReplacements: []
+    ),
+    RunOnEvalSample(
+        name: "held-back-in-code",
+        document: "`It was late, we went home.`",
+        genre: .prose,
+        flavor: .github,
+        candidates: [RunOnPunctuationCandidate(original: "late, we", replacement: "late. We", confidence: 0.95, why: "Code")],
+        expectedAutomaticReplacements: [],
+        expectedOfferedReplacements: []
+    )
+]
+
+var runOnFailures: [String] = []
+for sample in runOnSamples {
+    let suggestions = RunOnPunctuation.suggestions(from: sample.candidates, paragraph: sample.document)
+    let response = JazzTextLeadResponse(genre: sample.genre, palette: [], suggestions: suggestions, why: sample.name)
+    let plan = BandleaderSuggestionPlanner.plan(
+        response: response,
+        paragraph: sample.document,
+        paragraphRange: NSRange(location: 0, length: (sample.document as NSString).length),
+        documentText: sample.document,
+        flavor: sample.flavor,
+        mode: .copyedit,
+        memory: BandleaderSessionMemory()
+    )
+    let actualAuto = plan.automaticEdits.map(\.replacement)
+    let actualOffered = plan.offeredEdits.map(\.replacement)
+    if actualAuto != sample.expectedAutomaticReplacements || actualOffered != sample.expectedOfferedReplacements {
+        runOnFailures.append("\(sample.name): expected auto=\(sample.expectedAutomaticReplacements) offered=\(sample.expectedOfferedReplacements), got auto=\(actualAuto) offered=\(actualOffered)")
+    }
+}
+if !runOnFailures.isEmpty {
+    fputs("RUN-ON EVAL SAMPLES FAILED:\n" + runOnFailures.map { "  - \($0)" }.joined(separator: "\n") + "\n", stderr)
+    exit(1)
+}
+
+print("WRITING PARTNER EVAL PASSED — Net Score: \(ReportGenerator.pct(summary.netScore)), Precision: \(ReportGenerator.pct(summary.totalRuleScore.precision)), Recall: \(ReportGenerator.pct(summary.totalRuleScore.recall)), Protected Changes: \(summary.protectedChanges), Caret Edits: \(summary.caretWordEdits), Run-on Samples: \(runOnSamples.count)/\(runOnSamples.count)")
 exit(0)
 
 

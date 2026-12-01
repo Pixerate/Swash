@@ -1,0 +1,180 @@
+[
+  {
+    "name": "unmatched-straight-quote-sentence-end",
+    "markdown": "He said \"I'll be there.",
+    "flavor": "standard",
+    "expected": [
+      { "opener": "\"", "openerLocation": 8, "closing": "\"", "result": "He said \"I'll be there.\"" }
+    ]
+  },
+  {
+    "name": "unmatched-curly-double-quote-sentence-end",
+    "markdown": "He said “I’ll be there.",
+    "flavor": "standard",
+    "expected": [
+      { "opener": "“", "openerLocation": 8, "closing": "”", "result": "He said “I’ll be there.”" }
+    ]
+  },
+  {
+    "name": "unmatched-curly-single-quote-with-apostrophe",
+    "markdown": "He said ‘I’ll be there.",
+    "flavor": "standard",
+    "expected": [
+      { "opener": "‘", "openerLocation": 8, "closing": "’", "result": "He said ‘I’ll be there.’" }
+    ]
+  },
+  {
+    "name": "unmatched-paren-unpunctuated",
+    "markdown": "(see below",
+    "flavor": "standard",
+    "expected": [
+      { "opener": "(", "openerLocation": 0, "closing": ")", "result": "(see below)" }
+    ]
+  },
+  {
+    "name": "unmatched-paren-mid-sentence",
+    "markdown": "See the note (shown below.",
+    "flavor": "standard",
+    "expected": [
+      { "opener": "(", "openerLocation": 13, "closing": ")", "result": "See the note (shown below)." }
+    ]
+  },
+  {
+    "name": "unmatched-paren-whole-sentence",
+    "markdown": "(See the note below.",
+    "flavor": "standard",
+    "expected": [
+      { "opener": "(", "openerLocation": 0, "closing": ")", "result": "(See the note below.)" }
+    ]
+  },
+  {
+    "name": "unmatched-square-bracket-prose",
+    "markdown": "He added [note here.",
+    "flavor": "standard",
+    "expected": [
+      { "opener": "[", "openerLocation": 9, "closing": "]", "result": "He added [note here]." }
+    ]
+  },
+  {
+    "name": "unmatched-quote-multi-sentence-paragraph",
+    "markdown": "He said \"I'll be there. We can meet at noon.",
+    "flavor": "standard",
+    "expected": [
+      { "opener": "\"", "openerLocation": 8, "closing": "\"", "result": "He said \"I'll be there.\" We can meet at noon." }
+    ]
+  },
+  {
+    "name": "unmatched-paren-abbreviation-and-decimal",
+    "markdown": "See Dr. Smith (and v. 2.1.",
+    "flavor": "standard",
+    "expected": [
+      { "opener": "(", "openerLocation": 14, "closing": ")", "result": "See Dr. Smith (and v. 2.1)." }
+    ]
+  },
+  {
+    "name": "unmatched-nested-paren-inside-quote",
+    "markdown": "\"He said (see below\"",
+    "flavor": "standard",
+    "expected": [
+      { "opener": "(", "openerLocation": 9, "closing": ")", "result": "\"He said (see below)\"" }
+    ]
+  },
+  {
+    "name": "unmatched-nested-quote-inside-paren",
+    "markdown": "(He said \"hello)",
+    "flavor": "standard",
+    "expected": [
+      { "opener": "\"", "openerLocation": 9, "closing": "\"", "result": "(He said \"hello\")" }
+    ]
+  },
+  {
+    "name": "unmatched-soft-break-before-capital",
+    "markdown": "He said \"I'll be there\nNext line.",
+    "flavor": "standard",
+    "expected": [
+      { "opener": "\"", "openerLocation": 8, "closing": "\"", "result": "He said \"I'll be there\"\nNext line." }
+    ]
+  },
+  {
+    "name": "miscurled-curly-double-after-emdash",
+    "markdown": "“Wait—“",
+    "flavor": "standard",
+    "expected": [
+      { "opener": "“", "openerLocation": 6, "closing": "”", "result": "“Wait—”" }
+    ]
+  },
+  {
+    "name": "miscurled-curly-double-after-space",
+    "markdown": "“hello “",
+    "flavor": "standard",
+    "expected": [
+      { "opener": "“", "openerLocation": 7, "closing": "”", "result": "“hello ”" }
+    ]
+  },
+  {
+    "name": "miscurled-curly-single-after-space",
+    "markdown": "‘hello ‘",
+    "flavor": "standard",
+    "expected": [
+      { "opener": "‘", "openerLocation": 7, "closing": "’", "result": "‘hello ’" }
+    ]
+  },
+  {
+    "name": "matched-pairs-no-findings",
+    "markdown": "He said \"I'll be there.\" (See [note] below.)",
+    "flavor": "standard",
+    "expected": []
+  },
+  {
+    "name": "apostrophes-elisions-inches-emoticons",
+    "markdown": "It’s ‘90s style, ‘tis true, 27\" screen :( and :-]!",
+    "flavor": "standard",
+    "expected": []
+  },
+  {
+    "name": "bare-openers-ignored",
+    "markdown": "He said \"\n\n(",
+    "flavor": "standard",
+    "expected": []
+  },
+  {
+    "name": "multiparagraph-quotation-2-paras-final-marked",
+    "markdown": "\"Para 1.\n\n\"Para 2.",
+    "flavor": "standard",
+    "expected": [
+      { "opener": "\"", "openerLocation": 10, "closing": "\"", "result": "\"Para 1.\n\n\"Para 2.\"" }
+    ]
+  },
+  {
+    "name": "multiparagraph-quotation-3-paras-closed-no-findings",
+    "markdown": "“Para 1.\n\n“Para 2.\n\n“Para 3.”",
+    "flavor": "standard",
+    "expected": []
+  },
+  {
+    "name": "multiparagraph-quotation-blockquote",
+    "markdown": "> \"Para 1.\n>\n> \"Para 2.",
+    "flavor": "standard",
+    "expected": [
+      { "opener": "\"", "openerLocation": 15, "closing": "\"", "result": "> \"Para 1.\n>\n> \"Para 2.\"" }
+    ]
+  },
+  {
+    "name": "markdown-exclusions-code-math-links-tasks-escapes",
+    "markdown": "- [ ] Task item with `(` and $x + ($\n- [x] Done with [link](https://example.com/(a)) and [shortcut]\n\nEscaped \\( and \\[ and \\\" and unclosed [link](https://example.com/(",
+    "flavor": "standard",
+    "expected": []
+  },
+  {
+    "name": "markdown-exclusions-blocks-frontmatter-tables-fences",
+    "markdown": "---\ntitle: \"unclosed\n---\n\n```\n(\n```\n\n| a ( | b |\n| --- | --- |\n| c | d |",
+    "flavor": "standard",
+    "expected": []
+  },
+  {
+    "name": "slack-flavor-excluded",
+    "markdown": "He said \"I'll be there.",
+    "flavor": "slack",
+    "expected": []
+  }
+]
