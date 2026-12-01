@@ -801,45 +801,121 @@ final class PrintDocumentActivity: UIActivity {
 struct DocumentShareBridge: UIViewControllerRepresentable {
     let source: DocumentExporter.Source
     let model: IOSDocumentFeaturesModel
+    var onSaveErrorStateChange: ((Bool) -> Void)? = nil
 
     func makeUIViewController(context: Context) -> Controller {
         let controller = Controller()
-        controller.configure(source: source, model: model)
+        controller.configure(source: source, model: model, onSaveErrorStateChange: onSaveErrorStateChange)
         return controller
     }
 
     func updateUIViewController(_ controller: Controller, context: Context) {
-        controller.configure(source: source, model: model)
+        controller.configure(source: source, model: model, onSaveErrorStateChange: onSaveErrorStateChange)
     }
 
     final class Controller: UIViewController {
         private var source = DocumentExporter.Source(text: "", flavor: .commonMark, fileURL: nil, title: "Untitled")
         private weak var model: IOSDocumentFeaturesModel?
+        private var onSaveErrorStateChange: ((Bool) -> Void)?
+        private weak var observedDocument: UIDocument?
+        private var stateObserver: NSObjectProtocol?
+        private var failureObserver: NSObjectProtocol?
+        private var lastReportedErrorState: Bool?
 
-        nonisolated deinit {}
+        nonisolated deinit {
+            if let stateObserver { NotificationCenter.default.removeObserver(stateObserver) }
+            if let failureObserver { NotificationCenter.default.removeObserver(failureObserver) }
+        }
 
-        func configure(source: DocumentExporter.Source, model: IOSDocumentFeaturesModel) {
+        func configure(
+            source: DocumentExporter.Source,
+            model: IOSDocumentFeaturesModel,
+            onSaveErrorStateChange: ((Bool) -> Void)? = nil
+        ) {
             self.source = source
             self.model = model
+            self.onSaveErrorStateChange = onSaveErrorStateChange
             applyDocumentProperties()
+            attachDocumentObserverIfNeeded()
             DispatchQueue.main.async { [weak self] in
                 self?.applyDocumentProperties()
+                self?.attachDocumentObserverIfNeeded()
             }
         }
 
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
             applyDocumentProperties()
+            attachDocumentObserverIfNeeded()
         }
 
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
             applyDocumentProperties()
+            attachDocumentObserverIfNeeded()
         }
 
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
             applyDocumentProperties()
+            attachDocumentObserverIfNeeded()
+        }
+
+        private func attachDocumentObserverIfNeeded() {
+            var current: UIViewController? = parent
+            var foundDoc: UIDocument?
+            while let vc = current {
+                if let docVC = vc as? UIDocumentViewController, let doc = docVC.document {
+                    foundDoc = doc
+                    break
+                }
+                current = vc.parent
+            }
+            if foundDoc == nil, let navVCs = navigationController?.viewControllers {
+                for vc in navVCs {
+                    if let docVC = vc as? UIDocumentViewController, let doc = docVC.document {
+                        foundDoc = doc
+                        break
+                    }
+                }
+            }
+            guard let doc = foundDoc, doc !== observedDocument else { return }
+            observedDocument = doc
+            if let stateObserver { NotificationCenter.default.removeObserver(stateObserver) }
+            if let failureObserver { NotificationCenter.default.removeObserver(failureObserver) }
+
+            stateObserver = NotificationCenter.default.addObserver(
+                forName: UIDocument.stateChangedNotification,
+                object: doc,
+                queue: .main
+            ) { [weak self] notification in
+                guard let doc = notification.object as? UIDocument else { return }
+                let hasError = doc.documentState.contains(.savingError)
+                Task { @MainActor [weak self] in
+                    self?.reportSaveErrorState(hasError)
+                }
+            }
+
+            failureObserver = NotificationCenter.default.addObserver(
+                forName: DocumentOpener.documentSaveDidFailNotification,
+                object: doc,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.reportSaveErrorState(true)
+                }
+            }
+
+            let initialError = doc.documentState.contains(.savingError)
+            if initialError {
+                reportSaveErrorState(true)
+            }
+        }
+
+        private func reportSaveErrorState(_ hasError: Bool) {
+            guard lastReportedErrorState != hasError else { return }
+            lastReportedErrorState = hasError
+            onSaveErrorStateChange?(hasError)
         }
 
         func applyDocumentProperties() {

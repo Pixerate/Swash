@@ -134,6 +134,12 @@ private struct FolderBrowserView: View {
         } message: {
             Text(workspace.errorMessage ?? "")
         }
+        .modifier(SaveFailureAlertModifier(
+            workspace: workspace,
+            onSaveAs: saveAsFromFailure,
+            onRescueCopy: saveRescueCopyFromFailure,
+            onGrantAccess: grantAccessFromFailure
+        ))
         .alert(
             "Conflict in “\(workspace.activeConflict?.file.lastPathComponent ?? "File")”",
             isPresented: Binding(
@@ -163,22 +169,32 @@ private struct FolderBrowserView: View {
     @ViewBuilder
     private var detail: some View {
         if let file = workspace.selectedFile {
-            // Not `.id(file)`: rebuilding ContentView also rebuilds its customizable toolbar,
-            // and AppKit throws while removing the old items. `documentID` resets only the editor.
-            ContentView(
-                document: $workspace.document,
-                fileURL: file,
-                documentID: file,
-                hostedOutline: outline,
-                recreatedFileURL: workspace.recreatedFile == file ? file : nil,
-                onDismissRecreatedFile: { [weak workspace] in workspace?.dismissRecreatedFileBanner() }
-            )
-                .environment(\.noteLinkHandler, { [weak workspace] url in workspace?.openLink(url) ?? false })
-                .environment(\.textRevealRequest, workspace.revealRequest)
-                // Links opened through SwiftUI's `openURL`
-                .environment(\.openURL, OpenURLAction { [weak workspace] url in
-                    workspace?.openLink(url) == true ? .handled : .systemAction
-                })
+            VStack(spacing: 0) {
+                if let failure = workspace.saveFailure {
+                    SaveFailureBanner(
+                        failure: failure,
+                        onSaveAs: { saveAsFromFailure(failure) },
+                        onRescueCopy: { saveRescueCopyFromFailure() },
+                        onGrantAccess: failure.isPermissionError ? { grantAccessFromFailure(failure) } : nil
+                    )
+                }
+                // Not `.id(file)`: rebuilding ContentView also rebuilds its customizable toolbar,
+                // and AppKit throws while removing the old items. `documentID` resets only the editor.
+                ContentView(
+                    document: $workspace.document,
+                    fileURL: file,
+                    documentID: file,
+                    hostedOutline: outline,
+                    recreatedFileURL: workspace.recreatedFile == file ? file : nil,
+                    onDismissRecreatedFile: { [weak workspace] in workspace?.dismissRecreatedFileBanner() }
+                )
+                    .environment(\.noteLinkHandler, { [weak workspace] url in workspace?.openLink(url) ?? false })
+                    .environment(\.textRevealRequest, workspace.revealRequest)
+                    // Links opened through SwiftUI's `openURL`
+                    .environment(\.openURL, OpenURLAction { [weak workspace] url in
+                        workspace?.openLink(url) == true ? .handled : .systemAction
+                    })
+            }
         } else if workspace.isLoading {
             ProgressView()
                 .frame(minWidth: 600, minHeight: 600)
@@ -189,6 +205,45 @@ private struct FolderBrowserView: View {
                 description: Text("“\(workspace.folderURL.lastPathComponent)” has no Markdown files yet.")
             )
             .frame(minWidth: 600, minHeight: 600)
+        }
+    }
+
+    private func saveAsFromFailure(_ failure: SaveFailure) {
+        DocumentSaveRecovery.runSaveAsPanel(
+            text: workspace.document.text,
+            title: failure.title,
+            originalURL: failure.fileURL,
+            window: window
+        ) { result in
+            switch result {
+            case .success(let targetURL):
+                do {
+                    try workspace.rescueCurrentDocument(to: targetURL)
+                } catch {
+                    workspace.errorMessage = "“\(targetURL.lastPathComponent)” couldn’t be saved. \(error.localizedDescription)"
+                }
+            case .failure(let error):
+                workspace.errorMessage = "“\(failure.title)” couldn’t be saved. \(error.localizedDescription)"
+            case nil:
+                break
+            }
+        }
+    }
+
+    private func saveRescueCopyFromFailure() {
+        do {
+            _ = try workspace.rescueToEmergencyFile(revealInFinder: true)
+        } catch {
+            workspace.errorMessage = "A rescue copy couldn’t be created. \(error.localizedDescription)"
+        }
+    }
+
+    private func grantAccessFromFailure(_ failure: SaveFailure) {
+        let targetFolder = failure.fileURL?.deletingLastPathComponent() ?? workspace.folderURL
+        FolderAccessManager.shared.promptForAccess(to: targetFolder, window: window) { granted in
+            if granted {
+                workspace.save(prompting: true)
+            }
         }
     }
 
@@ -493,6 +548,31 @@ private struct FileActionDialogs: ViewModifier {
                 Text(node.isFolder
                      ? "The folder and everything in it are moved to the Trash. You can put them back from the Trash in the Finder."
                      : "You can put it back from the Trash in the Finder.")
+            }
+    }
+}
+
+private struct SaveFailureAlertModifier: ViewModifier {
+    @ObservedObject var workspace: FolderWorkspace
+    let onSaveAs: (SaveFailure) -> Void
+    let onRescueCopy: () -> Void
+    let onGrantAccess: (SaveFailure) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .alert(
+                "Couldn’t Save “\(workspace.saveFailure?.title ?? "File")”",
+                isPresented: $workspace.shouldPresentSaveFailureAlert,
+                presenting: workspace.saveFailure
+            ) { failure in
+                Button("Save As…") { onSaveAs(failure) }
+                Button("Save Rescue Copy") { onRescueCopy() }
+                if failure.isPermissionError {
+                    Button("Grant Access…") { onGrantAccess(failure) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { failure in
+                Text("\(failure.errorDescription)\n\nYour edits haven’t been lost. Choose “Save As…” to pick another folder, or “Save Rescue Copy” to write a local backup.")
             }
     }
 }

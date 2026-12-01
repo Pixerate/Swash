@@ -43,6 +43,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         MarkdownTitleSuggestion.installMacDraftNameHook()
+        DocumentSaveRecovery.installMacSaveErrorHook()
         AgentBridge.shared.startIfEnabled()
         DispatchQueue.main.async {
             DefaultAppManager.shared.checkAndPromptIfNecessary()
