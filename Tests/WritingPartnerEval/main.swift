@@ -715,6 +715,27 @@ enum ReplayHarness {
         clock.advance(by: 100)
         flushDueBoundaries(upTo: clock.nowMs, caret: &caret)
 
+        // Simulate a pause at the end of the document for short-sentence terminal punctuation (#263)
+        clock.advance(by: 1200)
+        let pauseText = working as String
+        let pauseDoc = MarkdownDocument.parse(pauseText, flavor: doc.flavor)
+        let shortEdits = PunctuateVoice.shortSentencePauseEdits(
+            text: pauseText,
+            document: pauseDoc,
+            flavor: doc.flavor,
+            caret: caret,
+            isActive: { !$0.isTypography }
+        )
+        for edit in shortEdits.automatic.sorted(by: { $0.range.location > $1.range.location }) {
+            let mark = String(edit.replacement.suffix(1))
+            let pointEdit = PunctuationEdit(
+                range: NSRange(location: NSMaxRange(edit.range), length: 0),
+                replacement: mark,
+                rules: edit.rules
+            )
+            applyVoiceEdit(pointEdit, caret: &caret)
+        }
+
         // Extract final text for each stripped item range and each edited range
         var finalTextByStrippedRange: [NSRange: String] = [:]
         let allTrackedRanges = Set(doc.items.map(\.strippedRange)).union(rulesByStrippedRange.keys)
