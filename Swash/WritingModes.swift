@@ -10,6 +10,63 @@
 //
 
 import SwiftUI
+#if os(iOS)
+/// Opens the Swash Pro paywall from an iPadOS hardware-keyboard menu command (GOTCHAS #116).
+struct ProPaywallAction {
+    let show: () -> Void
+    func callAsFunction() { show() }
+}
+
+struct ProPaywallActionKey: FocusedValueKey {
+    typealias Value = ProPaywallAction
+}
+
+extension FocusedValues {
+    var showProPaywall: ProPaywallAction? {
+        get { self[ProPaywallActionKey.self] }
+        set { self[ProPaywallActionKey.self] = newValue }
+    }
+}
+
+/// iPadOS Edit › Writing Partner commands and hardware keyboard shortcuts (`⌃⌥⌘0/1/2`, #269).
+struct IOSWritingPartnerCommands: Commands {
+    @AppStorage(WritingPartnerDefaults.mode) private var storedPartnerMode: WritingPartnerMode = .copyedit
+    @FocusedValue(\.documentActivity) private var activity
+    @FocusedValue(\.showProPaywall) private var showProPaywall
+
+    private var proBridge: WritingPartnerProBridge { .shared }
+    private var effectiveMode: WritingPartnerMode { proBridge.effectiveMode(for: storedPartnerMode) }
+    private var isEnabled: Bool { activity != .reading && showProPaywall != nil }
+
+    var body: some Commands {
+        CommandGroup(after: .undoRedo) {
+            Divider()
+            Menu("Writing Partner") {
+                ForEach(WritingPartnerMode.allCases) { mode in
+                    Toggle(isOn: Binding(
+                        get: { effectiveMode == mode },
+                        set: { isOn in
+                            guard isOn else { return }
+                            proBridge.selectMode(mode) {
+                                showProPaywall?()
+                            }
+                        }
+                    )) {
+                        if mode == .ghostwrite && !proBridge.isSubscribed {
+                            Label("Ghostwrite — Swash Pro", systemImage: "lock")
+                        } else {
+                            Label(mode.title, systemImage: mode.symbolName)
+                        }
+                    }
+                    .keyboardShortcut(KeyEquivalent(mode.shortcutDigit), modifiers: [.command, .option, .control])
+                    .disabled(!isEnabled)
+                }
+            }
+        }
+    }
+}
+#endif
+
 #if os(macOS)
 import AppKit
 #endif

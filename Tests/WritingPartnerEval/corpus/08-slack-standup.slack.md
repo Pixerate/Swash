@@ -11,5 +11,5 @@
 - I'll post the baseline report in #dont-break-ci once the script is green
 
 *blockers*
-- nothing blocking right now, ok to merge the account gate PR whenever you're ready
+- nothing blocking right now, ok to merge the account gate PR on monday or in january whenever you're ready
 - let's check the afternoon test pass together, ping me or <@U67890> if you'd like to pair

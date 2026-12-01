@@ -22,6 +22,7 @@ Today's modes answer how the text is shown (Formatted, Source, Split) and how mu
 
 - There is no separate "distraction-free reading" mode. The reading state itself keeps the interface to a minimum: the text, the title, and a way to get around (outline, find).
 - Nothing in reading is a writing aid: no Focus dimming, no typewriter scrolling, no formatting bar, no writing partner.
+- Reading shows no marks on the text: no spelling or grammar underlines, whether they come from the system or from the writing partner. They appear when the document enters writing. Which of the two shows while writing is a separate decision (the system's marks only when the writing partner is Off).
 
 ### 3. Reading looks like Quick Look, and moving to writing doesn't jump
 

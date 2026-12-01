@@ -376,23 +376,37 @@ struct StyledTextView: UIViewRepresentable {
             applyEdit(in: textView, newRawText: edit.text, rawSelection: kept, actionName: "Code Language")
         }
 
-        /// Replaces the selection with `markdown` (one undoable edit) and puts the caret after it.
-        func replaceSelection(with markdown: String, in textView: StyledUITextView, actionName: String) {
+        /// Replaces the selection with `markdown` (one undoable edit) and puts the caret after it
+        /// (or selects `rawSelection` when given).
+        func replaceSelection(with markdown: String, rawSelection: NSRange? = nil, in textView: StyledUITextView, actionName: String) {
             let raw = swashRawMarkdown(from: textView.textStorage) as NSString
             let selection = rawRange(forStorage: textView.selectedRange, in: textView)
             guard NSMaxRange(selection) <= raw.length else { return }
             let updated = raw.replacingCharacters(in: selection, with: markdown)
-            let caret = NSRange(location: selection.location + (markdown as NSString).length, length: 0)
+            let targetSelection = rawSelection ?? NSRange(location: selection.location + (markdown as NSString).length, length: 0)
             let notifyPartner = !isUpdatingFromSwiftUI && !textView.isWritingToolsActive
             if notifyPartner, let host = partnerHost {
                 writingPartner.isPasting = (actionName == "Paste")
                 defer { writingPartner.isPasting = false }
                 writingPartner.willType(markdown, inRaw: selection, host: host)
             }
-            applyEdit(in: textView, newRawText: updated, rawSelection: caret, actionName: actionName)
+            applyEdit(in: textView, newRawText: updated, rawSelection: targetSelection, actionName: actionName)
             if notifyPartner {
                 partnerDidChange(textView)
             }
+        }
+
+        /// Wraps the current selection in `open`/`close` (or inserts `open + close` with the caret
+        /// inside when the selection is empty) as one undoable edit.
+        func pairSelection(open: String, close: String, in textView: StyledUITextView, actionName: String) {
+            let raw = swashRawMarkdown(from: textView.textStorage) as NSString
+            let selection = rawRange(forStorage: textView.selectedRange, in: textView)
+            guard NSMaxRange(selection) <= raw.length else { return }
+            let selected = selection.length > 0 ? raw.substring(with: selection) : ""
+            let wrapped = open + selected + close
+            let openLength = (open as NSString).length
+            let innerSelection = NSRange(location: selection.location + openLength, length: selection.length)
+            replaceSelection(with: wrapped, rawSelection: innerSelection, in: textView, actionName: actionName)
         }
 
         // MARK: UITextViewDelegate
@@ -1154,6 +1168,11 @@ final class StyledUITextView: MarkdownEditingTextView {
 
 
     // MARK: - Insert Affordance Overlay
+
+    override func presentInsertPanel(targeting location: Int? = nil) {
+        dismissBlockMenu()
+        super.presentInsertPanel(targeting: location)
+    }
 
     func handleInsertAffordanceTap() {
         hideInsertAffordance(animated: false)

@@ -2,22 +2,26 @@
 
 Swash's writing partner works in tiers. This page lists, for each one, what leaves your Mac, iPhone or iPad, when, and what is kept. The request format is public: [Pixerate/schemas](https://github.com/Pixerate/schemas), the `jazz` text-lead types.
 
+Swash's Pixerate cloud services are operated by **Pixerate Limited** (registered in England and Wales, company number `17610585`). For full data-controller details, registered office address, and your privacy rights, see the [Pixerate Privacy Policy](https://pixerate.com/privacy).
+
 ## As you type: nothing leaves your device
 
 The fixes made while you type all run on your device, with or without Swash Pro or an account. These are capital I, apostrophes, sentence capitals, full stops and question marks, `OK`, commas before "but", and spelling. The rules come from Pixerate's open editor package (`TextMechanics`). Spelling uses the system spell checker, in place of its autocorrect.
 
 ## When you pause, on your device (macOS 26 or iOS 26 and later)
 
-With Apple Intelligence available, the on-device tier reads the paragraph you just finished with Apple's on-device model. It fixes spelling and wrong words from context, tells a poem or list apart from prose, and suggests simple structure. **Nothing is sent anywhere**: the model runs on your Mac, iPhone or iPad, and it reads only that paragraph. It keeps no memory between paragraphs.
+Without Swash Pro, Copyedit runs locally: with Apple Intelligence available, the on-device tier reads the paragraph you just finished with Apple's on-device model. It fixes spelling and wrong words from context, tells a poem or list apart from prose, and suggests simple structure. **Nothing is sent anywhere**: the model runs on your Mac, iPhone or iPad, and it reads only that paragraph. It keeps no memory between paragraphs.
 
-With Swash Pro, this tier also takes over when Pixerate can't be reached: if a pause request gets no answer within a few seconds, the paragraph is read on your device instead, and nothing more is sent until the next pause.
+With Swash Pro, this tier also takes over when Pixerate can't be reached (for example, offline or when rate-limited): if a pause request gets no answer within a few seconds, the paragraph is read on your device instead, and nothing more is sent until the next pause.
 
 ## When you pause, through Pixerate (Swash Pro)
+
+Ghostwrite requires **Swash Pro** (it synthesizes and rewrites prose in place via Pixerate, and cannot be chosen without Pro). If you have already chosen Ghostwrite and Swash Pro lapses, Swash keeps your saved preference and runs as Copyedit locally until Swash Pro returns.
 
 Swash sends a writing-partner request to Pixerate only when **all** of these are true:
 
 - you have **Swash Pro** (bought in the App Store, shared through Family Sharing, or unlocked by signing in to an optional Pixerate account with Pixerate Pro or a complimentary grant);
-- the writing partner is on (Settings › Writing on the Mac, Settings › Writing Partner on iPhone and iPad);
+- the writing partner is on (**Edit › Writing Partner** on the Mac, or **Writing › Writing Partner** in the toolbar on iPhone and iPad); Ghostwrite requires **Swash Pro**;
 - you've paused after finishing a sentence or leaving a paragraph.
 
 **No Pixerate account is required.** In the App Store version of Swash, StoreKit's signed `AppTransaction` and subscription transaction JWS (`signedTransactionInfo`) are verified with Pixerate to mint an App Store customer session (`X-Pixerate-App-Store-Customer`) and assign the short Support ID shown in Settings › Account.
@@ -65,7 +69,7 @@ Pixie is in the Mac App Store version only (the direct download and builds from 
 
 ## Turning it off
 
-- **Settings › Writing › Writing partner › Off** stops the writing partner.
+- **Edit › Writing Partner › Off** (Mac) or **Writing › Writing Partner › Off** (iPhone and iPad) stops the writing partner.
 - Pixie sends nothing unless you open her panel and send her a message.
 - If you signed in to a Pixerate account, **Sign Out** in Settings › Account removes the account key from this device.
 

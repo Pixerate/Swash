@@ -801,45 +801,121 @@ final class PrintDocumentActivity: UIActivity {
 struct DocumentShareBridge: UIViewControllerRepresentable {
     let source: DocumentExporter.Source
     let model: IOSDocumentFeaturesModel
+    var onSaveErrorStateChange: ((Bool) -> Void)? = nil
 
     func makeUIViewController(context: Context) -> Controller {
         let controller = Controller()
-        controller.configure(source: source, model: model)
+        controller.configure(source: source, model: model, onSaveErrorStateChange: onSaveErrorStateChange)
         return controller
     }
 
     func updateUIViewController(_ controller: Controller, context: Context) {
-        controller.configure(source: source, model: model)
+        controller.configure(source: source, model: model, onSaveErrorStateChange: onSaveErrorStateChange)
     }
 
     final class Controller: UIViewController {
         private var source = DocumentExporter.Source(text: "", flavor: .commonMark, fileURL: nil, title: "Untitled")
         private weak var model: IOSDocumentFeaturesModel?
+        private var onSaveErrorStateChange: ((Bool) -> Void)?
+        private weak var observedDocument: UIDocument?
+        private var stateObserver: NSObjectProtocol?
+        private var failureObserver: NSObjectProtocol?
+        private var lastReportedErrorState: Bool?
 
-        nonisolated deinit {}
+        nonisolated deinit {
+            if let stateObserver { NotificationCenter.default.removeObserver(stateObserver) }
+            if let failureObserver { NotificationCenter.default.removeObserver(failureObserver) }
+        }
 
-        func configure(source: DocumentExporter.Source, model: IOSDocumentFeaturesModel) {
+        func configure(
+            source: DocumentExporter.Source,
+            model: IOSDocumentFeaturesModel,
+            onSaveErrorStateChange: ((Bool) -> Void)? = nil
+        ) {
             self.source = source
             self.model = model
+            self.onSaveErrorStateChange = onSaveErrorStateChange
             applyDocumentProperties()
+            attachDocumentObserverIfNeeded()
             DispatchQueue.main.async { [weak self] in
                 self?.applyDocumentProperties()
+                self?.attachDocumentObserverIfNeeded()
             }
         }
 
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
             applyDocumentProperties()
+            attachDocumentObserverIfNeeded()
         }
 
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
             applyDocumentProperties()
+            attachDocumentObserverIfNeeded()
         }
 
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
             applyDocumentProperties()
+            attachDocumentObserverIfNeeded()
+        }
+
+        private func attachDocumentObserverIfNeeded() {
+            var current: UIViewController? = parent
+            var foundDoc: UIDocument?
+            while let vc = current {
+                if let docVC = vc as? UIDocumentViewController, let doc = docVC.document {
+                    foundDoc = doc
+                    break
+                }
+                current = vc.parent
+            }
+            if foundDoc == nil, let navVCs = navigationController?.viewControllers {
+                for vc in navVCs {
+                    if let docVC = vc as? UIDocumentViewController, let doc = docVC.document {
+                        foundDoc = doc
+                        break
+                    }
+                }
+            }
+            guard let doc = foundDoc, doc !== observedDocument else { return }
+            observedDocument = doc
+            if let stateObserver { NotificationCenter.default.removeObserver(stateObserver) }
+            if let failureObserver { NotificationCenter.default.removeObserver(failureObserver) }
+
+            stateObserver = NotificationCenter.default.addObserver(
+                forName: UIDocument.stateChangedNotification,
+                object: doc,
+                queue: .main
+            ) { [weak self] notification in
+                guard let doc = notification.object as? UIDocument else { return }
+                let hasError = doc.documentState.contains(.savingError)
+                Task { @MainActor [weak self] in
+                    self?.reportSaveErrorState(hasError)
+                }
+            }
+
+            failureObserver = NotificationCenter.default.addObserver(
+                forName: DocumentOpener.documentSaveDidFailNotification,
+                object: doc,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.reportSaveErrorState(true)
+                }
+            }
+
+            let initialError = doc.documentState.contains(.savingError)
+            if initialError {
+                reportSaveErrorState(true)
+            }
+        }
+
+        private func reportSaveErrorState(_ hasError: Bool) {
+            guard lastReportedErrorState != hasError else { return }
+            lastReportedErrorState = hasError
+            onSaveErrorStateChange?(hasError)
         }
 
         func applyDocumentProperties() {
@@ -948,6 +1024,8 @@ final class IOSDocumentFeaturesModel {
     var showingOutlineSheet = false
     /// Writing Partner Edits (#229): the partner's edit layers for this document.
     var showingPartnerEdits = false
+    /// Swash Pro paywall sheet when choosing a Pro-gated partner mode (#268, #269).
+    var showingProPaywall = false
     var info: InfoSnapshot?
     var outline = MarkdownOutline(text: "")
     var currentHeading: Int?
@@ -1064,11 +1142,6 @@ struct IOSDocumentToolbar: ToolbarContent {
     var distractionFree: Binding<Bool>? = nil
     /// Pauses the writing partner for this document (#109).
     var partnerPaused: Binding<Bool>? = nil
-    @AppStorage(WritingPartnerDefaults.mode) private var partnerMode: WritingPartnerMode = .copyedit
-
-    @AppStorage(WritingDefaults.focusMode) private var focusMode = false
-    @AppStorage(WritingDefaults.focusUnit) private var focusUnit: FocusUnit = .paragraph
-    @AppStorage(WritingDefaults.typewriterScrolling) private var typewriterScrolling = false
 
     var body: some ToolbarContent {
         if !regularWidth {
@@ -1104,45 +1177,99 @@ struct IOSDocumentToolbar: ToolbarContent {
         .overflowPriority(.low)
         ToolbarItem(placement: .secondaryAction) {
             Menu {
-                Toggle("Focus Mode", systemImage: "viewfinder", isOn: Binding(
-                    get: { focusMode },
-                    set: { newValue in
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            focusMode = newValue
-                        }
-                    }
-                ))
-                Picker("Focus On", selection: $focusUnit) {
-                    ForEach(FocusUnit.allCases) { unit in
-                        Text(unit.title).tag(unit)
-                    }
-                }
-                Toggle("Typewriter Scrolling", systemImage: "arrow.up.and.down.text.horizontal", isOn: $typewriterScrolling)
-                if let partnerPaused, partnerMode != .off {
-                    Toggle("Pause Writing Partner", systemImage: "pause.circle", isOn: partnerPaused)
-                }
-                Button("Writing Partner Edits", systemImage: "square.3.layers.3d") {
-                    model.showingPartnerEdits = true
-                }
-                if let distractionFree {
-                    Divider()
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            distractionFree.wrappedValue.toggle()
-                        }
-                    } label: {
-                        Label(
-                            distractionFree.wrappedValue ? "Exit Distraction-Free Writing" : "Distraction-Free Writing",
-                            systemImage: distractionFree.wrappedValue ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
-                        )
-                    }
-                }
+                IOSWritingMenuContent(
+                    partnerPaused: partnerPaused,
+                    distractionFree: distractionFree,
+                    onShowPartnerEdits: { model.showingPartnerEdits = true },
+                    onShowPaywall: { model.showingProPaywall = true }
+                )
             } label: {
                 Label("Writing", systemImage: "viewfinder")
             }
             .disabled(!isWriting)
         }
         .overflowPriority(.low)
+    }
+}
+
+/// Contents of the iPhone and iPad toolbar's Writing menu (#269), extracted so `#Preview` can
+/// inspect each partner mode with and without Swash Pro.
+struct IOSWritingMenuContent: View {
+    var proBridge: WritingPartnerProBridge = .shared
+    var previewMode: WritingPartnerMode? = nil
+    @AppStorage(WritingPartnerDefaults.mode) private var storedPartnerMode: WritingPartnerMode = .copyedit
+    @AppStorage(WritingDefaults.focusMode) private var focusMode = false
+    @AppStorage(WritingDefaults.focusUnit) private var focusUnit: FocusUnit = .paragraph
+    @AppStorage(WritingDefaults.typewriterScrolling) private var typewriterScrolling = false
+    var partnerPaused: Binding<Bool>? = nil
+    var distractionFree: Binding<Bool>? = nil
+    var onShowPartnerEdits: () -> Void
+    var onShowPaywall: () -> Void
+
+    private var activeStoredMode: WritingPartnerMode { previewMode ?? storedPartnerMode }
+    private var effectiveMode: WritingPartnerMode { proBridge.effectiveMode(for: activeStoredMode) }
+
+    var body: some View {
+        Menu {
+            ForEach(WritingPartnerMode.allCases) { mode in
+                Toggle(isOn: Binding(
+                    get: { effectiveMode == mode },
+                    set: { isOn in
+                        guard isOn else { return }
+                        proBridge.selectMode(mode, onPaywall: onShowPaywall)
+                    }
+                )) {
+                    if mode == .ghostwrite && !proBridge.isSubscribed {
+                        Label("Ghostwrite — Swash Pro", systemImage: "lock")
+                    } else {
+                        Label(mode.title, systemImage: mode.symbolName)
+                    }
+                }
+            }
+            if activeStoredMode == .ghostwrite && !proBridge.isSubscribed && proBridge.hasLoadedEntitlements {
+                Text("Ghostwrite comes back with Swash Pro")
+                    .foregroundStyle(.secondary)
+            }
+        } label: {
+            Label {
+                Text("Writing Partner")
+                Text(effectiveMode.title)
+            } icon: {
+                Image(systemName: effectiveMode.symbolName)
+            }
+        }
+        if let partnerPaused, effectiveMode != .off {
+            Toggle("Pause Writing Partner", systemImage: "pause.circle", isOn: partnerPaused)
+        }
+        Button("Writing Partner Edits", systemImage: "square.3.layers.3d", action: onShowPartnerEdits)
+        Divider()
+        Toggle("Focus Mode", systemImage: "viewfinder", isOn: Binding(
+            get: { focusMode },
+            set: { newValue in
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    focusMode = newValue
+                }
+            }
+        ))
+        Picker("Focus On", selection: $focusUnit) {
+            ForEach(FocusUnit.allCases) { unit in
+                Text(unit.title).tag(unit)
+            }
+        }
+        Toggle("Typewriter Scrolling", systemImage: "arrow.up.and.down.text.horizontal", isOn: $typewriterScrolling)
+        if let distractionFree {
+            Divider()
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    distractionFree.wrappedValue.toggle()
+                }
+            } label: {
+                Label(
+                    distractionFree.wrappedValue ? "Exit Distraction-Free Writing" : "Distraction-Free Writing",
+                    systemImage: distractionFree.wrappedValue ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+                )
+            }
+        }
     }
 }
 
@@ -1198,6 +1325,11 @@ struct IOSDocumentFeatures: ViewModifier {
                                     revert: { editor.revertPartnerEdits($0) },
                                     onDone: { model.showingPartnerEdits = false })
                 .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $model.showingProPaywall) {
+            if let makeSheet = WritingPartnerProBridge.shared.makePaywallSheet {
+                makeSheet()
+            }
         }
         .sheet(item: $model.info) { snapshot in
             IOSDocumentInfoView(title: "Document Info", document: snapshot.document, selection: snapshot.selection, headings: snapshot.headings)
@@ -1538,5 +1670,57 @@ extension View {
         selection: nil,
         headings: 5
     )
+}
+
+#Preview("iOS Writing Menu - Off") {
+    @Previewable @State var paused = false
+    Menu("Writing") {
+        IOSWritingMenuContent(
+            proBridge: .preview(isSubscribed: false),
+            previewMode: .off,
+            partnerPaused: $paused,
+            onShowPartnerEdits: {},
+            onShowPaywall: {}
+        )
+    }
+}
+
+#Preview("iOS Writing Menu - Copyedit (Free)") {
+    @Previewable @State var paused = false
+    Menu("Writing") {
+        IOSWritingMenuContent(
+            proBridge: .preview(isSubscribed: false),
+            previewMode: .copyedit,
+            partnerPaused: $paused,
+            onShowPartnerEdits: {},
+            onShowPaywall: {}
+        )
+    }
+}
+
+#Preview("iOS Writing Menu - Ghostwrite (Pro)") {
+    @Previewable @State var paused = false
+    Menu("Writing") {
+        IOSWritingMenuContent(
+            proBridge: .preview(isSubscribed: true),
+            previewMode: .ghostwrite,
+            partnerPaused: $paused,
+            onShowPartnerEdits: {},
+            onShowPaywall: {}
+        )
+    }
+}
+
+#Preview("iOS Writing Menu - Ghostwrite Fallback (No Pro)") {
+    @Previewable @State var paused = false
+    Menu("Writing") {
+        IOSWritingMenuContent(
+            proBridge: .preview(isSubscribed: false),
+            previewMode: .ghostwrite,
+            partnerPaused: $paused,
+            onShowPartnerEdits: {},
+            onShowPaywall: {}
+        )
+    }
 }
 #endif

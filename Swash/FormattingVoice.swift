@@ -25,11 +25,20 @@ nonisolated enum FormattingVoice {
     /// Rules whose fixes are meant to change what a document renders (a `#Heading` that wasn't a
     /// heading, a `[]` that wasn't a task, two lists that differ only by bullet). Every other fix
     /// must leave the rendered document exactly as it was, and is dropped if it wouldn't.
-    private static func mayChangeRendering(_ edit: PunctuationEdit) -> Bool {
-        edit.rules.contains {
+    private static func mayChangeRendering(_ edit: PunctuationEdit, in ns: NSString) -> Bool {
+        if edit.rules.contains(where: {
             $0 == .formatHeadings || $0 == .formatTasks || $0 == .formatLists || $0 == .formatSpans
                 || $0 == .formatLinks || $0 == .formatTitleLines
+        }) {
+            return true
         }
+        if edit.rules.contains(.formatSpacing) {
+            let original = ns.substring(with: edit.range)
+            if original.contains(where: { ",.;:?!".contains($0) }) || edit.replacement.contains(where: { ",.;:?!".contains($0) }) {
+                return true
+            }
+        }
+        return false
     }
 
     /// The fixes for the top-level blocks that `region` touches (the whole document when it's nil),
@@ -59,6 +68,7 @@ nonisolated enum FormattingVoice {
 
         var found: [PunctuationEdit] = []
         let emphasisMarker = documentEmphasisMarker(document.root, ns: ns)
+        let isFrench = isActive(.formatSpacing) && PunctuationSpacing.isFrench(in: text)
 
         for (index, block) in blocks.enumerated() where index != caretBlock && touched(index) {
             if case .frontMatter = block.kind { continue }
@@ -66,7 +76,7 @@ nonisolated enum FormattingVoice {
             if isActive(.formatHeadings) { found += headingEdits(block, ns: ns) }
             if isActive(.formatLists) { found += listEdits(block, ns: ns, siblings: blocks, index: index, caretBlock: caretBlock, caret: caret) }
             if isActive(.formatTasks) { found += taskEdits(block, ns: ns, siblings: blocks, index: index, caret: caret) }
-            if isActive(.formatSpacing) { found += spacingEdits(block, ns: ns) }
+            if isActive(.formatSpacing) { found += spacingEdits(block, ns: ns, isFrench: isFrench) }
             if isActive(.formatSpans) { found += spanEdits(block, ns: ns) }
             if isActive(.formatEmphasis), let emphasisMarker { found += emphasisEdits(block, ns: ns, marker: emphasisMarker) }
             if isActive(.formatTables) { found += tableEdits(block, ns: ns) }
@@ -123,11 +133,12 @@ nonisolated enum FormattingVoice {
     /// differently. Tidying must never change what the Markdown means.
     private static func verified(_ edits: [PunctuationEdit], text: String, flavor: MarkdownFlavor) -> [PunctuationEdit] {
         guard !edits.isEmpty else { return [] }
+        let ns = text as NSString
         let before = render(text, flavor: flavor)
-        let preserving = edits.filter { !mayChangeRendering($0) }
+        let preserving = edits.filter { !mayChangeRendering($0, in: ns) }
         // Usually every fix keeps the rendering: check them together, then one by one only if not
         if preserving.isEmpty || render(apply(preserving, to: text), flavor: flavor) == before { return edits }
-        return edits.filter { mayChangeRendering($0) || render(apply([$0], to: text), flavor: flavor) == before }
+        return edits.filter { mayChangeRendering($0, in: ns) || render(apply([$0], to: text), flavor: flavor) == before }
     }
 
     static func render(_ text: String, flavor: MarkdownFlavor) -> String {
@@ -275,7 +286,12 @@ nonisolated enum FormattingVoice {
         let lower = words.first.map { $0.lowercased() } ?? ""
         let openers: Set<String> = ["hi", "hello", "hey", "dear", "thanks", "thank", "cheers", "best", "regards",
                                     "love", "sincerely", "yours", "kind", "warm", "ok", "okay", "yes", "no", "sure"]
-        guard !openers.contains(lower) else { return nil }
+        guard !openers.contains(lower), !PunctuateVoice.isGreetingOrSignOff(title) else { return nil }
+        if index > 0, case .paragraph = blocks[index - 1].kind,
+           PunctuateVoice.endsWithSentencePunctuation(ns.substring(with: blocks[index - 1].range)),
+           PunctuateVoice.isShortSentenceCandidate(title) {
+            return nil
+        }
 
         // Blank lines on both sides: a line straight after a paragraph is part of it
         let next = blocks[index + 1]
@@ -305,7 +321,7 @@ nonisolated enum FormattingVoice {
     }
 
     /// Whether a blank line separates `a` and `b`.
-    private static func hasBlankLine(between a: MarkdownNode, and b: MarkdownNode, ns: NSString) -> Bool {
+    static func hasBlankLine(between a: MarkdownNode, and b: MarkdownNode, ns: NSString) -> Bool {
         let start = NSMaxRange(lineSpan(of: a.range, in: ns))
         let end = lineSpan(of: b.range, in: ns).location
         guard end > start else { return false }
@@ -592,7 +608,7 @@ nonisolated enum FormattingVoice {
         }
     }
 
-    private static func isBrokenListOrTaskLine(_ line: NSRange, in ns: NSString, under prose: MarkdownNode) -> Bool {
+    static func isBrokenListOrTaskLine(_ line: NSRange, in ns: NSString, under prose: MarkdownNode) -> Bool {
         let str = ns as String
         if let m = missingOrderedSpacePattern.firstMatch(in: str, range: line),
            isPlainTextStart(line.location + m.range(at: 1).length, under: prose) { return true }
@@ -929,7 +945,7 @@ nonisolated enum FormattingVoice {
         return nil
     }
 
-    private static func spacingEdits(_ block: MarkdownNode, ns: NSString) -> [PunctuationEdit] {
+    private static func spacingEdits(_ block: MarkdownNode, ns: NSString, isFrench: Bool) -> [PunctuationEdit] {
         var edits: [PunctuationEdit] = []
         for prose in proseBlocks(in: block) {
             let span = lineSpan(of: prose.range, in: ns)
@@ -950,8 +966,9 @@ nonisolated enum FormattingVoice {
                     edits.append(PunctuationEdit(range: NSRange(location: end, length: trailing), replacement: "", rules: [.formatSpacing]))
                 }
             }
-            // Runs of spaces between words in the text itself
+            // Punctuation spacing and doubled punctuation (#264), then runs of spaces between words
             for text in descendants(of: prose) where isPlainText(text) {
+                edits += PunctuationSpacing.edits(in: text.range, ns: ns, isFrench: isFrench)
                 var i = text.range.location
                 let limit = min(NSMaxRange(text.range), ns.length)
                 while i < limit {
@@ -1224,7 +1241,7 @@ nonisolated enum FormattingVoice {
     }
 
     /// The deepest node at `location` under `root`.
-    private static func node(at location: Int, under root: MarkdownNode) -> MarkdownNode {
+    static func node(at location: Int, under root: MarkdownNode) -> MarkdownNode {
         var node = root
         descend: while true {
             for child in node.children where NSLocationInRange(location, child.range) {

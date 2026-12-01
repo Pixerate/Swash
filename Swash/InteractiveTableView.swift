@@ -42,6 +42,10 @@ struct InteractiveTableView: View {
     var onChange: ((MarkdownTableData) -> Void)? = nil
     /// Called when a cell starts editing, so the editor can end its own selection.
     var onBeginEditing: (() -> Void)? = nil
+    /// Asked when a cell is tapped while the table isn't editable (a document being read): returns
+    /// whether the document entered writing, in which case the cell starts editing. Nil keeps the
+    /// table read-only (READING_AND_WRITING_PLAN.md section 1.2).
+    var onRequestEditing: (() -> Bool)? = nil
     /// Cell text size; follows Settings › Text Size (`EditorTypography.tableFontSize`).
     var fontSize: CGFloat = CellTextField.defaultFontSize
 
@@ -61,7 +65,8 @@ struct InteractiveTableView: View {
 
     init(tableData: MarkdownTableData, flavor: MarkdownFlavor, isEditable: Bool = true, reservesEditingSpace: Bool? = nil,
          fontSize: CGFloat = CellTextField.defaultFontSize,
-         onChange: ((MarkdownTableData) -> Void)? = nil, onBeginEditing: (() -> Void)? = nil) {
+         onChange: ((MarkdownTableData) -> Void)? = nil, onBeginEditing: (() -> Void)? = nil,
+         onRequestEditing: (() -> Bool)? = nil) {
         self.initialData = tableData
         self.flavor = flavor
         self.isEditable = isEditable
@@ -69,6 +74,7 @@ struct InteractiveTableView: View {
         self.fontSize = fontSize
         self.onChange = onChange
         self.onBeginEditing = onBeginEditing
+        self.onRequestEditing = onRequestEditing
         
         _headers = State(initialValue: tableData.headers)
         _alignments = State(initialValue: tableData.alignments)
@@ -321,7 +327,8 @@ struct InteractiveTableView: View {
                 .frame(height: CellTextField.lineHeight(fontSize))
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    if isEditable {
+                    // Editing a cell while reading enters writing as the cell takes focus
+                    if isEditable || onRequestEditing?() == true {
                         beginEditing(index)
                     }
                 }
@@ -1163,6 +1170,12 @@ final class TableAttachmentCell: NSTextAttachmentCell {
                 if parentView.selectedRange() != NSRange(location: location, length: 0) {
                     parentView.setSelectedRange(NSRange(location: location, length: 0))
                 }
+            },
+            onRequestEditing: { [weak self] in
+                // A cell tapped while reading: the document enters writing, which makes this
+                // table editable (`isTableEditable`) before the cell starts editing
+                guard let parentView = self?.parentView as? SwashNSTextView else { return false }
+                return parentView.enterWriting(.tableCell, placingCaret: false)
             }
         )
     }
@@ -1275,7 +1288,8 @@ final class TableTextAttachment: NSTextAttachment, RawMarkdownAttachment {
 }
 
 /// A table in a document being read: read-only, at the size it has while editable (its column
-/// menus and footer keep their room), so entering writing doesn't move the text.
+/// menus and footer keep their room), so entering writing doesn't move the text. Clicking a cell
+/// moves the document into writing (`onRequestEditing`) and starts editing that cell.
 #Preview("Interactive Table - Reading", traits: .sizeThatFitsLayout) {
     @Previewable @State var isEditable = false
     VStack(alignment: .leading) {
@@ -1288,7 +1302,11 @@ final class TableTextAttachment: NSTextAttachment, RawMarkdownAttachment {
             ),
             flavor: .github,
             isEditable: isEditable,
-            reservesEditingSpace: true
+            reservesEditingSpace: true,
+            onRequestEditing: {
+                isEditable = true
+                return true
+            }
         )
     }
     .padding()

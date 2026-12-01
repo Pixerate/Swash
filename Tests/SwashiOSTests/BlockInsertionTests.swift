@@ -193,4 +193,111 @@ final class BlockInsertionTests: XCTestCase {
         XCTAssertEqual(second.lastPathComponent, "diagram-2.png")
         XCTAssertEqual(MarkdownImageSource.source(for: first, relativeTo: docURL), "assets/diagram.png")
     }
+
+    // MARK: - Block Configuration Wizards
+
+    func testTableConfigurationDimensionsHeadersAndAlignment() {
+        let custom = TableConfiguration(columns: 3, rows: 2, includeHeaders: true, alignment: .center)
+        let (markdown, caret) = custom.markdownAndCaretOffset()
+        XCTAssertEqual(markdown, """
+        | Column 1 | Column 2 | Column 3 |
+        | :---: | :---: | :---: |
+        |  |  |  |
+        |  |  |  |
+        """)
+        XCTAssertEqual(
+            caret,
+            ("| Column 1 | Column 2 | Column 3 |\n| :---: | :---: | :---: |\n| " as NSString).length
+        )
+        XCTAssertFalse(markdown.contains("\u{2014}"))
+
+        let noHeaders = TableConfiguration(columns: 2, rows: 1, includeHeaders: false, alignment: .right)
+        let (noHeaderMD, noHeaderCaret) = noHeaders.markdownAndCaretOffset()
+        XCTAssertEqual(noHeaderMD, "|  |  |\n| ---: | ---: |\n|  |  |")
+        XCTAssertEqual(noHeaderCaret, ("| " as NSString).length)
+
+        let clamped = TableConfiguration(columns: 99, rows: 0, includeHeaders: true, alignment: .left)
+        XCTAssertEqual(clamped.columns, TableConfiguration.columnRange.upperBound)
+        XCTAssertEqual(clamped.rows, TableConfiguration.rowRange.lowerBound)
+        let (clampedMD, _) = clamped.markdownAndCaretOffset()
+        XCTAssertTrue(clampedMD.contains("| :--- |"))
+    }
+
+    func testCalloutAndCodeBlockConfigurationGenerators() {
+        let emptyCallout = CalloutConfiguration(alertType: .important, bodyText: "")
+        let (emptyMD, emptyCaret) = emptyCallout.markdownAndCaretOffset()
+        XCTAssertEqual(emptyMD, "> [!IMPORTANT]\n> ")
+        XCTAssertEqual(emptyCaret, (emptyMD as NSString).length)
+
+        let filledCallout = CalloutConfiguration(alertType: .warning, bodyText: "Line one\nLine two")
+        let (filledMD, filledCaret) = filledCallout.markdownAndCaretOffset()
+        XCTAssertEqual(filledMD, "> [!WARNING]\n> Line one\n> Line two")
+        XCTAssertEqual(filledCaret, (filledMD as NSString).length)
+
+        let codeConfig = CodeBlockConfiguration(language: "swift")
+        let (codeMD, codeCaret) = codeConfig.markdownAndCaretOffset()
+        XCTAssertEqual(codeMD, "```swift\n\n```")
+        XCTAssertEqual(codeCaret, ("```swift\n" as NSString).length)
+    }
+
+    func testConfiguredBlockInsertionWithSlashAndLocation() {
+        let tableConfig = TableConfiguration(columns: 3, rows: 2, includeHeaders: true, alignment: .left)
+        let locEdit = MarkdownEditingCommands.insertConfiguredTable(tableConfig, text: "Intro\n\nOutro", at: 6)
+        XCTAssertEqual(
+            locEdit.text,
+            "Intro\n\n| Column 1 | Column 2 | Column 3 |\n| :--- | :--- | :--- |\n|  |  |  |\n|  |  |  |\n\nOutro"
+        )
+
+        let slashTable = MarkdownEditingCommands.insertConfiguredTable(tableConfig, text: "Intro\n\n/", slashLocation: 7)
+        XCTAssertEqual(
+            slashTable?.text,
+            "Intro\n\n| Column 1 | Column 2 | Column 3 |\n| :--- | :--- | :--- |\n|  |  |  |\n|  |  |  |\n\n"
+        )
+
+        let calloutConfig = CalloutConfiguration(alertType: .tip, bodyText: "Try this")
+        let slashCallout = MarkdownEditingCommands.insertConfiguredCallout(calloutConfig, text: "/", slashLocation: 0)
+        XCTAssertEqual(slashCallout?.text, "> [!TIP]\n> Try this")
+    }
+
+    func testFormattedModeWizardPresentationAndConfiguredInsert() throws {
+        let e = try formattedEditor("Intro\n\nOutro")
+        _ = e.textView.becomeFirstResponder()
+        e.pump(0.05)
+
+        e.textView.targetedInsertLocation = 6
+        e.textView.handleInsertPanelSelection(.table)
+        e.pump(0.1)
+
+        XCTAssertNotNil(e.textView.activeBlockWizardController, "Tapping Table in Insert panel presents configuration wizard")
+        e.textView.activeBlockWizardController?.dismiss(animated: false)
+        e.pump(0.05)
+
+        let tableConfig = TableConfiguration(columns: 3, rows: 2, includeHeaders: true, alignment: .center)
+        e.textView.handleInsertTable(tableConfig, at: 6)
+        e.pumpUntilStyled()
+
+        XCTAssertEqual(
+            e.text,
+            "Intro\n\n| Column 1 | Column 2 | Column 3 |\n| :---: | :---: | :---: |\n|  |  |  |\n|  |  |  |\n\nOutro"
+        )
+        XCTAssertEqual(e.attachments().compactMap { $0.attachment as? TableTextAttachment }.count, 1)
+    }
+
+    func testFormattedModeConfiguredCalloutAndCodeBlockWithUndo() throws {
+        let e = try formattedEditor("")
+        _ = e.textView.becomeFirstResponder()
+        e.pump(0.05)
+
+        e.textView.handleInsertCallout(CalloutConfiguration(alertType: .caution, bodyText: "Careful"))
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, "> [!CAUTION]\n> Careful")
+
+        e.textView.undoManager?.undo()
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, "")
+
+        e.textView.handleInsertCodeBlock(CodeBlockConfiguration(language: "swift"))
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, "```swift\n\n```")
+    }
 }

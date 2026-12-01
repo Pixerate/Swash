@@ -2236,7 +2236,547 @@ do {
     check(!WritingPartnerDefaults.announceMarks(UserDefaults(suiteName: "marks-tests-empty")!), "Announcing marks is off unless asked for")
 }
 
+// 16. Short-sentence pause punctuation (#263)
+do {
+    func pauseShort(_ text: String, caret: Int? = nil, flavor: MarkdownFlavor = .github) -> (automatic: [PartnerEdit], suggestions: [PartnerEdit]) {
+        let doc = MarkdownDocument.parse(text, flavor: flavor)
+        return PunctuateVoice.shortSentencePauseEdits(text: text, document: doc, flavor: flavor, caret: caret)
+    }
+    func appliedPause(_ text: String, caret: Int? = nil) -> String {
+        let result = pauseShort(text, caret: caret)
+        var ns = text as NSString
+        for edit in result.automatic.sorted(by: { $0.range.location > $1.range.location }) {
+            ns = ns.replacingCharacters(in: edit.range, with: edit.replacement) as NSString
+        }
+        return ns as String
+    }
+
+    // Typing tier still leaves < 4-word lines unpunctuated on Enter
+    check(type("First paragraph.\n\nVery true\n").text == "First paragraph.\n\nVery true\n",
+          "Typing tier leaves short sentence unpunctuated on Enter")
+    check(type("First paragraph.\n\nI agree\n").text == "First paragraph.\n\nI agree\n",
+          "Typing tier leaves 2-word verb sentence unpunctuated on Enter")
+
+    // High-confidence short sentences between punctuated paragraphs
+    check(appliedPause("First paragraph.\n\nVery true\n\nSecond paragraph.") == "First paragraph.\n\nVery true.\n\nSecond paragraph.",
+          "Pause tier adds full stop to 'Very true'")
+    check(appliedPause("First paragraph!\n\nI agree\n\nSecond paragraph?") == "First paragraph!\n\nI agree.\n\nSecond paragraph?",
+          "Pause tier adds full stop to 'I agree'")
+    check(appliedPause("First paragraph.\n\nIt works\n\nSecond paragraph.") == "First paragraph.\n\nIt works.\n\nSecond paragraph.",
+          "Pause tier adds full stop to 'It works'")
+    check(appliedPause("First paragraph.\n\nWe tried\n\nSecond paragraph.") == "First paragraph.\n\nWe tried.\n\nSecond paragraph.",
+          "Pause tier adds full stop to 'We tried'")
+    check(appliedPause("First paragraph.\n\nNot yet\n\nSecond paragraph.") == "First paragraph.\n\nNot yet.\n\nSecond paragraph.",
+          "Pause tier adds full stop to 'Not yet'")
+    check(appliedPause("First paragraph.\n\nMakes sense\n\nSecond paragraph.") == "First paragraph.\n\nMakes sense.\n\nSecond paragraph.",
+          "Pause tier adds full stop to 'Makes sense'")
+    check(appliedPause("First paragraph.\n\nIt's true\n\nSecond paragraph.") == "First paragraph.\n\nIt's true.\n\nSecond paragraph.",
+          "Pause tier adds full stop to 'It's true'")
+    check(appliedPause("First paragraph.\n\nWhy not\n\nSecond paragraph.") == "First paragraph.\n\nWhy not?\n\nSecond paragraph.",
+          "Pause tier adds question mark to 'Why not'")
+    check(appliedPause("First paragraph.\n\nDid it\n\nSecond paragraph.") == "First paragraph.\n\nDid it?\n\nSecond paragraph.",
+          "Pause tier adds question mark to 'Did it'")
+    check(appliedPause("First paragraph.\n\nHow so\n\nSecond paragraph.") == "First paragraph.\n\nHow so?\n\nSecond paragraph.",
+          "Pause tier adds question mark to 'How so'")
+
+    // Caret guard: resting on the candidate line does NOT punctuate; after Enter or moving off DOES
+    let restingDoc = "First paragraph.\n\nVery true\n\nSecond paragraph."
+    let lineEndCaret = ("First paragraph.\n\nVery true" as NSString).length
+    check(pauseShort(restingDoc, caret: lineEndCaret).automatic.isEmpty,
+          "Does not punctuate while caret rests at end of short line")
+    check(pauseShort(restingDoc, caret: lineEndCaret - 2).automatic.isEmpty,
+          "Does not punctuate while caret is inside short line")
+    check(appliedPause(restingDoc, caret: lineEndCaret + 1) == "First paragraph.\n\nVery true.\n\nSecond paragraph.",
+          "Punctuates once Enter or caret move leaves the short line")
+
+    // Excluded cases
+    check(pauseShort("First paragraph.\n\n## Very true\n\nSecond paragraph.").automatic.isEmpty, "Headings excluded")
+    check(pauseShort("First paragraph.\n\nNext steps\n\nSecond paragraph.").automatic.isEmpty, "Title lines excluded")
+    check(pauseShort("First paragraph.\n\nBackground\n\nSecond paragraph.").automatic.isEmpty, "Single-word title excluded")
+    check(pauseShort("First paragraph.\n\nHow it works\n\nSecond paragraph.").automatic.isEmpty, "Title 'How it works' excluded")
+    check(pauseShort("First paragraph.\n\n- Very true\n\nSecond paragraph.").automatic.isEmpty, "Bullet list items excluded")
+    check(pauseShort("First paragraph.\n\n1. I agree\n\nSecond paragraph.").automatic.isEmpty, "Ordered list items excluded")
+    check(pauseShort("First paragraph.\n\n- [ ] Not yet\n\nSecond paragraph.").automatic.isEmpty, "Task list items excluded")
+    check(pauseShort("First paragraph.\n\nHi Sam\n\nSecond paragraph.").automatic.isEmpty, "Greetings excluded")
+    check(pauseShort("First paragraph.\n\nThanks\n\nSecond paragraph.").automatic.isEmpty, "Thanks excluded")
+    check(pauseShort("First paragraph.\n\nBest regards\n\nSecond paragraph.").automatic.isEmpty, "Sign-offs excluded")
+    check(pauseShort("First paragraph.\n\nCheers\n\nSecond paragraph.").automatic.isEmpty, "Cheers excluded")
+    check(pauseShort("First paragraph.\n\nVery true\n\nSecond paragraph.", flavor: .slack).automatic.isEmpty, "Slack chat excluded")
+    check(pauseShort("Very true\n\nSecond paragraph.").automatic.isEmpty, "Top of document without preceding paragraph excluded")
+    check(pauseShort("First paragraph.\n\nVery true").automatic.isEmpty, "Bottom of document without following paragraph excluded")
+    check(pauseShort("First paragraph without stop\n\nVery true\n\nSecond paragraph.").automatic.isEmpty,
+          "Unpunctuated preceding paragraph excluded")
+    check(pauseShort("First paragraph.\n\nVery true\n\nSecond paragraph without stop").automatic.isEmpty,
+          "Unpunctuated following paragraph excluded")
+    check(pauseShort("First paragraph.\n\n```\nVery true\n```\n\nSecond paragraph.").automatic.isEmpty, "Code blocks excluded")
+    check(pauseShort("First paragraph.\n\n`Very true`\n\nSecond paragraph.").automatic.isEmpty, "Inline code excluded")
+    check(pauseShort("First paragraph.\n\n$x = 1$\n\nSecond paragraph.").automatic.isEmpty, "Math excluded")
+    check(pauseShort("First paragraph.\n\nhttps://example.com\n\nSecond paragraph.").automatic.isEmpty, "URLs excluded")
+
+    // Low-confidence Suggestions (single-word replies & bare verb phrases)
+    let agreed = pauseShort("First paragraph.\n\nAgreed\n\nSecond paragraph.")
+    check(agreed.automatic.isEmpty && agreed.suggestions.count == 1 && agreed.suggestions[0].replacement == "Agreed.",
+          "Single-word reply 'Agreed' goes to low-confidence Suggestions")
+    let checkResults = pauseShort("First paragraph.\n\nCheck results\n\nSecond paragraph.")
+    check(checkResults.automatic.isEmpty && checkResults.suggestions.count == 1 && checkResults.suggestions[0].replacement == "results.",
+          "Bare verb phrase 'Check results' goes to low-confidence Suggestions")
+    let titleCaseResults = pauseShort("First paragraph.\n\nCheck Results\n\nSecond paragraph.")
+    check(titleCaseResults.automatic.isEmpty && titleCaseResults.suggestions.isEmpty,
+          "Title-cased 'Check Results' is excluded as a title")
+}
+// MARK: - Proper Capitals: Days, Months, Languages and Names (#266)
+do {
+    // Unambiguous days, months, languages/nationalities, plurals and possessives
+    expect("meet on monday ", "Meet on Monday ")
+    expect("on mondays we sync ", "On Mondays we sync ")
+    expect("monday's notes ", "Monday's notes ")
+    expect("monday's notes ", "Monday’s notes ", isActive: { $0 == .properCapitals || $0 == .curlyQuotes || $0 == .sentenceCase })
+    expect("in january and december ", "In January and December ")
+    expect("she speaks english, french and japanese ", "She speaks English, French and Japanese ")
+    expect("put some english on it ", "Put some english on it ")
+
+    // Ambiguous words: calendar/language/country vs common words
+    expect("see you in may ", "See you in May ")
+    expect("born on 15th of may ", "Born on 15th of May ")
+    expect("scheduled for may 2026 ", "Scheduled for May 2026 ")
+    expect("from april and may ", "From April and May ")
+    expect("between may and june ", "Between May and June ")
+    expect("logging in may fail ", "Logging in may fail ")
+    expect("we may go later ", "We may go later ")
+    expect("come what may ", "Come what may ")
+
+    expect("starting in march ", "Starting in March ")
+    expect("due march 15 ", "Due March 15 ")
+    expect("from february and march ", "From February and March ")
+    expect("a long march ", "A long march ")
+    expect("they march on ", "They march on ")
+    expect("we will march ", "We will march ")
+
+    expect("back in august ", "Back in August ")
+    expect("on august 12 ", "On August 12 ")
+    expect("an august gathering ", "An august gathering ")
+    expect("his august presence ", "His august presence ")
+
+    expect("they speak polish ", "They speak Polish ")
+    expect("written in polish ", "Written in Polish ")
+    expect("the polish language ", "The Polish language ")
+    expect("bought nail polish ", "Bought nail polish ")
+    expect("polish the table ", "Polish the table ")
+    expect("covered in polish ", "Covered in polish ")
+
+    expect("traveling in china ", "Traveling in China ")
+    expect("japan and china ", "Japan and China ")
+    expect("fine bone china ", "Fine bone china ")
+    expect("a china cup ", "A china cup ")
+    expect("pieces of china ", "Pieces of china ")
+
+    expect("speaks danish ", "Speaks Danish ")
+    expect("a cheese danish ", "A cheese danish ")
+    expect("speaks mandarin ", "Speaks Mandarin ")
+    expect("a mandarin orange ", "A mandarin orange ")
+
+    // Per-language rules & Simulator emptyTagger safety
+    expect("am montag im januar ist das wetter kalt ", "Am Montag im Januar ist das wetter kalt ", isActive: { $0 == .properCapitals || $0 == .sentenceCase })
+    expect("am 5. august treffen wir uns ", "Am 5. August treffen wir uns ", isActive: { $0 == .properCapitals || $0 == .sentenceCase })
+    expect("ik spreek nederlands en engels ", "Ik spreek Nederlands en Engels ")
+    expect("op maandag in januari ", "Op maandag in januari ")
+    expect("le lundi en janvier ", "Le lundi en janvier ")
+    expect("el lunes en enero ", "El lunes en enero ")
+    expect("see you in may ", "See you in May ", tagger: emptyTagger)
+    expect("logging in may fail ", "Logging in may fail ", tagger: emptyTagger)
+    expect("polish the table ", "Polish the table ", tagger: emptyTagger)
+
+    // Protected contexts: Slack, code, math, HTML, tables, front matter, link URLs, domains, repeated lowercase
+    expect("meet on monday ", "meet on monday ", flavor: .slack)
+    expect("use `monday` ", "Use `monday` ")
+    expect("math $monday$ ", "Math $monday$ ")
+    expect("see [monday](https://example.com/monday) ", "See [Monday](https://example.com/monday) ")
+    expect("visit monday.com ", "Visit monday.com ")
+    expect("see monday ", "monday was busy. See monday ", after: "monday was busy. ")
+    expect("write ", "---\ntitle: monday\n---\n\nWrite ", after: "---\ntitle: monday\n---\n\n")
+
+    // Pause-tier proper nouns via deterministic mock name-tagger
+    let mockTagger: ProperCapitals.NameTagger = { text in
+        let ns = text as NSString
+        var out: [(NSRange, NLTag?)] = []
+        for (word, tag) in [("paris", NLTag.placeName), ("google", NLTag.organizationName), ("sarah", NLTag.personalName), ("new york", NLTag.placeName), ("china", NLTag.placeName), ("apple", NLTag.organizationName)] {
+            var search = 0
+            while search < ns.length {
+                let r = ns.range(of: word, options: [], range: NSRange(location: search, length: ns.length - search))
+                if r.location == NSNotFound { break }
+                out.append((r, tag))
+                search = NSMaxRange(r)
+            }
+        }
+        return out
+    }
+
+    let docText = "I met sarah in paris and visited new york for google."
+    let pauseEdits = ProperCapitals.pauseEdits(
+        paragraph: docText,
+        paragraphRange: NSRange(location: 0, length: (docText as NSString).length),
+        documentText: docText,
+        caret: (docText as NSString).length,
+        flavor: .github,
+        mode: .copyedit,
+        nameTagger: mockTagger
+    )
+    check(pauseEdits.map(\.original) == ["sarah", "paris", "new york", "google"], "Pause tier detects lowercase proper nouns")
+    check(pauseEdits.map(\.replacement) == ["Sarah", "Paris", "New York", "Google"], "Pause tier title-cases proper nouns")
+    check(pauseEdits.allSatisfy { $0.rules == [.properCapitals] && ($0.confidence ?? 1) < GrammarVoice.autoConfidenceThreshold }, "Pause tier emits low-confidence .properCapitals marks")
+
+    // Repeated lowercase, domain tokens, and food/material homographs are skipped
+    let repeatedDoc = "google is fast. I use google every day. Also fine china and ate an apple."
+    let repeatedEdits = ProperCapitals.pauseEdits(
+        paragraph: repeatedDoc,
+        paragraphRange: NSRange(location: 0, length: (repeatedDoc as NSString).length),
+        documentText: repeatedDoc,
+        caret: (repeatedDoc as NSString).length,
+        flavor: .github,
+        mode: .copyedit,
+        nameTagger: mockTagger
+    )
+    check(repeatedEdits.isEmpty, "Pause tier skips repeated lowercase words and material/food homographs")
+
+    // Slack profile disables properCapitals pause edits
+    let slackEdits = ProperCapitals.pauseEdits(
+        paragraph: docText,
+        paragraphRange: NSRange(location: 0, length: (docText as NSString).length),
+        documentText: docText,
+        caret: (docText as NSString).length,
+        flavor: .slack,
+        mode: .copyedit,
+        nameTagger: mockTagger
+    )
+    check(slackEdits.isEmpty, "Pause tier skips Slack flavor")
+
+    // NLTagger smoke test on macOS
+    let nlText = "I flew to paris to meet sarah."
+    let nlEdits = ProperCapitals.pauseEdits(
+        paragraph: nlText,
+        paragraphRange: NSRange(location: 0, length: (nlText as NSString).length),
+        documentText: nlText,
+        caret: (nlText as NSString).length,
+        flavor: .github,
+        mode: .copyedit
+    )
+    check(nlEdits.contains { $0.original == "paris" && $0.replacement == "Paris" } || nlEdits.contains { $0.original == "sarah" && $0.replacement == "Sarah" }, "macOS NLTagger detects lowercase proper nouns")
+
+    // Learning from undo disables .properCapitals after two undos in a row
+    var learnedStats = WritingPartnerStats()
+    check(learnedStats.isActive(.properCapitals), "properCapitals starts active")
+    learnedStats.undone(.properCapitals)
+    learnedStats.undone(.properCapitals)
+    check(!learnedStats.isActive(.properCapitals), "Two undos disable properCapitals")
+}
+
+// MARK: - Swash Pro gating for Ghostwrite (#268)
+do {
+    check(WritingPartnerMode.off.effective(isSubscribed: false) == .off, "Off stays Off without Pro")
+    check(WritingPartnerMode.off.effective(isSubscribed: true) == .off, "Off stays Off with Pro")
+    check(WritingPartnerMode.copyedit.effective(isSubscribed: false) == .copyedit, "Copyedit stays Copyedit without Pro")
+    check(WritingPartnerMode.copyedit.effective(isSubscribed: true) == .copyedit, "Copyedit stays Copyedit with Pro")
+    check(WritingPartnerMode.ghostwrite.effective(isSubscribed: false) == .copyedit, "Ghostwrite acts as Copyedit without Pro")
+    check(WritingPartnerMode.ghostwrite.effective(isSubscribed: true) == .ghostwrite, "Ghostwrite stays Ghostwrite with Pro")
+    check(!WritingPartnerMode.copyedit.hasLapsedGhostwrite(isSubscribed: false), "Copyedit is not lapsed Ghostwrite")
+    check(WritingPartnerMode.ghostwrite.hasLapsedGhostwrite(isSubscribed: false), "Ghostwrite without Pro is lapsed")
+    check(!WritingPartnerMode.ghostwrite.hasLapsedGhostwrite(isSubscribed: true), "Ghostwrite with Pro is not lapsed")
+
+    let suiteName = "ghostwrite-pro-gating-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defaults.removePersistentDomain(forName: suiteName)
+    let savedIsPixerate = WritingBandleaderFactory.isPixerateAvailable
+    defer {
+        WritingBandleaderFactory.isPixerateAvailable = savedIsPixerate
+        defaults.removePersistentDomain(forName: suiteName)
+    }
+
+    defaults.set(WritingPartnerMode.ghostwrite.rawValue, forKey: WritingPartnerDefaults.mode)
+    WritingBandleaderFactory.isPixerateAvailable = { false }
+    check(WritingPartnerDefaults.mode(defaults) == .copyedit, "Stored Ghostwrite resolves to Copyedit while Pro is inactive")
+    check(WritingPartnerDefaults.storedMode(defaults) == .ghostwrite, "Stored Ghostwrite preference is preserved while Pro is inactive")
+    check(defaults.string(forKey: WritingPartnerDefaults.mode) == WritingPartnerMode.ghostwrite.rawValue, "UserDefaults string remains ghostwrite")
+    let migrated = WritingPartnerDefaults.migrateExistingInstall(defaults)
+    check(migrated == .ghostwrite && defaults.string(forKey: WritingPartnerDefaults.mode) == WritingPartnerMode.ghostwrite.rawValue,
+          "migrateExistingInstall preserves stored ghostwrite before entitlements load")
+
+    WritingBandleaderFactory.isPixerateAvailable = { true }
+    check(WritingPartnerDefaults.mode(defaults) == .ghostwrite, "Stored Ghostwrite returns as soon as Pro becomes active")
+}
+
+// Run-on sentences and comma splices on pause (#261)
+do {
+    // 1. JazzTextSuggestionKind.punctuation & lenient decoding in older/newer clients
+    check(JazzTextSuggestionKind.punctuation.rawValue == "punctuation", "JazzTextSuggestionKind.punctuation rawValue")
+    check(JazzTextSuggestionKind.punctuation.isInlineEdit, "punctuation suggestion kind is an inline edit")
+    check(!JazzTextSuggestionKind.punctuation.isSpellingKind, "punctuation suggestion kind is not a spelling kind")
+    check(JazzTextSuggestionKind.punctuation.title == "Fix punctuation", "punctuation suggestion kind title")
+
+    let lenientJSON = """
+    {
+      "genre": "prose",
+      "palette": [{ "voice": "punctuate", "strength": 1.0 }],
+      "suggestions": [
+        {
+          "kind": "future-unknown-kind",
+          "range": { "start": 0, "end": 4 },
+          "replacement": "test",
+          "why": "Unknown future kind"
+        },
+        {
+          "kind": "punctuation",
+          "range": { "start": 7, "end": 15 },
+          "replacement": "late. We",
+          "why": "Comma splice",
+          "confidence": 0.91
+        }
+      ],
+      "why": "Punctuation check"
+    }
+    """
+    let lenientDecoded = try JSONDecoder().decode(JazzTextLeadResponse.self, from: Data(lenientJSON.utf8))
+    check(lenientDecoded.suggestions.count == 1 && lenientDecoded.suggestions.first?.kind == .punctuation,
+          "JazzTextLeadResponse decodes suggestions leniently, skipping unknown kinds")
+
+    // 2. PunctuationRule.runOnSentences & learning from ⌘Z
+    check(PunctuationRule.runOnSentences.title == "Run-on sentences", "Rule title: Run-on sentences")
+    check(WritingPartnerStats.schemaRuleKey(for: .runOnSentences) == "run-on-sentences", "Schema key for runOnSentences")
+    let defaults = UserDefaults(suiteName: "swash-run-on-tests")!
+    defaults.removePersistentDomain(forName: "swash-run-on-tests")
+    check(WritingPartnerDefaults.isRuleEnabled(.runOnSentences, defaults), "Run-on sentences enabled by default")
+
+    var stats = WritingPartnerStats()
+    check(stats.isActive(.runOnSentences), "Run-on sentences starts active")
+    stats.undone(.runOnSentences)
+    check(stats.isActive(.runOnSentences), "Run-on sentences stays active after one undo")
+    stats.undone(.runOnSentences)
+    check(!stats.isActive(.runOnSentences), "Run-on sentences stops after two undos")
+
+    let voiceState = WritingPartnerStats().toVoiceState()
+    check(voiceState.rules["run-on-sentences"] != nil, "Voice state schema includes run-on-sentences")
+    defaults.removePersistentDomain(forName: "swash-run-on-tests")
+
+    // 3. OnDeviceWritingBandleader.instructions & OnDevicePunctuationCorrection
+    check(OnDeviceWritingBandleader.instructions.contains("run-on")
+          && OnDeviceWritingBandleader.instructions.contains("comma splice")
+          && OnDeviceWritingBandleader.instructions.contains("never the words"),
+          "OnDeviceWritingBandleader.instructions asks for run-on and comma-splice fixes without rewriting words")
+
+    let fusedPara = "We were thinking about where to go next very strange behaviour."
+    let splicePara = "It was late, we went home."
+    #if canImport(FoundationModels)
+    if #available(macOS 26.0, *) {
+        let onDevicePunct = OnDeviceLeadResponse(
+            genre: .prose,
+            palette: [OnDeviceVoice(voice: .punctuate, strength: 1.0, disabledRules: nil)],
+            punctuation: [
+                OnDevicePunctuationCorrection(
+                    original: "next very",
+                    replacement: "next. Very",
+                    confidence: 0.92,
+                    why: "Fused sentences"
+                ),
+                OnDevicePunctuationCorrection(
+                    original: "go next very strange",
+                    replacement: "go next, which is very strange",
+                    confidence: 0.95,
+                    why: "Word rewrite should be dropped"
+                )
+            ],
+            why: "Run-on check"
+        )
+        let converted = onDevicePunct.toJazzTextLeadResponse(paragraph: fusedPara)
+        check(converted.suggestions.count == 1 && converted.suggestions.first?.kind == .punctuation,
+              "OnDeviceLeadResponse converts valid punctuation correction and drops word rewrites")
+        check(converted.suggestions.first?.replacement == "next. Very",
+              "OnDeviceLeadResponse punctuation replacement preserved")
+    }
+    #endif
+
+    // 4. BandleaderSuggestionPlanner & stubbed OnDeviceWritingBandleader
+    let stubbedLeader = OnDeviceWritingBandleader(customGenerator: { req in
+        if req.paragraph == splicePara {
+            return JazzTextLeadResponse(
+                genre: .prose,
+                palette: [],
+                suggestions: [
+                    JazzTextSuggestion(kind: .punctuation, range: JazzTextRange(start: 7, end: 15),
+                                       replacement: "late. We", why: "Comma splice", confidence: 0.90)
+                ],
+                why: "Comma splice"
+            )
+        }
+        return nil
+    })
+    let stubbedResp = try await stubbedLeader.lead(request: JazzTextLeadRequest(paragraph: splicePara))!
+    let splicePlan = BandleaderSuggestionPlanner.plan(
+        response: stubbedResp,
+        paragraph: splicePara,
+        paragraphRange: NSRange(location: 0, length: (splicePara as NSString).length),
+        documentText: splicePara,
+        mode: .copyedit,
+        memory: BandleaderSessionMemory()
+    )
+    check(splicePlan.automaticEdits.count == 1 && splicePlan.automaticEdits.first?.rules == [.runOnSentences],
+          "High-confidence comma splice plays automatically with .runOnSentences rule")
+    check(splicePlan.automaticEdits.first?.replacement == "late. We", "Comma splice fix applied")
+
+    // Semicolon and coordinating conjunction fixes for comma splices are allowed; word rewrites are rejected
+    check(RunOnPunctuation.isValidPunctuationFix(original: "late, we", replacement: "late; we"),
+          "Semicolon fix for comma splice is allowed")
+    check(RunOnPunctuation.isValidPunctuationFix(original: "late, we", replacement: "late, so we"),
+          "Coordinating conjunction fix for comma splice is allowed")
+    check(!RunOnPunctuation.isValidPunctuationFix(original: "It was late, we went home.", replacement: "Because it was late, we went home."),
+          "Word rewrite is rejected by RunOnPunctuation guard")
+    check(!RunOnPunctuation.isValidPunctuationFix(original: "late, we", replacement: "late, We"),
+          "Capitalizing after a comma without sentence-ending punctuation is rejected")
+
+    // Confidence thresholds: below 0.85 offered, below 0.5 dropped
+    let thresholdResp = JazzTextLeadResponse(
+        genre: .prose,
+        palette: [],
+        suggestions: [
+            JazzTextSuggestion(kind: .punctuation, range: JazzTextRange(start: 7, end: 15),
+                               replacement: "late; we", why: "Uncertain splice", confidence: 0.70),
+            JazzTextSuggestion(kind: .punctuation, range: JazzTextRange(start: 16, end: 25),
+                               replacement: "went. Home", why: "Too low", confidence: 0.35)
+        ],
+        why: "Thresholds"
+    )
+    let thresholdPlan = BandleaderSuggestionPlanner.plan(
+        response: thresholdResp,
+        paragraph: splicePara,
+        paragraphRange: NSRange(location: 0, length: (splicePara as NSString).length),
+        documentText: splicePara,
+        mode: .copyedit,
+        memory: BandleaderSessionMemory()
+    )
+    check(thresholdPlan.automaticEdits.isEmpty && thresholdPlan.offeredEdits.count == 1
+          && thresholdPlan.offeredEdits.first?.replacement == "late; we",
+          "Below-threshold punctuation fix is offered as suggestion, and < 0.5 is dropped")
+
+    // Held back in poems, dialogue, quotations, Slack, and when rule is inactive
+    let poemPlan = BandleaderSuggestionPlanner.plan(
+        response: JazzTextLeadResponse(genre: .poem, palette: [], suggestions: thresholdResp.suggestions, why: "Verse"),
+        paragraph: splicePara,
+        paragraphRange: NSRange(location: 0, length: (splicePara as NSString).length),
+        documentText: splicePara,
+        mode: .copyedit,
+        memory: BandleaderSessionMemory()
+    )
+    check(poemPlan.automaticEdits.isEmpty && poemPlan.offeredEdits.isEmpty, "Run-on fixes held back in poems")
+
+    let quotePara = "\"It was late, we went home.\""
+    let quotePlan = BandleaderSuggestionPlanner.plan(
+        response: JazzTextLeadResponse(
+            genre: .prose,
+            palette: [],
+            suggestions: [
+                JazzTextSuggestion(kind: .punctuation, range: JazzTextRange(start: 8, end: 16),
+                                   replacement: "late. We", why: "Comma splice", confidence: 0.95)
+            ],
+            why: "Dialogue"
+        ),
+        paragraph: quotePara,
+        paragraphRange: NSRange(location: 0, length: (quotePara as NSString).length),
+        documentText: quotePara,
+        mode: .copyedit,
+        memory: BandleaderSessionMemory()
+    )
+    check(quotePlan.automaticEdits.isEmpty && quotePlan.offeredEdits.isEmpty, "Run-on fixes held back in dialogue/quotations")
+
+    let disabledRulePlan = BandleaderSuggestionPlanner.plan(
+        response: stubbedResp,
+        paragraph: splicePara,
+        paragraphRange: NSRange(location: 0, length: (splicePara as NSString).length),
+        documentText: splicePara,
+        mode: .copyedit,
+        isRuleActive: { $0 != .runOnSentences },
+        memory: BandleaderSessionMemory()
+    )
+    check(disabledRulePlan.automaticEdits.isEmpty && disabledRulePlan.offeredEdits.isEmpty,
+          "Run-on fixes stop when .runOnSentences is inactive (learned from ⌘Z)")
+}
+
+// Punctuation spacing and doubled punctuation (#264, PunctuateVoice typing tier)
+expect("Word ,next ", "Word, next ")
+expect("Word , next ", "Word, next ")
+expect("Word . ", "Word. ")
+expect("Word ; next ", "Word; next ")
+expect("Word : next ", "Word: next ")
+expect("Word ? ", "Word? ")
+expect("Word ! ", "Word! ")
+expect("End.Next ", "End. Next ")
+expect("Hello,world ", "Hello, world ")
+expect("One;two ", "One; two ")
+expect("Note:see ", "Note: see ")
+expect("Why?Because ", "Why? Because ")
+expect("Stop!Now ", "Stop! Now ")
+expect("Word,, ", "Word, ")
+expect("Word.. ", "Word. ")
+expect("Word;; ", "Word; ")
+expect("Word,,next ", "Word, next ")
+expect("End..Next ", "End. Next ")
+// Ellipsis, !!, ?! left alone
+expect("Word... ", "Word... ")
+expect("Wait... ", "Wait... ")
+expect("Wait!! ", "Wait!! ")
+expect("What?! ", "What?! ")
+// Decimals, times, abbreviations, URLs, file names, domains left alone
+expect("Pi is 3.14 ", "Pi is 3.14 ")
+expect("At 10:30 ", "At 10:30 ")
+expect("Use e.g. this ", "Use e.g. this ")
+expect("Also i.e. that ", "Also i.e. that ", isActive: { $0 == .formatSpacing })
+expect("Visit https://example.com ", "Visit https://example.com ")
+expect("Check www.example.com ", "Check www.example.com ")
+expect("Open file.txt ", "Open file.txt ")
+expect("Edit Package.swift ", "Edit Package.swift ")
+expect("See example.com ", "See example.com ")
+expect("Open .gitignore ", "Open .gitignore ")
+expect("Hello :) ", "Hello :) ")
+expect("React :smile: ", "React :smile: ")
+// Non-prose and Slack left alone
+expect("`word ,next` ", "`word ,next` ")
+expect("$a,b$ ", "$a,b$ ")
+expect("[link ,here](https://example.com) ", "[link ,here](https://example.com) ")
+expect("word ,next ", "word ,next ", flavor: .slack)
+// French spacing before ?, !, :, ; stays; space before , and . is still removed
+expect("Bonjour ! Comment ça va ? ", "Bonjour ! Comment ça va ? ")
+expect("Oui : c'est vrai ; merci ! ", "Oui : c'est vrai ; merci ! ")
+expect("Bonjour , comment ça va . ", "Bonjour, comment ça va. ")
+
 runFormattingTests()
+runUnmatchedMarksTests()
+
+do {
+    let suiteName = "writing-partner-mode-pro-gating-\(UUID().uuidString)"
+    let suite = UserDefaults(suiteName: suiteName)!
+    defer { suite.removePersistentDomain(forName: suiteName) }
+
+    suite.set(WritingPartnerMode.ghostwrite.rawValue, forKey: WritingPartnerDefaults.mode)
+    check(WritingPartnerDefaults.effectiveMode(suite, hasPro: false) == .copyedit,
+          "Ghostwrite falls back to Copyedit when Swash Pro is unavailable")
+    check(WritingPartnerDefaults.storedMode(suite) == .ghostwrite,
+          "Fallback does not overwrite stored ghostwrite preference in UserDefaults")
+    check(WritingPartnerDefaults.effectiveMode(suite, hasPro: true) == .ghostwrite,
+          "Ghostwrite stays active when Swash Pro is available")
+
+    let freeBridge = WritingPartnerProBridge(isSubscribed: false, hasLoadedEntitlements: true)
+    suite.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+    var paywallOpened = 0
+    let switchedFree = freeBridge.selectMode(.ghostwrite, defaults: suite) { paywallOpened += 1 }
+    check(!switchedFree && paywallOpened == 1,
+          "Selecting Ghostwrite without Pro triggers paywall and returns false")
+    check(WritingPartnerDefaults.storedMode(suite) == .copyedit,
+          "Selecting Ghostwrite without Pro leaves stored mode unchanged")
+
+    let proBridge = WritingPartnerProBridge(isSubscribed: true, hasLoadedEntitlements: true)
+    let switchedPro = proBridge.selectMode(.ghostwrite, defaults: suite) { paywallOpened += 1 }
+    check(switchedPro && paywallOpened == 1,
+          "Selecting Ghostwrite with Pro succeeds without opening paywall")
+    check(WritingPartnerDefaults.storedMode(suite) == .ghostwrite,
+          "Selecting Ghostwrite with Pro writes ghostwrite to UserDefaults")
+}
 
 print("\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

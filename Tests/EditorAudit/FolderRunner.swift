@@ -126,16 +126,67 @@ enum FolderRunner {
         let selectFailed = !workspace.select(welcome)
         check("switching files aborts when save fails", selectFailed && workspace.selectedFile == ideas && workspace.document.text == editedText,
               "selected: \(workspace.selectedFile?.lastPathComponent ?? "nil"), text: \(workspace.document.text)")
-        check("save failure reports an error message", workspace.errorMessage != nil && workspace.errorMessage!.contains("Ideas.md"),
-              workspace.errorMessage ?? "nil")
+        check("save failure reports SaveFailure and alert",
+              workspace.saveFailure != nil && workspace.saveFailure!.title.contains("Ideas.md") && workspace.shouldPresentSaveFailureAlert,
+              workspace.saveFailure?.errorDescription ?? "nil")
+        workspace.shouldPresentSaveFailureAlert = false
+        let autosaveFailed = !workspace.save(prompting: false)
+        check("repeated background autosave failure does not re-pop alert",
+              autosaveFailed && workspace.saveFailure != nil && !workspace.shouldPresentSaveFailureAlert)
+
         let linkHandled = workspace.openLink(URL(string: "Projects/Plan.md")!)
         check("openLink handles link but aborts switch on save failure", linkHandled && workspace.selectedFile == ideas && workspace.document.text == editedText)
         let renameFailed = workspace.rename(ideas, to: "Thoughts") == nil
         check("rename aborts when save fails", renameFailed && workspace.selectedFile == ideas && workspace.document.text == editedText)
+
+        // 1-click emergency rescue copy
+        let rescuedTempURL = try! workspace.rescueToEmergencyFile(revealInFinder: false)
+        check("rescueToEmergencyFile writes exact UTF-8 Markdown",
+              fm.fileExists(atPath: rescuedTempURL.path) && (try? String(contentsOf: rescuedTempURL, encoding: .utf8)) == editedText)
+        try? fm.removeItem(at: rescuedTempURL)
+
+        // Rescue via external Save As unblocks navigation
+        let externalRescue = outDir.appendingPathComponent("RescuedIdeas.md")
+        try? fm.removeItem(at: externalRescue)
+        workspace.document.text = editedText
+        try! workspace.rescueCurrentDocument(to: externalRescue, openExternalCopy: false)
+        check("rescueCurrentDocument writes external file and unblocks select",
+              (try? String(contentsOf: externalRescue, encoding: .utf8)) == editedText && workspace.saveFailure == nil && workspace.select(welcome) && workspace.selectedFile == welcome)
+        try? fm.removeItem(at: externalRescue)
+
+        // saveBeforeClosing on immutable file rescues edits instead of dropping them
+        workspace.select(ideas)
+        let closingEdits = "# Closing Rescue\nMust survive app quit.\n"
+        workspace.document.text = closingEdits
+        workspace.saveBeforeClosing(revealEmergencyInFinder: false)
+        let recoveryFolder = fm.temporaryDirectory.appendingPathComponent(DocumentSaveRecovery.macRecoveryFolderName, isDirectory: true)
+        let recoveredFiles = (try? fm.contentsOfDirectory(at: recoveryFolder, includingPropertiesForKeys: nil)) ?? []
+        let matchedClosing = recoveredFiles.first { (try? String(contentsOf: $0, encoding: .utf8)) == closingEdits }
+        check("saveBeforeClosing rescues edits on read-only failure", matchedClosing != nil)
+        if let matchedClosing { try? fm.removeItem(at: matchedClosing) }
+
         try! fm.setAttributes([.immutable: false], ofItemAtPath: ideas.path)
-        workspace.errorMessage = nil
+        workspace.select(ideas)
+        workspace.document.text = editedText
         check("save succeeds once permissions are restored", workspace.save() && !workspace.hasUnsavedChanges)
         check("selecting next file succeeds after successful save", workspace.select(welcome) && workspace.selectedFile == welcome)
+
+        // NSDocument save error enrichment checks
+        let roError = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteVolumeReadOnlyError, userInfo: nil)
+        let enrichedRO = DocumentSaveRecovery.enrichedSaveError(roError, for: nil, failedURL: ideas, title: "Ideas.md", textProvider: { "test" }) as NSError
+        check("enrichedSaveError adds Save As and Save Rescue Copy",
+              (enrichedRO.localizedRecoveryOptions ?? []).prefix(2) == ["Save As…", "Save Rescue Copy"] && enrichedRO.recoveryAttempter is SaveRecoveryAttempter)
+        if let attempter = enrichedRO.recoveryAttempter as? SaveRecoveryAttempter {
+            check("SaveRecoveryAttempter implements sync and async recovery selectors",
+                  attempter.responds(to: #selector(SaveRecoveryAttempter.attemptRecovery(fromError:optionIndex:))) &&
+                  attempter.responds(to: #selector(SaveRecoveryAttempter.attemptRecovery(fromError:optionIndex:delegate:didRecoverSelector:contextInfo:))))
+        }
+        let cancelled = NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError, userInfo: nil)
+        let enrichedCancelled = DocumentSaveRecovery.enrichedSaveError(cancelled, for: nil, failedURL: ideas, title: "Ideas.md", textProvider: { "" }) as NSError
+        check("enrichedSaveError leaves NSUserCancelledError untouched", enrichedCancelled.recoveryAttempter == nil)
+        let readError = NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoPermissionError, userInfo: nil)
+        let enrichedRead = DocumentSaveRecovery.enrichedSaveError(readError, for: nil, failedURL: ideas, title: "Ideas.md", textProvider: { "" }) as NSError
+        check("enrichedSaveError leaves read errors untouched", enrichedRead.recoveryAttempter == nil)
 
         write("Added.md", "# Added elsewhere\n")
         wait(4) { workspace.files.contains { $0.lastPathComponent == "Added.md" } }
@@ -244,11 +295,46 @@ enum FolderRunner {
         // Wait for the recreated file to be rescanned into workspace.files
         wait(4) { workspace.files.contains(externallyRenamedURL) }
         check("recreated file appears in file list", workspace.files.contains(externallyRenamedURL))
+        check("recreatedFile is set after external removal with unsaved edits", workspace.recreatedFile == externallyRenamedURL)
 
-        // External removal without unsaved edits cleanly clears selection and transitions to another file
+        // Subsequent edits and normal save on the same file preserve recreatedFile
+        workspace.document.text = "# Preserved Edits\nContinued typing.\n"
+        check("subsequent save on recreated file succeeds", workspace.save())
+        check("recreatedFile persists across subsequent saves", workspace.recreatedFile == externallyRenamedURL)
+
+        // Dismissing the banner clears recreatedFile
+        workspace.dismissRecreatedFileBanner()
+        check("dismissRecreatedFileBanner clears recreatedFile", workspace.recreatedFile == nil)
+
+        // Switching files clears recreatedFile
+        workspace.document.text = "# Preserved Edits\nSecond recreation.\n"
         try! fm.removeItem(at: externallyRenamedURL)
-        wait(4) { workspace.selectedFile != externallyRenamedURL }
-        check("external removal without unsaved edits transitions selection", workspace.selectedFile != nil && workspace.selectedFile != externallyRenamedURL)
+        wait(4) { fm.fileExists(atPath: externallyRenamedURL.path) }
+        wait(4) { workspace.files.contains(externallyRenamedURL) }
+        check("recreatedFile is set on second recreation", workspace.recreatedFile == externallyRenamedURL)
+        workspace.select(welcome)
+        check("switching files clears recreatedFile", workspace.recreatedFile == nil)
+
+        // External rename with unsaved edits does not set recreatedFile
+        workspace.select(externallyRenamedURL)
+        wait { workspace.selectedFile == externallyRenamedURL }
+        workspace.document.text = "# Renamed with unsaved edits\n"
+        let renamedAgainURL = root.appendingPathComponent("RenamedAgain.md")
+        try! fm.moveItem(at: externallyRenamedURL, to: renamedAgainURL)
+        wait(4) { workspace.selectedFile == renamedAgainURL }
+        wait(4) { !workspace.hasUnsavedChanges }
+        check("external rename with unsaved edits does not set recreatedFile", workspace.recreatedFile == nil)
+
+        // External removal without unsaved edits clears recreatedFile and transitions selection
+        workspace.document.text = "# Recreated before clean delete\n"
+        try! fm.removeItem(at: renamedAgainURL)
+        wait(4) { fm.fileExists(atPath: renamedAgainURL.path) }
+        wait(4) { workspace.files.contains(renamedAgainURL) }
+        check("recreatedFile is set before clean external delete", workspace.recreatedFile == renamedAgainURL)
+        try! fm.removeItem(at: renamedAgainURL)
+        wait(4) { workspace.selectedFile != renamedAgainURL }
+        check("external removal without unsaved edits clears recreatedFile", workspace.recreatedFile == nil)
+        check("external removal without unsaved edits transitions selection", workspace.selectedFile != nil && workspace.selectedFile != renamedAgainURL)
 
         // Restore Added.md so subsequent sidebar test finds 3 top-level notes + Projects folder
         write("Added.md", "# Added elsewhere\n")
@@ -308,6 +394,39 @@ enum FolderRunner {
         snapshot(folderWindow, outDir.appendingPathComponent("folder-window.png"))
         print("Folder window snapshot: \(outDir.appendingPathComponent("folder-window.png").path)")
         folderWindow.orderOut(nil)
+
+        // MARK: RecreatedFileBanner inline presentation (non-modal)
+        let bannerBox = DocBox(SwashDocument(text: welcomeText))
+        let plainWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 500), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        plainWindow.contentView = NSHostingView(
+            rootView: ContentView(
+                document: Binding(get: { bannerBox.doc }, set: { bannerBox.doc = $0 }),
+                fileURL: welcome,
+                documentID: welcome
+            )
+        )
+        plainWindow.makeKeyAndOrderFront(nil)
+        pump(0.6)
+        let plainEditorHeight = findTextView(in: plainWindow.contentView!)?.enclosingScrollView?.frame.height ?? 0
+        plainWindow.orderOut(nil)
+
+        let bannerWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 500), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        bannerWindow.contentView = NSHostingView(
+            rootView: ContentView(
+                document: Binding(get: { bannerBox.doc }, set: { bannerBox.doc = $0 }),
+                fileURL: welcome,
+                documentID: welcome,
+                recreatedFileURL: welcome,
+                onDismissRecreatedFile: {}
+            )
+        )
+        bannerWindow.makeKeyAndOrderFront(nil)
+        pump(0.6)
+        let bannerEditorHeight = findTextView(in: bannerWindow.contentView!)?.enclosingScrollView?.frame.height ?? 0
+        check("RecreatedFileBanner mounts inline without a modal alert",
+              bannerWindow.attachedSheet == nil && NSApp.modalWindow == nil && bannerEditorHeight > 0 && plainEditorHeight > bannerEditorHeight,
+              "plain=\(plainEditorHeight) banner=\(bannerEditorHeight)")
+        bannerWindow.orderOut(nil)
 
         try? fm.removeItem(at: root)
         print(failures == 0 ? "FOLDER: all checks passed" : "FOLDER: \(failures) failure(s)")

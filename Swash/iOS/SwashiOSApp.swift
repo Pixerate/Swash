@@ -23,16 +23,20 @@ struct SwashApp: App {
             FormatMenuCommands()
             ViewModeCommands()
             WritingModeCommands()
+            IOSWritingPartnerCommands()
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
+                DocumentOpener.cancelPendingBackgroundSave()
                 // Notes saved by the share extension open when Swash comes to the front
                 if let note = DocumentOpener.importInbox() {
                     DocumentOpener.open(note)
                 }
-            case .inactive, .background:
+            case .inactive:
                 DocumentOpener.saveOpenDocumentsOnBackground()
+            case .background:
+                DocumentOpener.saveOpenDocumentsOnBackground(immediately: true)
             @unknown default:
                 break
             }
@@ -57,6 +61,13 @@ final class SwashAppDelegate: NSObject, UIApplicationDelegate {
         UserDefaults.standard.register(defaults: [
             AppSettings.showEmptyLineInsertAffordance: true
         ])
+        PixerateAccess.shared.onEntitlementsChange = { isSubscribed, hasLoadedEntitlements in
+            WritingPartnerProBridge.shared.isSubscribed = isSubscribed
+            WritingPartnerProBridge.shared.hasLoadedEntitlements = hasLoadedEntitlements
+        }
+        WritingPartnerProBridge.shared.isSubscribed = PixerateAccess.shared.isSubscribed
+        WritingPartnerProBridge.shared.hasLoadedEntitlements = PixerateAccess.shared.hasLoadedEntitlements
+        WritingPartnerProBridge.shared.makePaywallSheet = { AnyView(SwashProPaywallSheet()) }
         PixerateAccess.startAtLaunch()
         // Levels stored before #229 become Copyedit; the switches Settings no longer shows are cleared once
         WritingPartnerDefaults.adoptLearnedDefaults()
@@ -67,6 +78,11 @@ final class SwashAppDelegate: NSObject, UIApplicationDelegate {
         // The writing partner's pause tier: Pixerate with Swash Pro, else Apple Intelligence (#109)
         WritingBandleaderFactory.installPixerateBandleader()
         WritingBandleaderFactory.installOnDeviceBandleader()
+        WritingBandleaderFactory.presentPaywall = { onUnlocked in
+            MainActor.assumeIsolated {
+                SwashProPaywallPresenter.present(onUnlocked: onUnlocked)
+            }
+        }
         return true
     }
 

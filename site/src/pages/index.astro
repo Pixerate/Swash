@@ -145,8 +145,10 @@ const showcase = [
         }
         <li class="flex flex-col justify-center bg-surface p-6">
           <p class="text-sm leading-relaxed text-muted">
-            The partner is on from the start with the rules that run on your Mac. Pause it for a document with{' '}
-            <strong class="font-semibold text-ink">⌥⌘P</strong>, or choose Suggest, Off and individual rules in{' '}
+            Copyedit is on from the start and runs on your Mac. With Swash Pro, Ghostwrite also rewrites rough notes
+            when you pause. When it isn’t sure, it underlines instead: review with{' '}
+            <strong class="font-semibold text-ink">⌥⌘'</strong>. Pause it with{' '}
+            <strong class="font-semibold text-ink">⌥⌘P</strong>, or choose Off, Copyedit or Ghostwrite in{' '}
             <strong class="font-semibold text-ink">Settings › Writing</strong>.
           </p>
         </li>
@@ -273,7 +275,13 @@ const showcase = [
           Effects by <a class="text-ink underline decoration-line underline-offset-4" href="https://flair.pixerate.com">Flair</a>.
         </p>
       </div>
-      <p class="text-xs text-muted">© {new Date().getFullYear()} Pixerate Limited. All rights reserved.</p>
+      <div class="flex flex-col gap-3 text-xs text-muted sm:flex-row sm:items-center">
+        <p>© {new Date().getFullYear()} Pixerate Limited. All rights reserved.</p>
+        <div class="flex items-center gap-4 sm:ml-auto">
+          <a class="hover:text-ink underline decoration-line underline-offset-4" href="https://pixerate.com/privacy">Privacy</a>
+          <a class="hover:text-ink underline decoration-line underline-offset-4" href="https://pixerate.com/terms">Terms</a>
+        </div>
+      </div>
     </div>
   </footer>
 </Base>

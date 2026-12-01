@@ -51,6 +51,7 @@ final class IOSEditorController {
     private(set) var partnerPaused = false
     /// Called when the partner pauses or resumes itself (the undo reminder's Pause button).
     var onPartnerPauseChange: ((Bool) -> Void)?
+    var onRequestProPaywall: (() -> Void)?
 
     func setPartnerPaused(_ paused: Bool) {
         partnerPaused = paused
@@ -122,6 +123,9 @@ final class IOSEditorController {
                 guard let self, paused != self.partnerPaused else { return }
                 self.partnerPaused = paused
                 self.onPartnerPauseChange?(paused)
+            }
+            partner.onRequestProPaywall = { [weak self] in
+                self?.onRequestProPaywall?()
             }
         }
     }
@@ -554,7 +558,11 @@ class MarkdownEditingTextView: UITextView {
         indent.wantsPriorityOverSystemBehavior = true
         outdent.wantsPriorityOverSystemBehavior = true
         var commands = (super.keyCommands ?? []) + [indent, outdent]
-        if let partner = writingPartner, partner.hasActiveIntroduction || partner.hasActiveUndoReminder
+        if isShowingInsertPanel {
+            let escape = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(handleInsertPanelEscape))
+            escape.wantsPriorityOverSystemBehavior = true
+            commands.append(escape)
+        } else if let partner = writingPartner, partner.hasActiveIntroduction || partner.hasActiveUndoReminder
             || partner.hasActiveSuggestion || !partner.suggestions.isEmpty {
             let escape = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(dismissPartner))
             escape.wantsPriorityOverSystemBehavior = true
@@ -565,7 +573,23 @@ class MarkdownEditingTextView: UITextView {
             accept.discoverabilityTitle = "Accept Suggestion"
             commands.append(accept)
         }
-        return commands + findKeyCommands
+        return commands + findKeyCommands + insertKeyCommands
+    }
+
+    private var insertKeyCommands: [UIKeyCommand] {
+        guard isEditable, offersInsertPanel else { return [] }
+        let insert = UIKeyCommand(title: "Insert", action: #selector(handleInsertPanelKeyCommand), input: "/", modifierFlags: .command)
+        insert.wantsPriorityOverSystemBehavior = true
+        return [insert]
+    }
+
+    @objc func handleInsertPanelKeyCommand() {
+        guard isEditable, offersInsertPanel else { return }
+        toggleInsertPanel()
+    }
+
+    @objc func handleInsertPanelEscape() {
+        dismissInsertPanel(restoreFocus: true)
     }
 
     // MARK: Find and replace (#271)
@@ -770,7 +794,11 @@ class MarkdownEditingTextView: UITextView {
 
     @objc private func indentLine() {
         if acceptPartnerSuggestionAtCaret() { return }
-        if let edit = MarkdownEditingCommands.indent(text: markdownText, selection: markdownSelection) {
+        let text = markdownText
+        let currentFlavor = controller?.flavor ?? flavor
+        let document = cachedDocument(for: text, flavor: currentFlavor)
+        if let edit = MarkdownEditingCommands.indent(text: text, selection: markdownSelection, document: document) {
+            guard edit.text != text else { return }
             applyMarkdownEdit(edit, actionName: "Indent")
         } else {
             insertText("\t")
@@ -778,8 +806,40 @@ class MarkdownEditingTextView: UITextView {
     }
 
     @objc private func outdentLine() {
-        guard let edit = MarkdownEditingCommands.outdent(text: markdownText, selection: markdownSelection) else { return }
+        let text = markdownText
+        let currentFlavor = controller?.flavor ?? flavor
+        let document = cachedDocument(for: text, flavor: currentFlavor)
+        guard let edit = MarkdownEditingCommands.outdent(text: text, selection: markdownSelection, document: document),
+              edit.text != text else { return }
         applyMarkdownEdit(edit, actionName: "Outdent")
+    }
+
+    /// Indents the current list item line without falling back to Writing Partner suggestions or literal tabs.
+    @discardableResult
+    func indentListItem() -> Bool {
+        let text = markdownText
+        let currentFlavor = controller?.flavor ?? flavor
+        let document = cachedDocument(for: text, flavor: currentFlavor)
+        guard let edit = MarkdownEditingCommands.indent(text: text, selection: markdownSelection, document: document),
+              edit.text != text else {
+            return false
+        }
+        applyMarkdownEdit(edit, actionName: "Indent")
+        return true
+    }
+
+    /// Outdents the current list item line.
+    @discardableResult
+    func outdentListItem() -> Bool {
+        let text = markdownText
+        let currentFlavor = controller?.flavor ?? flavor
+        let document = cachedDocument(for: text, flavor: currentFlavor)
+        guard let edit = MarkdownEditingCommands.outdent(text: text, selection: markdownSelection, document: document),
+              edit.text != text else {
+            return false
+        }
+        applyMarkdownEdit(edit, actionName: "Outdent")
+        return true
     }
 
     // MARK: Edit menu
@@ -970,10 +1030,14 @@ class MarkdownEditingTextView: UITextView {
         if isShowingFormatPanel {
             inputView = nil
         } else {
+            let active = activeFormats
             inputView = FormatPanelInputView(
                 entries: FormatManifestLayout.formatPanelEntries,
-                activeFormats: activeFormats,
+                activeFormats: active,
+                listIndentation: listIndentationState,
                 apply: { [weak self] command in self?.invokeFormatCommand(command) },
+                indent: { [weak self] in _ = self?.indentListItem() },
+                outdent: { [weak self] in _ = self?.outdentListItem() },
                 close: { [weak self] in self?.toggleFormatPanel() })
         }
         formatPanelButton?.isSelected = isShowingFormatPanel
@@ -996,7 +1060,7 @@ class MarkdownEditingTextView: UITextView {
 
         inputView = InsertPanelInputView(
             onSelect: { [weak self] kind in
-                self?.handleInsertBlock(kind)
+                self?.handleInsertPanelSelection(kind)
             },
             onSelectCallout: { [weak self] alertType in
                 self?.handleInsertCallout(alertType)
@@ -1043,7 +1107,89 @@ class MarkdownEditingTextView: UITextView {
     /// Whether tapping Image from the Insert panel should attempt to present the system picker.
     /// Tests can set this to `false` to exercise the markdown-template fallback directly.
     var presentsImagePickerOnInsert = true
+    /// Whether tapping complex blocks (Table, Callout, Code Block) in the Insert panel presents
+    /// the interactive configuration wizard sheet/popover before inserting Markdown.
+    var presentsBlockWizardOnInsert = true
     private var activeImagePicker: IOSImagePickerCoordinator?
+    private(set) weak var activeBlockWizardController: UIViewController?
+
+    /// Routes an Insert panel tile tap either to its configuration wizard or to direct insertion.
+    func handleInsertPanelSelection(_ kind: BlockInsertKind) {
+        let location = targetedInsertLocation ?? markdownSelection.location
+        if presentsBlockWizardOnInsert,
+           let wizardKind = kind.wizardKind,
+           let presenter = nearestPresentingViewController() {
+            presentBlockWizard(for: wizardKind, at: location, from: presenter)
+            return
+        }
+        handleInsertBlock(kind)
+    }
+
+    /// Presents an interactive configuration sheet (compact) or popover (regular) for `kind`
+    /// before generating and inserting Markdown at `location`.
+    func presentBlockWizard(
+        for kind: BlockWizardKind,
+        at explicitLocation: Int? = nil,
+        from explicitPresenter: UIViewController? = nil
+    ) {
+        let location = explicitLocation ?? targetedInsertLocation ?? markdownSelection.location
+        dismissInsertPanel(restoreFocus: false)
+        activeBlockWizardController?.dismiss(animated: false)
+        activeBlockWizardController = nil
+
+        guard let presenter = explicitPresenter ?? nearestPresentingViewController() else {
+            return
+        }
+
+        let wizard = BlockConfigurationWizardView(
+            kind: kind,
+            onInsertTable: { [weak self] config in
+                self?.dismissBlockWizardAndRestoreFocus()
+                self?.handleInsertTable(config, at: location)
+            },
+            onInsertCallout: { [weak self] config in
+                self?.dismissBlockWizardAndRestoreFocus()
+                self?.handleInsertCallout(config, at: location)
+            },
+            onInsertCodeBlock: { [weak self] config in
+                self?.dismissBlockWizardAndRestoreFocus()
+                self?.handleInsertCodeBlock(config, at: location)
+            },
+            onCancel: { [weak self] in
+                self?.dismissBlockWizardAndRestoreFocus()
+            }
+        )
+
+        let host = UIHostingController(rootView: wizard)
+        if traitCollection.horizontalSizeClass == .regular, let caretEnd = selectedTextRange?.end {
+            host.modalPresentationStyle = .popover
+            host.preferredContentSize = CGSize(width: 360, height: kind == .table ? 460 : 420)
+            if let popover = host.popoverPresentationController {
+                popover.sourceView = self
+                popover.sourceRect = caretRect(for: caretEnd)
+                popover.permittedArrowDirections = [.up, .down]
+            }
+        } else {
+            host.modalPresentationStyle = .pageSheet
+            if let sheet = host.sheetPresentationController {
+                sheet.detents = [.medium(), .large()]
+                sheet.prefersGrabberVisible = true
+            }
+        }
+
+        activeBlockWizardController = host
+        presenter.present(host, animated: true)
+    }
+
+    private func dismissBlockWizardAndRestoreFocus() {
+        if let wizard = activeBlockWizardController {
+            wizard.dismiss(animated: true)
+            activeBlockWizardController = nil
+        }
+        if !isFirstResponder {
+            becomeFirstResponder()
+        }
+    }
 
     /// Handles block insertion selection from the Insert panel.
     func handleInsertBlock(_ kind: BlockInsertKind) {
@@ -1055,6 +1201,31 @@ class MarkdownEditingTextView: UITextView {
         dismissInsertPanel(restoreFocus: true)
         let edit = MarkdownEditingCommands.insertBlock(kind, text: markdownText, at: location)
         applyMarkdownEdit(edit, actionName: "Insert \(kind.title)")
+    }
+
+    /// Inserts a configured table at `explicitLocation` (or the current selection).
+    func handleInsertTable(_ config: TableConfiguration, at explicitLocation: Int? = nil) {
+        let location = explicitLocation ?? targetedInsertLocation ?? markdownSelection.location
+        dismissInsertPanel(restoreFocus: true)
+        let edit = MarkdownEditingCommands.insertConfiguredTable(config, text: markdownText, at: location)
+        applyMarkdownEdit(edit, actionName: "Insert Table")
+    }
+
+    /// Inserts a configured callout at `explicitLocation` (or the current selection).
+    func handleInsertCallout(_ config: CalloutConfiguration, at explicitLocation: Int? = nil) {
+        let location = explicitLocation ?? targetedInsertLocation ?? markdownSelection.location
+        dismissInsertPanel(restoreFocus: true)
+        let edit = MarkdownEditingCommands.insertConfiguredCallout(config, text: markdownText, at: location)
+        let actionName = config.alertType == .note ? "Insert Callout" : "Insert \(config.alertType.title) Callout"
+        applyMarkdownEdit(edit, actionName: actionName)
+    }
+
+    /// Inserts a configured fenced code block at `explicitLocation` (or the current selection).
+    func handleInsertCodeBlock(_ config: CodeBlockConfiguration, at explicitLocation: Int? = nil) {
+        let location = explicitLocation ?? targetedInsertLocation ?? markdownSelection.location
+        dismissInsertPanel(restoreFocus: true)
+        let edit = MarkdownEditingCommands.insertConfiguredCodeBlock(config, text: markdownText, at: location)
+        applyMarkdownEdit(edit, actionName: "Insert Code Block")
     }
 
     /// Inserts a callout block with an explicit GitHub alert type.
@@ -1249,6 +1420,14 @@ class MarkdownEditingTextView: UITextView {
         return cached.formatting.document
     }
 
+    /// List indentation state at `markdownSelection`.
+    var listIndentationState: ListIndentationState {
+        let text = markdownText
+        let currentFlavor = controller?.flavor ?? flavor
+        let document = cachedDocument(for: text, flavor: currentFlavor)
+        return ListIndentationState.evaluate(text: text, selection: markdownSelection, document: document)
+    }
+
     /// Formats currently active at `markdownSelection`.
     var activeFormats: Set<FormatCommand> {
         let text = markdownText
@@ -1286,10 +1465,10 @@ class MarkdownEditingTextView: UITextView {
         reloadInputViews()
     }
 
-    /// Records `command` as the most recently used format and forwards it to the controller.
+    /// Forwards `command` to the controller and records it as the most recently used format.
     func invokeFormatCommand(_ command: FormatCommand) {
-        recentFormats.record(command)
         controller?.onFormatCommand?(command)
+        recentFormats.record(command)
         refreshFormattingBarState()
     }
 
@@ -1317,47 +1496,67 @@ class MarkdownEditingTextView: UITextView {
         }
     }
 
-    /// Long-press menu for a list or heading button on the keyboard bar, with the active item checked.
+    /// Long-press menu for a manifest-variant or list button on the keyboard bar, with the active item checked.
     private func variantMenu(for command: FormatCommand, active: Set<FormatCommand>) -> UIMenu? {
+        let variantEntries = FormatManifestLayout.manifestVariantEntries(for: command)
+        if !variantEntries.isEmpty {
+            let title = command.definition?.label ?? ""
+            return UIMenu(title: title, children: variantEntries.map { action($0, active: active) })
+        }
         if command.isListFormat {
             let entries = FormatManifestLayout.formatPanelEntries.filter(\.command.isListFormat)
             guard !entries.isEmpty else { return nil }
             return UIMenu(title: "List", children: entries.map { action($0, active: active) })
         }
-        if command.isHeadingFormat {
-            let entries = FormatManifestLayout.formatPanelEntries.filter(\.command.isHeadingFormat)
-            guard !entries.isEmpty else { return nil }
-            return UIMenu(title: "Heading", children: entries.map { action($0, active: active) })
-        }
         return nil
     }
 
-    /// Updates the selected state and active list/heading icon of the recent format buttons and the open format panel.
+    /// Updates the selected state and active variant/list icon of the recent format buttons and the open format panel.
     func refreshFormattingBarState() {
         guard formattingBarEnabled == true else { return }
         let active = activeFormats
         applyActiveFormatsToBarButtons(active)
-        (inputView as? FormatPanelInputView)?.update(activeFormats: active)
+        if let panel = inputView as? FormatPanelInputView {
+            panel.update(activeFormats: active, listIndentation: listIndentationState)
+        }
     }
 
     private func applyActiveFormatsToBarButtons(_ active: Set<FormatCommand>) {
         let activeList = [FormatCommand.bulletList, .numberedList, .taskList].first { active.contains($0) }
-        let activeHeading = active.first { $0.isHeadingFormat }
         let hasExplicitActiveList = activeList.map { target in recentBarEntries.contains { $0.entry.command == target } } ?? false
-        let hasExplicitActiveHeading = activeHeading.map { target in recentBarEntries.contains { $0.entry.command == target } } ?? false
+
+        var activeVariantByManifestID: [String: FormatCommand] = [:]
+        var hasExplicitActiveVariantByManifestID: [String: Bool] = [:]
+        for (entry, _) in recentBarEntries {
+            guard !FormatManifestLayout.manifestVariantEntries(for: entry.command).isEmpty,
+                  let manifestID = entry.command.definition?.id else { continue }
+            if activeVariantByManifestID[manifestID] == nil,
+               let activeVariant = active.first(where: { $0.manifestInvocation?.id == manifestID }) {
+                activeVariantByManifestID[manifestID] = activeVariant
+                hasExplicitActiveVariantByManifestID[manifestID] = recentBarEntries.contains { $0.entry.command == activeVariant }
+            }
+        }
 
         var adaptedList = false
-        var adaptedHeading = false
+        var adaptedManifestIDs: Set<String> = []
         recentButtonsByCommand.removeAll(keepingCapacity: true)
 
         for (entry, button) in recentBarEntries {
+            let manifestID = FormatManifestLayout.manifestVariantEntries(for: entry.command).isEmpty
+                ? nil
+                : entry.command.definition?.id
+            let activeVariant = manifestID.flatMap { activeVariantByManifestID[$0] }
+
             var displayedCommand = entry.command
-            if entry.command.isListFormat, !hasExplicitActiveList, !adaptedList, let activeList {
+            if let manifestID,
+               let activeVariant,
+               hasExplicitActiveVariantByManifestID[manifestID] == false,
+               !adaptedManifestIDs.contains(manifestID) {
+                displayedCommand = activeVariant
+                adaptedManifestIDs.insert(manifestID)
+            } else if entry.command.isListFormat, !hasExplicitActiveList, !adaptedList, let activeList {
                 displayedCommand = activeList
                 adaptedList = true
-            } else if entry.command.isHeadingFormat, !hasExplicitActiveHeading, !adaptedHeading, let activeHeading {
-                displayedCommand = activeHeading
-                adaptedHeading = true
             }
 
             let id = ObjectIdentifier(button)
@@ -1376,14 +1575,19 @@ class MarkdownEditingTextView: UITextView {
                 button.configuration = configuration
             }
 
-            // Rebuild the long-press menu only when the active list type or heading level changes
-            if entry.command.isListFormat || entry.command.isHeadingFormat {
-                let menuState: FormatCommand? = entry.command.isListFormat ? activeList : activeHeading
+            // Rebuild the secondary long-press menu only when the active variant or list type changes
+            if manifestID != nil || entry.command.isListFormat {
+                let menuState: FormatCommand? = manifestID != nil ? activeVariant : activeList
                 if variantMenuStateByButton[id] != .some(menuState),
                    let menu = variantMenu(for: entry.command, active: active) {
                     button.menu = menu
+                    button.showsMenuAsPrimaryAction = false
                     variantMenuStateByButton[id] = .some(menuState)
                 }
+            } else {
+                button.menu = nil
+                button.showsMenuAsPrimaryAction = false
+                variantMenuStateByButton.removeValue(forKey: id)
             }
         }
     }
@@ -1485,7 +1689,13 @@ class MarkdownEditingTextView: UITextView {
     /// Types `string` from the keyboard bar as a keystroke would: the delegate is asked first, so
     /// structural editing, the "/" menu and the writing partner see it, and the change is an undo
     /// step. A plain `insertText` from code does neither, and wipes the undo history (GOTCHAS #68).
+    /// Opening brackets (`[` and `(`) automatically pair with their closing counterpart, placing
+    /// the caret inside or wrapping any active selection.
     func typeFromBar(_ string: String) {
+        if let closing = MarkdownCharacterBar.pairs[string] {
+            pairFromBar(open: string, close: closing)
+            return
+        }
         let range = selectedRange
         guard delegate?.textView?(self, shouldChangeTextIn: range, replacementText: string) ?? true else { return }
         // Edit Text restyles on the next turn of the run loop, which clears an undo step made
@@ -1495,6 +1705,25 @@ class MarkdownEditingTextView: UITextView {
             return
         }
         replaceUndoably(range, with: string, actionName: "Typing")
+    }
+
+    private func pairFromBar(open: String, close: String) {
+        if let styled = self as? StyledUITextView, let coordinator = styled.coordinator {
+            coordinator.pairSelection(open: open, close: close, in: styled, actionName: "Typing")
+            return
+        }
+        let range = selectedRange
+        let current = (text as NSString?) ?? ""
+        guard NSMaxRange(range) <= current.length else { return }
+        let selected = range.length > 0 ? current.substring(with: range) : ""
+        let replacement = open + selected + close
+        guard delegate?.textView?(self, shouldChangeTextIn: range, replacementText: replacement) ?? true else { return }
+        replaceUndoably(range, with: replacement, actionName: "Typing")
+        let openLength = (open as NSString).length
+        let length = ((text as NSString?) ?? "").length
+        let location = min(range.location + openLength, length)
+        selectedRange = NSRange(location: location, length: min(range.length, length - location))
+        scrollRangeToVisible(selectedRange)
     }
 
     /// Generates character buttons for the accessory bar (#191).
@@ -1604,6 +1833,25 @@ enum FormatManifestLayout {
             entry.command.isAvailableOnIOS && !menu.contains { $0.command == entry.command }
         }
         return menu + extra
+    }
+
+    /// All iOS-available variant entries for `command`'s manifest definition, or `[]` when the
+    /// command has fewer than two iOS-available variants.
+    static func manifestVariantEntries(for command: FormatCommand) -> [FormatMenuEntry] {
+        guard let definition = command.definition else { return [] }
+        let entries = definition.variants.compactMap { variant -> FormatMenuEntry? in
+            guard let variantCommand = FormatCommand(manifestID: definition.id, params: variant.params),
+                  variantCommand.isAvailableOnIOS else {
+                return nil
+            }
+            return FormatMenuEntry(
+                command: variantCommand,
+                label: variant.label,
+                group: definition.group,
+                shortcut: variant.shortcut
+            )
+        }
+        return entries.count >= 2 ? entries : []
     }
 
     /// The manifest entry for a single `FormatCommand`.
@@ -1752,6 +2000,12 @@ struct MarkdownCharacterEntry: Equatable {
 
 /// The Markdown characters that are awkward to reach on the iOS keyboard (#191).
 enum MarkdownCharacterBar {
+    /// Opening characters that automatically pair with a closing counterpart when tapped from the bar.
+    static let pairs: [String: String] = [
+        "[": "]",
+        "(": ")",
+    ]
+
     static let entries: [MarkdownCharacterEntry] = [
         MarkdownCharacterEntry("#", label: "Number sign", variants: ["##", "###"]),
         MarkdownCharacterEntry("*", label: "Asterisk", variants: ["**"]),

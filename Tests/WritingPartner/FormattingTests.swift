@@ -130,6 +130,31 @@ func runFormattingTests() {
     expectTidy("    indented  code\n", "    indented  code\n", rule: .formatSpacing)
     expectTidy("<div>\n\n\n\n</div>\n", "<div>\n\n\n\n</div>\n", rule: .formatSpacing)
 
+    // Punctuation spacing and doubled punctuation (#264)
+    expectTidy("word ,next\n", "word, next\n", rule: .formatSpacing)
+    expectTidy("word , next\n", "word, next\n", rule: .formatSpacing)
+    expectTidy("word . Next\n", "word. Next\n", rule: .formatSpacing)
+    expectTidy("end.Next\n", "end. Next\n", rule: .formatSpacing)
+    expectTidy("hello,world;one:two\n", "hello, world; one: two\n", rule: .formatSpacing)
+    expectTidy("why?Because!Now\n", "why? Because! Now\n", rule: .formatSpacing)
+    expectTidy("word,,\n", "word,\n", rule: .formatSpacing)
+    expectTidy("word..\n", "word.\n", rule: .formatSpacing)
+    expectTidy("word;;\n", "word;\n", rule: .formatSpacing)
+    expectTidy("word...\n", "word...\n", rule: .formatSpacing)
+    expectTidy("Wait!! What?!\n", "Wait!! What?!\n", rule: .formatSpacing)
+    expectTidy("Pi is 3.14 at 10:30, e.g. in file.txt or https://example.com and example.com.\n",
+               "Pi is 3.14 at 10:30, e.g. in file.txt or https://example.com and example.com.\n", rule: .formatSpacing)
+    expectTidy("`word ,next` and $a,b$ and [a ,b](https://example.com)\n",
+               "`word ,next` and $a,b$ and [a ,b](https://example.com)\n", rule: .formatSpacing)
+    expectTidy("| a ,b | end.Next |\n|---|---|\n| 1 | 2 |\n",
+               "| a ,b | end.Next |\n|---|---|\n| 1 | 2 |\n", rule: .formatSpacing)
+    expectTidy("---\ntitle: a:b\n---\n\nword ,next\n",
+               "---\ntitle: a:b\n---\n\nword, next\n", rule: .formatSpacing)
+    expectTidy("Bonjour ! Comment ça va ? Voici : un test ; merci.\n",
+               "Bonjour ! Comment ça va ? Voici : un test ; merci.\n", rule: .formatSpacing)
+    expectTidy("Bonjour , comment ça va .\n",
+               "Bonjour, comment ça va.\n", rule: .formatSpacing)
+
     // MARK: Span wrapping
     expectTidy("Say `hell`o now\n", "Say `hello` now\n", rule: .formatSpans)
     expectTidy("Say **hell**o now\n", "Say **hello** now\n", rule: .formatSpans)
@@ -224,6 +249,11 @@ func runFormattingTests() {
     expectTidy("Next steps\n", "Next steps\n", rule: .formatTitleLines)
     expectTidy("Use `code` here\n\n" + body, "Use `code` here\n\n" + body, rule: .formatTitleLines)
     expectTidy("Next steps\n\n" + body, "Next steps\n\n" + body, caret: 3, rule: .formatTitleLines)
+    // Short sentences between punctuated prose paragraphs are not promoted to headings (#263)
+    expectTidy("Intro text that opens the document and runs on.\n\nVery true\n\n" + body,
+               "Intro text that opens the document and runs on.\n\nVery true\n\n" + body, rule: .formatTitleLines)
+    expectTidy("Intro text that opens the document and runs on.\n\nI agree\n\n" + body,
+               "Intro text that opens the document and runs on.\n\nI agree\n\n" + body, rule: .formatTitleLines)
 
     // MARK: Edit layers (#229)
     do {
