@@ -588,16 +588,20 @@ struct IOSContentView: View {
     /// selection (a caret on the first fully visible line when there's none to act on).
     private func handleFormatCommand(_ command: FormatCommand) {
         guard editor.enterWriting(.command, focus: true) else { return }
-        RecentFormatCommands.shared.record(command)
         let selection = editor.isAttached ? editor.selection : NSRange(location: (document.text as NSString).length, length: 0)
         if command == .link {
             let current = FormatCommandEdits.activeLink(text: document.text, selection: selection, flavor: document.flavor)
             let clipboard = PlatformPasteboard.string.flatMap { URL(string: $0)?.scheme != nil ? $0 : nil }
             linkPrompt = LinkPrompt(url: current ?? clipboard ?? "", isEditing: current != nil, selection: selection)
+            RecentFormatCommands.shared.record(command)
             return
         }
-        guard let edit = FormatCommandEdits.edit(for: command, text: document.text, selection: selection, flavor: document.flavor) else { return }
+        guard let edit = FormatCommandEdits.edit(for: command, text: document.text, selection: selection, flavor: document.flavor) else {
+            RecentFormatCommands.shared.record(command)
+            return
+        }
         commit(edit, actionName: command.actionName)
+        RecentFormatCommands.shared.record(command)
     }
 
     private func applyLink(_ url: String?, selection: NSRange) {

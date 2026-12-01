@@ -165,7 +165,14 @@ private struct FolderBrowserView: View {
         if let file = workspace.selectedFile {
             // Not `.id(file)`: rebuilding ContentView also rebuilds its customizable toolbar,
             // and AppKit throws while removing the old items. `documentID` resets only the editor.
-            ContentView(document: $workspace.document, fileURL: file, documentID: file, hostedOutline: outline)
+            ContentView(
+                document: $workspace.document,
+                fileURL: file,
+                documentID: file,
+                hostedOutline: outline,
+                recreatedFileURL: workspace.recreatedFile == file ? file : nil,
+                onDismissRecreatedFile: { [weak workspace] in workspace?.dismissRecreatedFileBanner() }
+            )
                 .environment(\.noteLinkHandler, { [weak workspace] url in workspace?.openLink(url) ?? false })
                 .environment(\.textRevealRequest, workspace.revealRequest)
                 // Links opened through SwiftUI's `openURL`
