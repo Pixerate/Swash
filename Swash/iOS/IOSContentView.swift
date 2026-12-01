@@ -74,7 +74,9 @@ struct IOSContentView: View {
         return folder
     }
 
-    var body: some View {
+    /// The document with its title menu, sheets and alerts; split from `body` so the type checker
+    /// keeps up with the chain.
+    private var withDialogs: some View {
         documentLayout
         .toolbarTitleMenu {
             if let suggestion = titleSuggestion, canRenameToSuggestion {
@@ -154,6 +156,10 @@ struct IOSContentView: View {
             }
             Button("Cancel", role: .cancel) {}
         }
+    }
+
+    var body: some View {
+        withDialogs
         // The same closures on every pass: a new one each body re-ran the scene's commands,
         // and so DocumentGroup's content, in a loop that left the screen blank (GOTCHAS #116)
         .focusedSceneValue(\.formatCommandHandler, sceneActions.formatCommand)
