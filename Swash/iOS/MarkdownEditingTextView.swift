@@ -1648,7 +1648,13 @@ class MarkdownEditingTextView: UITextView {
     /// Types `string` from the keyboard bar as a keystroke would: the delegate is asked first, so
     /// structural editing, the "/" menu and the writing partner see it, and the change is an undo
     /// step. A plain `insertText` from code does neither, and wipes the undo history (GOTCHAS #68).
+    /// Opening brackets (`[` and `(`) automatically pair with their closing counterpart, placing
+    /// the caret inside or wrapping any active selection.
     func typeFromBar(_ string: String) {
+        if let closing = MarkdownCharacterBar.pairs[string] {
+            pairFromBar(open: string, close: closing)
+            return
+        }
         let range = selectedRange
         guard delegate?.textView?(self, shouldChangeTextIn: range, replacementText: string) ?? true else { return }
         // Edit Text restyles on the next turn of the run loop, which clears an undo step made
@@ -1658,6 +1664,25 @@ class MarkdownEditingTextView: UITextView {
             return
         }
         replaceUndoably(range, with: string, actionName: "Typing")
+    }
+
+    private func pairFromBar(open: String, close: String) {
+        if let styled = self as? StyledUITextView, let coordinator = styled.coordinator {
+            coordinator.pairSelection(open: open, close: close, in: styled, actionName: "Typing")
+            return
+        }
+        let range = selectedRange
+        let current = (text as NSString?) ?? ""
+        guard NSMaxRange(range) <= current.length else { return }
+        let selected = range.length > 0 ? current.substring(with: range) : ""
+        let replacement = open + selected + close
+        guard delegate?.textView?(self, shouldChangeTextIn: range, replacementText: replacement) ?? true else { return }
+        replaceUndoably(range, with: replacement, actionName: "Typing")
+        let openLength = (open as NSString).length
+        let length = ((text as NSString?) ?? "").length
+        let location = min(range.location + openLength, length)
+        selectedRange = NSRange(location: location, length: min(range.length, length - location))
+        scrollRangeToVisible(selectedRange)
     }
 
     /// Generates character buttons for the accessory bar (#191).
@@ -1934,6 +1959,12 @@ struct MarkdownCharacterEntry: Equatable {
 
 /// The Markdown characters that are awkward to reach on the iOS keyboard (#191).
 enum MarkdownCharacterBar {
+    /// Opening characters that automatically pair with a closing counterpart when tapped from the bar.
+    static let pairs: [String: String] = [
+        "[": "]",
+        "(": ")",
+    ]
+
     static let entries: [MarkdownCharacterEntry] = [
         MarkdownCharacterEntry("#", label: "Number sign", variants: ["##", "###"]),
         MarkdownCharacterEntry("*", label: "Asterisk", variants: ["**"]),

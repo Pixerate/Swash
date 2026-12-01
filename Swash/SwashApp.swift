@@ -30,6 +30,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         WritingBandleaderFactory.installPixerateBandleader()
         WritingBandleaderFactory.installOnDeviceBandleader()
+        WritingBandleaderFactory.presentPaywall = { onUnlocked in
+            MainActor.assumeIsolated {
+                SwashProPaywallPresenter.present(onUnlocked: onUnlocked)
+            }
+        }
         MarkdownTitleSuggestion.installMacDraftNameHook()
         DocumentSaveRecovery.installMacSaveErrorHook()
         AgentBridge.shared.startIfEnabled()

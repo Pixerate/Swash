@@ -176,6 +176,10 @@ extension WritingPartnerSession {
         chooseIntroductionMode(chosenMode, in: host(textView, coordinator))
     }
 
+    func requestGhostwriteFromIntroduction(in textView: NSTextView?, coordinator: SwashTextView.Coordinator?) {
+        requestGhostwriteFromIntroduction(in: host(textView, coordinator))
+    }
+
     @discardableResult
     func dismissIntroduction(in textView: NSTextView?) -> Bool {
         dismissIntroduction(in: host(textView))
