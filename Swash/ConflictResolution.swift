@@ -149,6 +149,39 @@ struct ConflictBanner: View {
     }
 }
 
+struct RecreatedFileBanner: View {
+    let fileName: String
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundColor(.orange)
+            Text("“\(fileName)” was deleted by another app and recreated to keep your unsaved changes.")
+                .font(.system(size: 12))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer()
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Dismiss")
+            .accessibilityLabel("Dismiss")
+            .accessibilityIdentifier("DismissRecreatedFileBannerButton")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color(NSColor.controlBackgroundColor))
+        .overlay(Rectangle().frame(height: 1).foregroundColor(Color(NSColor.separatorColor)), alignment: .bottom)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("RecreatedFileBanner")
+    }
+}
+
 /// Lists the current version and each conflicting one; the chosen version is kept.
 struct ConflictResolutionSheet: View {
     let url: URL
@@ -308,3 +341,9 @@ struct ConflictResolutionSheet: View {
 #Preview("Conflict Resolution Sheet") {
     ConflictResolutionSheet(url: URL(fileURLWithPath: "/tmp/Notes.md"), onKeep: { _ in }, onKeepBoth: {}, onCancel: {})
 }
+
+#if os(macOS)
+#Preview("Recreated File Banner") {
+    RecreatedFileBanner(fileName: "Notes.md", onDismiss: {})
+}
+#endif
