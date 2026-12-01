@@ -207,6 +207,9 @@ final class WritingPartnerSession {
         var triggerEnd: Int
         /// The mark this shows a candidate for (#128): settled, not dismissed, and never by typing past.
         var markID: Int? = nil
+        /// Optional highlight range when the underline sits on a different span than `edit.range`
+        /// (e.g., an unclosed opening quote/bracket while `edit.range` is at sentence end).
+        var highlightRange: NSRange? = nil
     }
 
     /// How far (UTF-16 units) the person can type past a suggestion before ignoring it counts as dismissing it.
@@ -253,7 +256,10 @@ final class WritingPartnerSession {
     private let sessionMemory: BandleaderSessionMemory = BandleaderSessionMemory()
     private var paragraphVoiceSettings: ParagraphVoiceSettings?
     private var pauseTask: Task<Void, Never>?
+    private var isWaitingForPauseDelay = false
+    private var localPauseTask: Task<Void, Never>?
     private var leadTask: Task<Void, Never>?
+    var properCapitalsNameTaggerForTesting: ProperCapitals.NameTagger?
     private var pendingFeedbackCount = 0
     private(set) var activeSuggestion: (suggestion: JazzTextSuggestion, paragraph: String, paragraphRange: NSRange)?
     private var lastKnownParagraphRange: NSRange?
@@ -309,7 +315,7 @@ final class WritingPartnerSession {
             && pendingPasteRanges.isEmpty
             && !isScheduled
             && !isTidyScheduled
-            && pauseTask == nil
+            && (pauseTask == nil || isWaitingForPauseDelay)
             && leadTask == nil
             && pendingFeedbackCount == 0
     }
@@ -323,12 +329,29 @@ final class WritingPartnerSession {
     // MARK: - First-Run Introduction, Undo Reminder & Per-Document Pause (#112)
 
     /// Chooses a level (Copyedit or Ghostwrite) from the first-run introduction and hides it.
+    /// Ghostwrite requires Swash Pro (#268); without Pro it is never written to `defaults` and
+    /// opens the paywall instead.
     func chooseIntroductionMode(_ chosenMode: WritingPartnerMode, in host: (any WritingPartnerHost)? = nil) {
+        if chosenMode == .ghostwrite, !WritingBandleaderFactory.isPixerateAvailable() {
+            requestGhostwriteFromIntroduction(in: host)
+            return
+        }
         WritingPartnerDefaults.setIntroShown(true, defaults)
         defaults.set(chosenMode.rawValue, forKey: WritingPartnerDefaults.mode)
         hideIntroduction(in: host)
         if chosenMode != .off {
             prewarmBandleaderIfNeeded(in: host)
+        }
+    }
+
+    /// Presents the Swash Pro paywall from the first-run introduction when Ghostwrite is chosen
+    /// without Pro, and enables Ghostwrite if Pro is unlocked (#268).
+    func requestGhostwriteFromIntroduction(in host: (any WritingPartnerHost)? = nil) {
+        hideIntroduction(in: host)
+        guard let presentPaywall = WritingBandleaderFactory.presentPaywall else { return }
+        presentPaywall { [weak self, weak host] in
+            guard let self, WritingBandleaderFactory.isPixerateAvailable() else { return }
+            self.chooseIntroductionMode(.ghostwrite, in: host)
         }
     }
 
@@ -491,6 +514,9 @@ final class WritingPartnerSession {
                 onChooseMode: { [weak self, weak host] chosenMode in
                     self?.chooseIntroductionMode(chosenMode, in: host)
                 },
+                onRequirePro: { [weak self, weak host] in
+                    self?.requestGhostwriteFromIntroduction(in: host)
+                },
                 onDismiss: { [weak self, weak host] in
                     self?.dismissIntroduction(in: host)
                 }
@@ -613,8 +639,8 @@ final class WritingPartnerSession {
 
         // Pause detection: record typing and back off while editing continues
         if isOn {
+            if host.partnerFlavor != .slack { scheduleLocalPauseCheck(in: host) }
             let rawText = host.partnerRawText
-            MainActor.assumeIsolated { WritingPartnerActiveVoice.shared.updateLanguage(for: rawText) }
             if let extracted = BandleaderContextExtractor.extract(from: rawText, caret: raw.location, flavor: host.partnerFlavor) {
                 lastKnownParagraphRange = extracted.range
                 lastKnownParagraphText = extracted.paragraph
@@ -625,9 +651,13 @@ final class WritingPartnerSession {
                     caret: raw.location,
                     enterEndedSentence: enterEndedLine ?? false
                 )
-                if hasPauseProvider || pauseDetector.isScheduled {
+                if hasPauseProvider || host.partnerFlavor != .slack || pauseDetector.isScheduled {
                     schedulePauseCheck(in: host)
                 }
+            } else {
+                let paraRange = PartnerMarks.paragraph(at: raw.location, in: rawText as NSString)
+                lastKnownParagraphRange = paraRange
+                lastKnownParagraphText = (rawText as NSString).substring(with: paraRange)
             }
         }
 
@@ -647,6 +677,19 @@ final class WritingPartnerSession {
     /// published and styled the change, and one at a time: while the partner's cursor is playing a
     /// fix, new boundaries wait for it.
     func didChange(in host: any WritingPartnerHost) {
+        if !marks.isEmpty && marks.contains(where: { $0.edit.rules.contains(.properCapitals) }) {
+            let rawText = host.partnerRawText
+            let docNS = rawText as NSString
+            let document = host.partnerDocument(for: rawText)
+            let beforeCount = marks.count
+            marks.removeAll { mark in
+                mark.edit.rules.contains(.properCapitals)
+                    && ProperCapitals.isRepeatedLowercase(word: mark.original, in: docNS, document: document)
+            }
+            if marks.count != beforeCount {
+                refreshMarks(in: host)
+            }
+        }
         if WritingPartnerDefaults.mode(defaults) != .off && !isPaused && !hasActiveIntroduction {
             let rawText = host.partnerRawText
             let rawSelection = host.partnerRawSelection
@@ -655,6 +698,7 @@ final class WritingPartnerSession {
                    let lastText = lastKnownParagraphText,
                    lastRange.location != current.range.location,
                    NSIntersectionRange(lastRange, current.range).length == 0 {
+                    if host.partnerFlavor != .slack { triggerImmediateLocalPause(at: lastRange.location, in: host) }
                     pauseDetector.noteLeftParagraph(oldParagraph: lastText, oldRange: lastRange)
                     triggerImmediatePause(in: host)
                 } else {
@@ -662,6 +706,15 @@ final class WritingPartnerSession {
                 }
                 lastKnownParagraphRange = current.range
                 lastKnownParagraphText = current.paragraph
+            } else {
+                let paraRange = PartnerMarks.paragraph(at: rawSelection.location, in: rawText as NSString)
+                if let lastRange = lastKnownParagraphRange,
+                   lastRange.location != paraRange.location,
+                   NSIntersectionRange(lastRange, paraRange).length == 0, host.partnerFlavor != .slack {
+                    triggerImmediateLocalPause(at: lastRange.location, in: host)
+                }
+                lastKnownParagraphRange = paraRange
+                lastKnownParagraphText = (rawText as NSString).substring(with: paraRange)
             }
         }
         guard !pendingBoundaries.isEmpty, !isScheduled, fixInFlight == nil else {
@@ -901,11 +954,15 @@ final class WritingPartnerSession {
 
     /// Marks `edits` (fixes the partner isn't sure of) instead of making or offering them.
     private func addMarks(_ edits: [PartnerEdit], in host: any WritingPartnerHost) {
-        let text = host.partnerRawText as NSString
         let new = edits.map { edit -> PartnerUncertainMark in
             defer { nextMarkID += 1 }
             return PartnerUncertainMark(id: nextMarkID, edit: edit, candidates: [edit.replacement] + edit.alternatives)
         }
+        addUncertainMarks(new, in: host)
+    }
+
+    private func addUncertainMarks(_ new: [PartnerUncertainMark], in host: any WritingPartnerHost) {
+        let text = host.partnerRawText as NSString
         let before = marks.count
         marks = PartnerMarks.adding(new, to: marks, kept: keptMarks, in: text)
         refreshMarks(in: host)
@@ -920,7 +977,7 @@ final class WritingPartnerSession {
                            in host: any WritingPartnerHost) {
         let (moved, edited) = PartnerMarks.moved(marks, through: range, replacement: replacement)
         marks = moved
-        if byPerson { for mark in edited { keptMarks.insert(PartnerMarks.key(mark.original)) } }
+        if byPerson { for mark in edited { keptMarks.insert(PartnerMarks.key(for: mark)) } }
         if let active = activeMarkID, edited.contains(where: { $0.id == active }) {
             activeMarkID = nil
             suggestions.removeAll { $0.markID == active }
@@ -930,7 +987,8 @@ final class WritingPartnerSession {
             guard let id = suggestion.markID else { return suggestion }
             guard let mark = marks.first(where: { $0.id == id }) else { return nil }
             var moved = suggestion
-            moved.edit.range = mark.range
+            moved.edit.range = mark.edit.range
+            moved.highlightRange = mark.markRange
             moved.triggerEnd = NSMaxRange(mark.range)
             return moved
         }
@@ -967,7 +1025,7 @@ final class WritingPartnerSession {
         let mark = marks[index]
         activeMarkID = mark.id
         activeCandidate = min(candidate, mark.candidates.count - 1)
-        suggestions.append(Suggestion(edit: mark.edit(choosing: activeCandidate), triggerEnd: NSMaxRange(mark.range), markID: mark.id))
+        suggestions.append(Suggestion(edit: mark.edit(choosing: activeCandidate), triggerEnd: NSMaxRange(mark.range), markID: mark.id, highlightRange: mark.markRange))
         suggestions.sort { $0.edit.range.location < $1.edit.range.location }
         if moveCaret {
             isMovingCaretToMark = true
@@ -1030,7 +1088,7 @@ final class WritingPartnerSession {
         guard let mark = marks.first(where: { $0.id == id }) else { return }
         suggestions.removeAll { $0.markID == id }
         if !alreadyPenalized { penalize(mark.edit, in: host) }
-        keptMarks.insert(PartnerMarks.key(mark.original))
+        keptMarks.insert(PartnerMarks.key(for: mark))
         marks.removeAll { $0.id == id }
         let wasActive = activeMarkID == id
         if wasActive { activeMarkID = nil }
@@ -1078,7 +1136,7 @@ final class WritingPartnerSession {
     func refreshSuggestions(in host: any WritingPartnerHost) {
         let overlay = host.partnerCanvas
         let rects = suggestions.flatMap {
-            host.partnerRects(forRaw: $0.edit.range)
+            host.partnerRects(forRaw: $0.highlightRange ?? $0.edit.range)
         }
         overlay?.showSuggestions(rects)
     }
@@ -1093,7 +1151,7 @@ final class WritingPartnerSession {
     /// The suggestion drawn under `point` (text view coordinates), if any.
     func suggestion(at point: CGPoint, in host: any WritingPartnerHost) -> Suggestion? {
         suggestions.first { suggestion in
-            return host.partnerRects(forRaw: suggestion.edit.range).contains { $0.insetBy(dx: -2, dy: -2).contains(point) }
+            return host.partnerRects(forRaw: suggestion.highlightRange ?? suggestion.edit.range).contains { $0.insetBy(dx: -2, dy: -2).contains(point) }
         }
     }
 
@@ -1102,10 +1160,19 @@ final class WritingPartnerSession {
         guard !suggestions.isEmpty else { return [] }
         let selection = host.partnerRawSelection
         if selection.length > 0 {
-            return suggestions.filter { NSIntersectionRange(selection, $0.edit.range).length > 0 }
+            return suggestions.filter {
+                NSIntersectionRange(selection, $0.highlightRange ?? $0.edit.range).length > 0
+                    || NSIntersectionRange(selection, $0.edit.range).length > 0
+            }
         }
         let caret = selection.location
-        let onWord = suggestions.filter { caret >= $0.edit.range.location && caret <= NSMaxRange($0.edit.range) + 1 }
+        let onWord = suggestions.filter { suggestion in
+            if let highlight = suggestion.highlightRange,
+               caret >= highlight.location && caret <= NSMaxRange(highlight) + 1 {
+                return true
+            }
+            return caret >= suggestion.edit.range.location && caret <= NSMaxRange(suggestion.edit.range) + 1
+        }
         if !onWord.isEmpty { return onWord }
         return suggestions.filter { caret >= $0.edit.range.location && caret <= $0.triggerEnd }
     }
@@ -1380,7 +1447,10 @@ final class WritingPartnerSession {
     /// Stops the fix being played (undo, redo, the partner turned off); nothing partial is left.
     private func cancelFix() {
         pauseTask?.cancel()
+        isWaitingForPauseDelay = false
         pauseTask = nil
+        localPauseTask?.cancel()
+        localPauseTask = nil
         leadTask?.cancel()
         leadTask = nil
         guard fixInFlight != nil else { return }
@@ -1474,15 +1544,91 @@ final class WritingPartnerSession {
 
     // MARK: - Pause Scheduling & Bandleader Evaluation
 
-    private func schedulePauseCheck(in host: any WritingPartnerHost) {
-        pauseTask?.cancel()
+    private func scheduleLocalPauseCheck(in host: any WritingPartnerHost) {
+        localPauseTask?.cancel()
         let delay = pauseDetector.pauseDelay
-        pauseTask = Task { @MainActor [weak self, weak host] in
+        localPauseTask = Task { @MainActor [weak self, weak host] in
             do {
                 try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             } catch {
                 return
             }
+            guard let self, let host else { return }
+            self.localPauseTask = nil
+            self.evaluateUnmatchedMarks(at: host.partnerRawSelection.location, in: host)
+        }
+    }
+
+    private func triggerImmediateLocalPause(at location: Int, in host: any WritingPartnerHost) {
+        localPauseTask?.cancel()
+        localPauseTask = Task { @MainActor [weak self, weak host] in
+            guard let self, let host else { return }
+            self.localPauseTask = nil
+            self.evaluateUnmatchedMarks(at: location, in: host)
+        }
+    }
+
+    @MainActor
+    private func evaluateUnmatchedMarks(at location: Int, in host: any WritingPartnerHost) {
+        let mode = WritingPartnerDefaults.mode(defaults)
+        guard mode != .off, !isPaused, !hasActiveIntroduction, host.partnerFlavor != .slack else { return }
+        let flavor = host.partnerFlavor
+        let stats = WritingPartnerStats.load(defaults, voice: WritingPartnerVoice(flavor: flavor))
+        let isActive = WritingPartnerDefaults.isRuleEnabled(.unmatchedMarks, defaults) && stats.isActive(.unmatchedMarks)
+
+        let rawText = host.partnerRawText
+        let ns = rawText as NSString
+        let currentPara = PartnerMarks.paragraph(at: min(max(0, location), ns.length), in: ns)
+        var evaluatedParagraphs = [currentPara]
+        if currentPara.location >= 2 {
+            let prevLoc = currentPara.location - 2
+            let prevPara = PartnerMarks.paragraph(at: prevLoc, in: ns)
+            if prevPara.location != currentPara.location {
+                evaluatedParagraphs.append(prevPara)
+            }
+        }
+
+        // Reconcile existing unmatched-mark suggestions in the evaluated paragraphs
+        let removedIDs = Set(marks.compactMap { mark -> Int? in
+            guard mark.closingMark != nil,
+                  evaluatedParagraphs.contains(where: { NSIntersectionRange($0, mark.range).length > 0 || NSLocationInRange(mark.range.location, $0) }) else {
+                return nil
+            }
+            return mark.id
+        })
+        if !removedIDs.isEmpty {
+            marks.removeAll { removedIDs.contains($0.id) }
+            if let active = activeMarkID, removedIDs.contains(active) {
+                activeMarkID = nil
+                suggestions.removeAll { $0.markID == active }
+                refreshSuggestions(in: host)
+            }
+            refreshMarks(in: host)
+        }
+
+        guard isActive, WritingPartnerDefaults.suggestions(defaults) else { return }
+        let document = MarkdownDocument.parse(rawText)
+        let findings = UnmatchedMarks.findings(in: ns, document: document, flavor: flavor, paragraphRanges: evaluatedParagraphs)
+        guard !findings.isEmpty else { return }
+        let newMarks = findings.map { finding -> PartnerUncertainMark in
+            defer { nextMarkID += 1 }
+            return finding.toUncertainMark(id: nextMarkID)
+        }
+        addUncertainMarks(newMarks, in: host)
+    }
+
+    private func schedulePauseCheck(in host: any WritingPartnerHost) {
+        pauseTask?.cancel()
+        let delay = pauseDetector.pauseDelay
+        isWaitingForPauseDelay = true
+        pauseTask = Task { @MainActor [weak self, weak host] in
+            do {
+                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            } catch {
+                self?.isWaitingForPauseDelay = false
+                return
+            }
+            self?.isWaitingForPauseDelay = false
             guard let self, let host else { return }
             self.evaluatePause(in: host)
         }
@@ -1490,6 +1636,7 @@ final class WritingPartnerSession {
 
     private func triggerImmediatePause(in host: any WritingPartnerHost) {
         pauseTask?.cancel()
+        isWaitingForPauseDelay = false
         pauseTask = Task { @MainActor [weak self, weak host] in
             guard let self, let host else { return }
             self.evaluatePause(in: host)
@@ -1531,14 +1678,12 @@ final class WritingPartnerSession {
     @MainActor
     private func evaluatePause(in host: any WritingPartnerHost) {
         pauseTask = nil
+        isWaitingForPauseDelay = false
+        localPauseTask = nil
         guard WritingPartnerDefaults.mode(defaults) != .off, !isPaused, !hasActiveIntroduction else { return }
+        evaluateUnmatchedMarks(at: host.partnerRawSelection.location, in: host)
         let provider = WritingPartnerDefaults.provider(defaults)
         let override = testingBandleader ?? WritingBandleaderFactory.overrideBandleader
-        guard override != nil || provider != .none else {
-            _ = pauseDetector.checkPause()
-            evaluateShortSentences(in: host)
-            return
-        }
 
         guard let pause = pauseDetector.checkPause() else {
             evaluateShortSentences(in: host)
@@ -1548,6 +1693,12 @@ final class WritingPartnerSession {
         let detectedLanguage = GrammarLanguageSupport.detectLanguage(in: rawText)
         WritingPartnerActiveVoice.shared.documentLanguage = detectedLanguage
         guard let extracted = BandleaderContextExtractor.extract(from: rawText, caret: pause.caret, flavor: host.partnerFlavor) else {
+            evaluateShortSentences(in: host)
+            return
+        }
+
+        guard override != nil || provider != .none else {
+            applyLocalProperCapitalsPauseEdits(for: extracted.paragraph, paragraphRange: extracted.range, in: host)
             evaluateShortSentences(in: host)
             return
         }
@@ -1577,6 +1728,11 @@ final class WritingPartnerSession {
                 override: override,
                 existing: self.activeBandleader
             ) else {
+                self.applyLocalProperCapitalsPauseEdits(
+                    for: extracted.paragraph,
+                    paragraphRange: extracted.range,
+                    in: host
+                )
                 self.evaluateShortSentences(in: host)
                 return
             }
@@ -1703,6 +1859,41 @@ final class WritingPartnerSession {
     }
 
     @MainActor
+    private func applyLocalProperCapitalsPauseEdits(
+        for paragraph: String,
+        paragraphRange: NSRange,
+        in host: any WritingPartnerHost,
+        voiceSettings: ParagraphVoiceSettings? = nil,
+        excluding occupiedRanges: [NSRange] = []
+    ) {
+        let mode = WritingPartnerDefaults.mode(defaults)
+        guard mode != .off, !isPaused, !hasActiveIntroduction else { return }
+        guard WritingPartnerDefaults.suggestions(defaults) else { return }
+        let flavor = host.partnerFlavor
+        let stats = WritingPartnerStats.load(defaults, voice: WritingPartnerVoice(flavor: flavor))
+        let isActive: (PunctuationRule) -> Bool = { [defaults = self.defaults] rule in
+            WritingPartnerDefaults.isRuleEnabled(rule, defaults) && stats.isActive(rule)
+        }
+        let edits = ProperCapitals.pauseEdits(
+            paragraph: paragraph,
+            paragraphRange: paragraphRange,
+            documentText: host.partnerRawText,
+            caret: host.partnerRawSelection.location,
+            flavor: flavor,
+            mode: mode,
+            voiceSettings: voiceSettings,
+            memory: sessionMemory,
+            isActive: isActive,
+            nameTagger: properCapitalsNameTaggerForTesting ?? ProperCapitals.defaultNameTagger
+        ).filter { edit in
+            occupiedRanges.allSatisfy { NSIntersectionRange($0, edit.range).length == 0 }
+        }
+        if !edits.isEmpty {
+            addMarks(edits, in: host)
+        }
+    }
+
+    @MainActor
     private func applyBandleaderResponse(
         _ response: JazzTextLeadResponse,
         for paragraph: String,
@@ -1713,15 +1904,21 @@ final class WritingPartnerSession {
         guard mode != .off, !isPaused, !hasActiveIntroduction else { return }
         let spellingOn = WritingPartnerDefaults.spelling(defaults)
         let rawText = host.partnerRawText
+        let flavor = host.partnerFlavor
+        let stats = WritingPartnerStats.load(defaults, voice: WritingPartnerVoice(flavor: flavor))
+        let isRuleActive: (PunctuationRule) -> Bool = { [defaults = self.defaults] rule in
+            WritingPartnerDefaults.isRuleEnabled(rule, defaults) && stats.isActive(rule)
+        }
 
         let plan = BandleaderSuggestionPlanner.plan(
             response: response,
             paragraph: paragraph,
             paragraphRange: paragraphRange,
             documentText: rawText,
-            flavor: host.partnerFlavor,
+            flavor: flavor,
             mode: mode,
             spellingEnabled: spellingOn,
+            isRuleActive: isRuleActive,
             memory: sessionMemory
         )
 
@@ -1739,11 +1936,6 @@ final class WritingPartnerSession {
         var grammarAutomatic: [PartnerEdit] = []
         var grammarOffered: [PartnerEdit] = []
         if !response.grammar.isEmpty {
-            let flavor = host.partnerFlavor
-            let stats = WritingPartnerStats.load(defaults, voice: WritingPartnerVoice(flavor: flavor))
-            let isActive: (PunctuationRule) -> Bool = { [defaults = self.defaults] rule in
-                WritingPartnerDefaults.isRuleEnabled(rule, defaults) && stats.isActive(rule)
-            }
             let grammar = GrammarVoice.pauseEdits(
                 from: response,
                 paragraph: paragraph,
@@ -1754,7 +1946,7 @@ final class WritingPartnerSession {
                 provider: WritingPartnerDefaults.provider(defaults),
                 mode: mode,
                 languageOverride: WritingPartnerActiveVoice.shared.documentLanguage,
-                isActive: isActive
+                isActive: isRuleActive
             )
             let planned = plan.automaticEdits.map(\.range) + plan.offeredEdits.map(\.range)
             let isFree = { (edit: PartnerEdit) in planned.allSatisfy { NSIntersectionRange($0, edit.range).length == 0 } }
@@ -1783,6 +1975,14 @@ final class WritingPartnerSession {
         if !offeredEdits.isEmpty, marking {
             addMarks(offeredEdits, in: host)
         }
+        let occupiedByPlan = (automaticEdits + offeredEdits).map(\.range)
+        applyLocalProperCapitalsPauseEdits(
+            for: paragraph,
+            paragraphRange: paragraphRange,
+            in: host,
+            voiceSettings: plan.voiceSettings,
+            excluding: occupiedByPlan
+        )
 
         // Apply high-confidence inline suggestions at once through the partner's cursor (#120).
         if !automaticEdits.isEmpty {

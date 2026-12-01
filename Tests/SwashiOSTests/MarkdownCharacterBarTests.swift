@@ -155,10 +155,81 @@ final class MarkdownCharacterBarTests: XCTestCase {
         let bracketButton = try? XCTUnwrap(buttons.first { $0.accessibilityLabel == "Left bracket" })
 
         bracketButton?.sendActions(for: .primaryActionTriggered)
-        XCTAssertEqual(textView.text, "[")
+        XCTAssertEqual(textView.text, "[]")
+        XCTAssertEqual(textView.selectedRange, NSRange(location: 1, length: 0))
 
         textView.undoManager?.undo()
         XCTAssertEqual(textView.text, "")
+    }
+
+    func testAutoPairingBracketsAndParenthesesAtCaret() throws {
+        let textView = MarkdownEditingTextView(usingTextLayoutManager: false)
+        textView.installFormattingBar(enabled: true)
+        let buttons = textView.makeCharacterButtons()
+
+        let leftBracket = try XCTUnwrap(buttons.first { $0.accessibilityLabel == "Left bracket" })
+        let leftParen = try XCTUnwrap(buttons.first { $0.accessibilityLabel == "Left parenthesis" })
+
+        leftBracket.sendActions(for: .primaryActionTriggered)
+        XCTAssertEqual(textView.text, "[]")
+        XCTAssertEqual(textView.selectedRange, NSRange(location: 1, length: 0))
+
+        textView.undoManager?.undo()
+        XCTAssertEqual(textView.text, "")
+
+        leftParen.sendActions(for: .primaryActionTriggered)
+        XCTAssertEqual(textView.text, "()")
+        XCTAssertEqual(textView.selectedRange, NSRange(location: 1, length: 0))
+
+        textView.undoManager?.undo()
+        XCTAssertEqual(textView.text, "")
+    }
+
+    func testAutoPairingBracketsAndParenthesesWrappingSelection() throws {
+        let textView = MarkdownEditingTextView(usingTextLayoutManager: false)
+        textView.installFormattingBar(enabled: true)
+        textView.text = "hello world"
+        textView.selectedRange = NSRange(location: 0, length: 5)
+
+        let buttons = textView.makeCharacterButtons()
+        let leftBracket = try XCTUnwrap(buttons.first { $0.accessibilityLabel == "Left bracket" })
+        let leftParen = try XCTUnwrap(buttons.first { $0.accessibilityLabel == "Left parenthesis" })
+
+        leftBracket.sendActions(for: .primaryActionTriggered)
+        XCTAssertEqual(textView.text, "[hello] world")
+        XCTAssertEqual(textView.selectedRange, NSRange(location: 1, length: 5))
+
+        textView.undoManager?.undo()
+        XCTAssertEqual(textView.text, "hello world")
+
+        textView.selectedRange = NSRange(location: 6, length: 5)
+        leftParen.sendActions(for: .primaryActionTriggered)
+        XCTAssertEqual(textView.text, "hello (world)")
+        XCTAssertEqual(textView.selectedRange, NSRange(location: 7, length: 5))
+
+        textView.undoManager?.undo()
+        XCTAssertEqual(textView.text, "hello world")
+    }
+
+    func testClosingBracketsAndVariantsDoNotPair() throws {
+        let textView = MarkdownEditingTextView(usingTextLayoutManager: false)
+        textView.installFormattingBar(enabled: true)
+        let buttons = textView.makeCharacterButtons()
+
+        let rightBracket = try XCTUnwrap(buttons.first { $0.accessibilityLabel == "Right bracket" })
+        let rightParen = try XCTUnwrap(buttons.first { $0.accessibilityLabel == "Right parenthesis" })
+        let leftBracket = try XCTUnwrap(buttons.first { $0.accessibilityLabel == "Left bracket" })
+
+        rightBracket.sendActions(for: .primaryActionTriggered)
+        rightParen.sendActions(for: .primaryActionTriggered)
+        XCTAssertEqual(textView.text, "])")
+
+        textView.text = ""
+        textView.selectedRange = NSRange(location: 0, length: 0)
+        let checkboxAction = try XCTUnwrap(leftBracket.menu?.children.first as? UIAction)
+        XCTAssertEqual(checkboxAction.title, "[ ]")
+        checkboxAction.performWithSender(nil, target: nil)
+        XCTAssertEqual(textView.text, "[ ]")
     }
 
     func testLongPressVariantInsertion() {
