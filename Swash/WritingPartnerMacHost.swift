@@ -19,6 +19,9 @@ final class MacWritingPartnerHost: WritingPartnerHost {
     weak var coordinator: SwashTextView.Coordinator?
     /// The text view's own autocorrect, saved while the partner has it off.
     private var savedAutocorrect: Bool?
+    /// The text view's spelling and grammar underlines (the person's Edit › Spelling and Grammar
+    /// choices), saved while the partner's own marks stand in for them (#315).
+    private var savedUnderlines: (spelling: Bool, grammar: Bool)?
 
     private init(textView: NSTextView, coordinator: SwashTextView.Coordinator) {
         self.textView = textView
@@ -90,6 +93,18 @@ final class MacWritingPartnerHost: WritingPartnerHost {
         } else if !suppressed, let saved = savedAutocorrect {
             textView.isAutomaticSpellingCorrectionEnabled = saved
             savedAutocorrect = nil
+        }
+        // With Suggestions on, the partner marks what it isn't sure of: the system's red and green
+        // underlines would be a second, sometimes contrary, set of hints for the same words (#315)
+        let hideUnderlines = suppressed && WritingPartnerDefaults.suggestions()
+        if hideUnderlines, savedUnderlines == nil {
+            savedUnderlines = (textView.isContinuousSpellCheckingEnabled, textView.isGrammarCheckingEnabled)
+            textView.isContinuousSpellCheckingEnabled = false
+            textView.isGrammarCheckingEnabled = false
+        } else if !hideUnderlines, let saved = savedUnderlines {
+            savedUnderlines = nil
+            textView.isContinuousSpellCheckingEnabled = saved.spelling
+            textView.isGrammarCheckingEnabled = saved.grammar
         }
     }
 
