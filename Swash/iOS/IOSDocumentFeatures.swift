@@ -830,7 +830,7 @@ struct DocumentShareBridge: UIViewControllerRepresentable {
         func configure(
             source: DocumentExporter.Source,
             model: IOSDocumentFeaturesModel,
-            onSaveErrorStateChange: ((Bool) -> Void)?
+            onSaveErrorStateChange: ((Bool) -> Void)? = nil
         ) {
             self.source = source
             self.model = model
