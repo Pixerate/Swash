@@ -224,6 +224,11 @@ func runFormattingTests() {
     expectTidy("Next steps\n", "Next steps\n", rule: .formatTitleLines)
     expectTidy("Use `code` here\n\n" + body, "Use `code` here\n\n" + body, rule: .formatTitleLines)
     expectTidy("Next steps\n\n" + body, "Next steps\n\n" + body, caret: 3, rule: .formatTitleLines)
+    // Short sentences between punctuated prose paragraphs are not promoted to headings (#263)
+    expectTidy("Intro text that opens the document and runs on.\n\nVery true\n\n" + body,
+               "Intro text that opens the document and runs on.\n\nVery true\n\n" + body, rule: .formatTitleLines)
+    expectTidy("Intro text that opens the document and runs on.\n\nI agree\n\n" + body,
+               "Intro text that opens the document and runs on.\n\nI agree\n\n" + body, rule: .formatTitleLines)
 
     // MARK: Edit layers (#229)
     do {

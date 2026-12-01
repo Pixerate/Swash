@@ -72,6 +72,9 @@ struct ContentView: View {
     /// What the document opens in; nil for the app's default (`DocumentActivityModel.openingActivity`).
     /// Previews and tests set it to show reading.
     var startingIn: DocumentActivity? = nil
+    /// Set by `FolderWorkspace` when an open file was deleted externally and recreated on disk.
+    var recreatedFileURL: URL? = nil
+    var onDismissRecreatedFile: (() -> Void)? = nil
     
     @State private var viewMode: ViewMode = .preview
     /// Matches the find bar can't show in Formatted (in tables and images), or that Replace All
@@ -416,6 +419,11 @@ struct ContentView: View {
         VStack(spacing: 0) {
             if conflictCount > 0 {
                 ConflictBanner(count: conflictCount) { showConflictSheet = true }
+            }
+            if let recreatedFileURL, !distractionFree {
+                RecreatedFileBanner(fileName: recreatedFileURL.lastPathComponent) {
+                    onDismissRecreatedFile?()
+                }
             }
             if let folderURL = unreadableFolderURL, !distractionFree {
                 folderAccessBanner(for: folderURL)
