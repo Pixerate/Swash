@@ -43,6 +43,48 @@ struct IOSWritingPartnerStyleSection: View {
     }
 }
 
+/// What a writing partner mode does, the first time it's chosen from the Writing menu (#314).
+struct IOSWritingPartnerModeIntroduction: View {
+    let mode: WritingPartnerMode
+    var onDone: () -> Void = {}
+    @AppStorage(WritingPartnerDefaults.style) private var style = WritingPartnerDefaults.defaultStyle
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Label(mode.title, systemImage: mode.symbolName)
+                    .font(.headline)
+                Text(mode.summary)
+                IOSWritingPartnerStylePreview(style: style, level: mode)
+                    .frame(height: 56)
+                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
+                    .accessibilityElement()
+                    .accessibilityLabel(WritingPartnerPreviewScript.script(for: mode).accessibilityLabel)
+                Text("Every fix is its own undo. Undo one and the partner learns to make it less often.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                if mode == .ghostwrite {
+                    Text(WritingPartnerPrivacy.footer("When you pause, the paragraph you just wrote goes to Pixerate to be rewritten. Code, math and tables are never sent."))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Button("Got It", action: onDone)
+                    .buttonStyle(.borderedProminent)
+                    .frame(maxWidth: .infinity)
+            }
+            .padding(20)
+        }
+    }
+}
+
+#Preview("Mode introduction - Copyedit") {
+    IOSWritingPartnerModeIntroduction(mode: .copyedit)
+}
+
+#Preview("Mode introduction - Ghostwrite") {
+    IOSWritingPartnerModeIntroduction(mode: .ghostwrite)
+}
+
 private struct IOSWritingPartnerStylePreview: UIViewRepresentable {
     let style: String
     let level: WritingPartnerMode

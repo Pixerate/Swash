@@ -67,7 +67,8 @@ struct IOSWritingPartnerSettings: View {
                 }
             }
 
-            IOSWritingPartnerStyleSection(level: effectiveMode)
+            // The style alone: the same sample whatever the mode, so it plays with the partner Off (#314)
+            IOSWritingPartnerStyleSection(level: .copyedit)
 
             Section {
                 LabeledContent("When you pause", value: pauseTier)

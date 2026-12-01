@@ -317,9 +317,9 @@ struct ContentView: View {
                     onShowPaywall: { showProPaywall = true }
                 )
             }
-            // Not in the default toolbar (docs/READING_AND_WRITING.md, principle 4): people add it
-            // via Customize Toolbar, and Edit › Writing Partner is always in the menu bar.
-            .defaultCustomization(.hidden)
+            // In the default toolbar: since #269 this is where the mode is switched (it used to be
+            // in Settings), with Edit › Writing Partner in the menu bar too. READING_AND_WRITING.md's
+            // principle 4 hides only the Formatted/Source switch.
 
             ToolbarItem(id: "share", placement: .primaryAction) {
                 ShareLink(
@@ -414,6 +414,7 @@ struct ContentView: View {
         return withSelectionTracking
         .focusedSceneValue(\.formatCommandHandler, isEditable ? actions.formatCommand : nil)
         .modifier(exportAndWritingCommands)
+        .modifier(WritingPartnerModeIntroductionModifier())
         .focusedSceneValue(\.documentCommandHandler, actions.documentCommand)
         .focusedSceneValue(\.insertImageAction, isEditable ? InsertImageAction { handleDocumentCommand(.insertImage) } : nil)
         .focusedSceneValue(\.documentFileURL, effectiveBaseURL)
@@ -2264,6 +2265,37 @@ struct WritingPartnerToolbarMenu: View {
         .help("Writing Partner: \(accessibilityValue)")
         .accessibilityLabel("Writing Partner")
         .accessibilityValue(accessibilityValue)
+    }
+}
+
+/// Introduces a writing partner mode the first time it's chosen, from the toolbar's switch or
+/// Edit › Writing Partner (#314): a popover from the top of the document, under the toolbar, so it
+/// appears whether or not the switch is in the toolbar (it isn't by default). Every window sees the
+/// change; only the key one shows it.
+private struct WritingPartnerModeIntroductionModifier: ViewModifier {
+    var proBridge: WritingPartnerProBridge = .shared
+    @AppStorage(WritingPartnerDefaults.mode) private var storedMode: WritingPartnerMode = .copyedit
+    @State private var introducing: WritingPartnerMode?
+    @Environment(\.controlActiveState) private var controlActiveState
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .topTrailing) {
+                Color.clear
+                    .frame(width: 1, height: 1)
+                    .padding(.trailing, 72)
+                    .popover(item: $introducing, arrowEdge: .top) { mode in
+                        WritingPartnerModeIntroduction(mode: mode) { introducing = nil }
+                    }
+                    .accessibilityHidden(true)
+            }
+            .onChange(of: storedMode) { _, mode in
+                guard controlActiveState == .key, mode.isOn,
+                      proBridge.effectiveMode(for: mode) == mode,
+                      !WritingPartnerDefaults.hasIntroduced(mode) else { return }
+                WritingPartnerDefaults.markIntroduced(mode)
+                introducing = mode
+            }
     }
 }
 

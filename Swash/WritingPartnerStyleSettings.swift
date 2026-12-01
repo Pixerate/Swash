@@ -3,8 +3,9 @@
 //  Swash
 //
 //  Settings › Writing: how the writing partner's fixes look (#100). The styles are Flair's text
-//  treatments, and the preview plays the chosen one on a sample sentence as the chosen level would
-//  (#229): nothing for Off, a misspelt word fixed for Copyedit, rough notes rewritten for Ghostwrite.
+//  treatments, and the preview plays the chosen one on a sample sentence. In Settings it always
+//  plays Copyedit's misspelt word, so a style can be seen and chosen with the partner Off (#314);
+//  the mode introduction plays each mode's own sample (rough notes rewritten for Ghostwrite).
 //
 
 #if os(macOS)
@@ -12,7 +13,7 @@ import AppKit
 import FlairEffects
 import SwiftUI
 
-/// The "Partner style" picker and its preview of `level`.
+/// The "Partner style" picker and its preview of `level` (Copyedit's sample, whatever the mode).
 struct WritingPartnerStyleSection: View {
     var level: WritingPartnerMode = .copyedit
     @AppStorage(WritingPartnerDefaults.style) private var style = WritingPartnerDefaults.defaultStyle
@@ -38,7 +39,7 @@ struct WritingPartnerStyleSection: View {
     }
 }
 
-private struct WritingPartnerStylePreview: NSViewRepresentable {
+struct WritingPartnerStylePreview: NSViewRepresentable {
     let style: String
     let level: WritingPartnerMode
 
@@ -48,6 +49,59 @@ private struct WritingPartnerStylePreview: NSViewRepresentable {
         view.style = style
         view.level = level
     }
+}
+
+/// What a writing partner mode does, the first time someone chooses it from the toolbar or the
+/// Edit menu (#314): a popover on the toolbar's mode switch, shown once per mode, that doesn't
+/// stop the writing.
+struct WritingPartnerModeIntroduction: View {
+    let mode: WritingPartnerMode
+    var onDone: () -> Void = {}
+    @AppStorage(WritingPartnerDefaults.style) private var style = WritingPartnerDefaults.defaultStyle
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(mode.title, systemImage: mode.symbolName)
+                .font(.headline)
+            Text(mode.summary)
+                .fixedSize(horizontal: false, vertical: true)
+            WritingPartnerStylePreview(style: style, level: mode)
+                .frame(height: 64)
+                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityLabel(WritingPartnerPreviewScript.script(for: mode).accessibilityLabel)
+            Text("Every fix is its own undo. Undo one with ⌘Z and the partner learns to make it less often.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if mode == .ghostwrite {
+                Text(WritingPartnerPrivacy.footer("When you pause, the paragraph you just wrote goes to Pixerate to be rewritten. Code, math and tables are never sent."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Button("Writing Settings…") {
+                    UserDefaults.standard.set("writing", forKey: WritingPartnerDefaults.settingsTabKey)
+                    openSettings()
+                    onDone()
+                }
+                Spacer()
+                Button("Got It", action: onDone)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(16)
+        .frame(width: 320)
+    }
+}
+
+#Preview("Mode introduction - Copyedit") {
+    WritingPartnerModeIntroduction(mode: .copyedit)
+}
+
+#Preview("Mode introduction - Ghostwrite") {
+    WritingPartnerModeIntroduction(mode: .ghostwrite)
 }
 
 #Preview("Partner style") {
