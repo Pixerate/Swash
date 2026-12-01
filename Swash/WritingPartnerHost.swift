@@ -66,7 +66,7 @@ protocol WritingPartnerCanvas: AnyObject {
     func attach(carets: AgentCaretStore, target: WritingPartnerTarget)
     /// Redraws the partner's cursor and the word it is typing.
     func renderPartner()
-    func showIntroduction(at rect: CGRect, onChooseMode: @escaping (WritingPartnerMode) -> Void, onDismiss: @escaping () -> Void)
+    func showIntroduction(at rect: CGRect, onChooseMode: @escaping (WritingPartnerMode) -> Void, onRequirePro: @escaping () -> Void, onDismiss: @escaping () -> Void)
     func hideIntroduction()
     func showUndoReminder(at rect: CGRect, text: String, onPause: @escaping () -> Void, onDismiss: @escaping () -> Void)
     func hideUndoReminder()

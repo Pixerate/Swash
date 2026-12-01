@@ -2324,8 +2324,382 @@ do {
     check(titleCaseResults.automatic.isEmpty && titleCaseResults.suggestions.isEmpty,
           "Title-cased 'Check Results' is excluded as a title")
 }
+// MARK: - Proper Capitals: Days, Months, Languages and Names (#266)
+do {
+    // Unambiguous days, months, languages/nationalities, plurals and possessives
+    expect("meet on monday ", "Meet on Monday ")
+    expect("on mondays we sync ", "On Mondays we sync ")
+    expect("monday's notes ", "Monday's notes ")
+    expect("monday's notes ", "Monday’s notes ", isActive: { $0 == .properCapitals || $0 == .curlyQuotes || $0 == .sentenceCase })
+    expect("in january and december ", "In January and December ")
+    expect("she speaks english, french and japanese ", "She speaks English, French and Japanese ")
+    expect("put some english on it ", "Put some english on it ")
+
+    // Ambiguous words: calendar/language/country vs common words
+    expect("see you in may ", "See you in May ")
+    expect("born on 15th of may ", "Born on 15th of May ")
+    expect("scheduled for may 2026 ", "Scheduled for May 2026 ")
+    expect("from april and may ", "From April and May ")
+    expect("between may and june ", "Between May and June ")
+    expect("logging in may fail ", "Logging in may fail ")
+    expect("we may go later ", "We may go later ")
+    expect("come what may ", "Come what may ")
+
+    expect("starting in march ", "Starting in March ")
+    expect("due march 15 ", "Due March 15 ")
+    expect("from february and march ", "From February and March ")
+    expect("a long march ", "A long march ")
+    expect("they march on ", "They march on ")
+    expect("we will march ", "We will march ")
+
+    expect("back in august ", "Back in August ")
+    expect("on august 12 ", "On August 12 ")
+    expect("an august gathering ", "An august gathering ")
+    expect("his august presence ", "His august presence ")
+
+    expect("they speak polish ", "They speak Polish ")
+    expect("written in polish ", "Written in Polish ")
+    expect("the polish language ", "The Polish language ")
+    expect("bought nail polish ", "Bought nail polish ")
+    expect("polish the table ", "Polish the table ")
+    expect("covered in polish ", "Covered in polish ")
+
+    expect("traveling in china ", "Traveling in China ")
+    expect("japan and china ", "Japan and China ")
+    expect("fine bone china ", "Fine bone china ")
+    expect("a china cup ", "A china cup ")
+    expect("pieces of china ", "Pieces of china ")
+
+    expect("speaks danish ", "Speaks Danish ")
+    expect("a cheese danish ", "A cheese danish ")
+    expect("speaks mandarin ", "Speaks Mandarin ")
+    expect("a mandarin orange ", "A mandarin orange ")
+
+    // Per-language rules & Simulator emptyTagger safety
+    expect("am montag im januar ist das wetter kalt ", "Am Montag im Januar ist das wetter kalt ", isActive: { $0 == .properCapitals || $0 == .sentenceCase })
+    expect("am 5. august treffen wir uns ", "Am 5. August treffen wir uns ", isActive: { $0 == .properCapitals || $0 == .sentenceCase })
+    expect("ik spreek nederlands en engels ", "Ik spreek Nederlands en Engels ")
+    expect("op maandag in januari ", "Op maandag in januari ")
+    expect("le lundi en janvier ", "Le lundi en janvier ")
+    expect("el lunes en enero ", "El lunes en enero ")
+    expect("see you in may ", "See you in May ", tagger: emptyTagger)
+    expect("logging in may fail ", "Logging in may fail ", tagger: emptyTagger)
+    expect("polish the table ", "Polish the table ", tagger: emptyTagger)
+
+    // Protected contexts: Slack, code, math, HTML, tables, front matter, link URLs, domains, repeated lowercase
+    expect("meet on monday ", "meet on monday ", flavor: .slack)
+    expect("use `monday` ", "Use `monday` ")
+    expect("math $monday$ ", "Math $monday$ ")
+    expect("see [monday](https://example.com/monday) ", "See [Monday](https://example.com/monday) ")
+    expect("visit monday.com ", "Visit monday.com ")
+    expect("see monday ", "monday was busy. See monday ", after: "monday was busy. ")
+    expect("write ", "---\ntitle: monday\n---\n\nWrite ", after: "---\ntitle: monday\n---\n\n")
+
+    // Pause-tier proper nouns via deterministic mock name-tagger
+    let mockTagger: ProperCapitals.NameTagger = { text in
+        let ns = text as NSString
+        var out: [(NSRange, NLTag?)] = []
+        for (word, tag) in [("paris", NLTag.placeName), ("google", NLTag.organizationName), ("sarah", NLTag.personalName), ("new york", NLTag.placeName), ("china", NLTag.placeName), ("apple", NLTag.organizationName)] {
+            var search = 0
+            while search < ns.length {
+                let r = ns.range(of: word, options: [], range: NSRange(location: search, length: ns.length - search))
+                if r.location == NSNotFound { break }
+                out.append((r, tag))
+                search = NSMaxRange(r)
+            }
+        }
+        return out
+    }
+
+    let docText = "I met sarah in paris and visited new york for google."
+    let pauseEdits = ProperCapitals.pauseEdits(
+        paragraph: docText,
+        paragraphRange: NSRange(location: 0, length: (docText as NSString).length),
+        documentText: docText,
+        caret: (docText as NSString).length,
+        flavor: .github,
+        mode: .copyedit,
+        nameTagger: mockTagger
+    )
+    check(pauseEdits.map(\.original) == ["sarah", "paris", "new york", "google"], "Pause tier detects lowercase proper nouns")
+    check(pauseEdits.map(\.replacement) == ["Sarah", "Paris", "New York", "Google"], "Pause tier title-cases proper nouns")
+    check(pauseEdits.allSatisfy { $0.rules == [.properCapitals] && ($0.confidence ?? 1) < GrammarVoice.autoConfidenceThreshold }, "Pause tier emits low-confidence .properCapitals marks")
+
+    // Repeated lowercase, domain tokens, and food/material homographs are skipped
+    let repeatedDoc = "google is fast. I use google every day. Also fine china and ate an apple."
+    let repeatedEdits = ProperCapitals.pauseEdits(
+        paragraph: repeatedDoc,
+        paragraphRange: NSRange(location: 0, length: (repeatedDoc as NSString).length),
+        documentText: repeatedDoc,
+        caret: (repeatedDoc as NSString).length,
+        flavor: .github,
+        mode: .copyedit,
+        nameTagger: mockTagger
+    )
+    check(repeatedEdits.isEmpty, "Pause tier skips repeated lowercase words and material/food homographs")
+
+    // Slack profile disables properCapitals pause edits
+    let slackEdits = ProperCapitals.pauseEdits(
+        paragraph: docText,
+        paragraphRange: NSRange(location: 0, length: (docText as NSString).length),
+        documentText: docText,
+        caret: (docText as NSString).length,
+        flavor: .slack,
+        mode: .copyedit,
+        nameTagger: mockTagger
+    )
+    check(slackEdits.isEmpty, "Pause tier skips Slack flavor")
+
+    // NLTagger smoke test on macOS
+    let nlText = "I flew to paris to meet sarah."
+    let nlEdits = ProperCapitals.pauseEdits(
+        paragraph: nlText,
+        paragraphRange: NSRange(location: 0, length: (nlText as NSString).length),
+        documentText: nlText,
+        caret: (nlText as NSString).length,
+        flavor: .github,
+        mode: .copyedit
+    )
+    check(nlEdits.contains { $0.original == "paris" && $0.replacement == "Paris" } || nlEdits.contains { $0.original == "sarah" && $0.replacement == "Sarah" }, "macOS NLTagger detects lowercase proper nouns")
+
+    // Learning from undo disables .properCapitals after two undos in a row
+    var learnedStats = WritingPartnerStats()
+    check(learnedStats.isActive(.properCapitals), "properCapitals starts active")
+    learnedStats.undone(.properCapitals)
+    learnedStats.undone(.properCapitals)
+    check(!learnedStats.isActive(.properCapitals), "Two undos disable properCapitals")
+}
+
+// MARK: - Swash Pro gating for Ghostwrite (#268)
+do {
+    check(WritingPartnerMode.off.effective(isSubscribed: false) == .off, "Off stays Off without Pro")
+    check(WritingPartnerMode.off.effective(isSubscribed: true) == .off, "Off stays Off with Pro")
+    check(WritingPartnerMode.copyedit.effective(isSubscribed: false) == .copyedit, "Copyedit stays Copyedit without Pro")
+    check(WritingPartnerMode.copyedit.effective(isSubscribed: true) == .copyedit, "Copyedit stays Copyedit with Pro")
+    check(WritingPartnerMode.ghostwrite.effective(isSubscribed: false) == .copyedit, "Ghostwrite acts as Copyedit without Pro")
+    check(WritingPartnerMode.ghostwrite.effective(isSubscribed: true) == .ghostwrite, "Ghostwrite stays Ghostwrite with Pro")
+    check(!WritingPartnerMode.copyedit.hasLapsedGhostwrite(isSubscribed: false), "Copyedit is not lapsed Ghostwrite")
+    check(WritingPartnerMode.ghostwrite.hasLapsedGhostwrite(isSubscribed: false), "Ghostwrite without Pro is lapsed")
+    check(!WritingPartnerMode.ghostwrite.hasLapsedGhostwrite(isSubscribed: true), "Ghostwrite with Pro is not lapsed")
+
+    let suiteName = "ghostwrite-pro-gating-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defaults.removePersistentDomain(forName: suiteName)
+    let savedIsPixerate = WritingBandleaderFactory.isPixerateAvailable
+    defer {
+        WritingBandleaderFactory.isPixerateAvailable = savedIsPixerate
+        defaults.removePersistentDomain(forName: suiteName)
+    }
+
+    defaults.set(WritingPartnerMode.ghostwrite.rawValue, forKey: WritingPartnerDefaults.mode)
+    WritingBandleaderFactory.isPixerateAvailable = { false }
+    check(WritingPartnerDefaults.mode(defaults) == .copyedit, "Stored Ghostwrite resolves to Copyedit while Pro is inactive")
+    check(WritingPartnerDefaults.storedMode(defaults) == .ghostwrite, "Stored Ghostwrite preference is preserved while Pro is inactive")
+    check(defaults.string(forKey: WritingPartnerDefaults.mode) == WritingPartnerMode.ghostwrite.rawValue, "UserDefaults string remains ghostwrite")
+    let migrated = WritingPartnerDefaults.migrateExistingInstall(defaults)
+    check(migrated == .ghostwrite && defaults.string(forKey: WritingPartnerDefaults.mode) == WritingPartnerMode.ghostwrite.rawValue,
+          "migrateExistingInstall preserves stored ghostwrite before entitlements load")
+
+    WritingBandleaderFactory.isPixerateAvailable = { true }
+    check(WritingPartnerDefaults.mode(defaults) == .ghostwrite, "Stored Ghostwrite returns as soon as Pro becomes active")
+}
+
+// Run-on sentences and comma splices on pause (#261)
+do {
+    // 1. JazzTextSuggestionKind.punctuation & lenient decoding in older/newer clients
+    check(JazzTextSuggestionKind.punctuation.rawValue == "punctuation", "JazzTextSuggestionKind.punctuation rawValue")
+    check(JazzTextSuggestionKind.punctuation.isInlineEdit, "punctuation suggestion kind is an inline edit")
+    check(!JazzTextSuggestionKind.punctuation.isSpellingKind, "punctuation suggestion kind is not a spelling kind")
+    check(JazzTextSuggestionKind.punctuation.title == "Fix punctuation", "punctuation suggestion kind title")
+
+    let lenientJSON = """
+    {
+      "genre": "prose",
+      "palette": [{ "voice": "punctuate", "strength": 1.0 }],
+      "suggestions": [
+        {
+          "kind": "future-unknown-kind",
+          "range": { "start": 0, "end": 4 },
+          "replacement": "test",
+          "why": "Unknown future kind"
+        },
+        {
+          "kind": "punctuation",
+          "range": { "start": 7, "end": 15 },
+          "replacement": "late. We",
+          "why": "Comma splice",
+          "confidence": 0.91
+        }
+      ],
+      "why": "Punctuation check"
+    }
+    """
+    let lenientDecoded = try JSONDecoder().decode(JazzTextLeadResponse.self, from: Data(lenientJSON.utf8))
+    check(lenientDecoded.suggestions.count == 1 && lenientDecoded.suggestions.first?.kind == .punctuation,
+          "JazzTextLeadResponse decodes suggestions leniently, skipping unknown kinds")
+
+    // 2. PunctuationRule.runOnSentences & learning from ⌘Z
+    check(PunctuationRule.runOnSentences.title == "Run-on sentences", "Rule title: Run-on sentences")
+    check(WritingPartnerStats.schemaRuleKey(for: .runOnSentences) == "run-on-sentences", "Schema key for runOnSentences")
+    let defaults = UserDefaults(suiteName: "swash-run-on-tests")!
+    defaults.removePersistentDomain(forName: "swash-run-on-tests")
+    check(WritingPartnerDefaults.isRuleEnabled(.runOnSentences, defaults), "Run-on sentences enabled by default")
+
+    var stats = WritingPartnerStats()
+    check(stats.isActive(.runOnSentences), "Run-on sentences starts active")
+    stats.undone(.runOnSentences)
+    check(stats.isActive(.runOnSentences), "Run-on sentences stays active after one undo")
+    stats.undone(.runOnSentences)
+    check(!stats.isActive(.runOnSentences), "Run-on sentences stops after two undos")
+
+    let voiceState = WritingPartnerStats().toVoiceState()
+    check(voiceState.rules["run-on-sentences"] != nil, "Voice state schema includes run-on-sentences")
+    defaults.removePersistentDomain(forName: "swash-run-on-tests")
+
+    // 3. OnDeviceWritingBandleader.instructions & OnDevicePunctuationCorrection
+    check(OnDeviceWritingBandleader.instructions.contains("run-on")
+          && OnDeviceWritingBandleader.instructions.contains("comma splice")
+          && OnDeviceWritingBandleader.instructions.contains("never the words"),
+          "OnDeviceWritingBandleader.instructions asks for run-on and comma-splice fixes without rewriting words")
+
+    let fusedPara = "We were thinking about where to go next very strange behaviour."
+    let splicePara = "It was late, we went home."
+    #if canImport(FoundationModels)
+    if #available(macOS 26.0, *) {
+        let onDevicePunct = OnDeviceLeadResponse(
+            genre: .prose,
+            palette: [OnDeviceVoice(voice: .punctuate, strength: 1.0, disabledRules: nil)],
+            punctuation: [
+                OnDevicePunctuationCorrection(
+                    original: "next very",
+                    replacement: "next. Very",
+                    confidence: 0.92,
+                    why: "Fused sentences"
+                ),
+                OnDevicePunctuationCorrection(
+                    original: "go next very strange",
+                    replacement: "go next, which is very strange",
+                    confidence: 0.95,
+                    why: "Word rewrite should be dropped"
+                )
+            ],
+            why: "Run-on check"
+        )
+        let converted = onDevicePunct.toJazzTextLeadResponse(paragraph: fusedPara)
+        check(converted.suggestions.count == 1 && converted.suggestions.first?.kind == .punctuation,
+              "OnDeviceLeadResponse converts valid punctuation correction and drops word rewrites")
+        check(converted.suggestions.first?.replacement == "next. Very",
+              "OnDeviceLeadResponse punctuation replacement preserved")
+    }
+    #endif
+
+    // 4. BandleaderSuggestionPlanner & stubbed OnDeviceWritingBandleader
+    let stubbedLeader = OnDeviceWritingBandleader(customGenerator: { req in
+        if req.paragraph == splicePara {
+            return JazzTextLeadResponse(
+                genre: .prose,
+                palette: [],
+                suggestions: [
+                    JazzTextSuggestion(kind: .punctuation, range: JazzTextRange(start: 7, end: 15),
+                                       replacement: "late. We", why: "Comma splice", confidence: 0.90)
+                ],
+                why: "Comma splice"
+            )
+        }
+        return nil
+    })
+    let stubbedResp = try await stubbedLeader.lead(request: JazzTextLeadRequest(paragraph: splicePara))!
+    let splicePlan = BandleaderSuggestionPlanner.plan(
+        response: stubbedResp,
+        paragraph: splicePara,
+        paragraphRange: NSRange(location: 0, length: (splicePara as NSString).length),
+        documentText: splicePara,
+        mode: .copyedit,
+        memory: BandleaderSessionMemory()
+    )
+    check(splicePlan.automaticEdits.count == 1 && splicePlan.automaticEdits.first?.rules == [.runOnSentences],
+          "High-confidence comma splice plays automatically with .runOnSentences rule")
+    check(splicePlan.automaticEdits.first?.replacement == "late. We", "Comma splice fix applied")
+
+    // Semicolon and coordinating conjunction fixes for comma splices are allowed; word rewrites are rejected
+    check(RunOnPunctuation.isValidPunctuationFix(original: "late, we", replacement: "late; we"),
+          "Semicolon fix for comma splice is allowed")
+    check(RunOnPunctuation.isValidPunctuationFix(original: "late, we", replacement: "late, so we"),
+          "Coordinating conjunction fix for comma splice is allowed")
+    check(!RunOnPunctuation.isValidPunctuationFix(original: "It was late, we went home.", replacement: "Because it was late, we went home."),
+          "Word rewrite is rejected by RunOnPunctuation guard")
+    check(!RunOnPunctuation.isValidPunctuationFix(original: "late, we", replacement: "late, We"),
+          "Capitalizing after a comma without sentence-ending punctuation is rejected")
+
+    // Confidence thresholds: below 0.85 offered, below 0.5 dropped
+    let thresholdResp = JazzTextLeadResponse(
+        genre: .prose,
+        palette: [],
+        suggestions: [
+            JazzTextSuggestion(kind: .punctuation, range: JazzTextRange(start: 7, end: 15),
+                               replacement: "late; we", why: "Uncertain splice", confidence: 0.70),
+            JazzTextSuggestion(kind: .punctuation, range: JazzTextRange(start: 16, end: 25),
+                               replacement: "went. Home", why: "Too low", confidence: 0.35)
+        ],
+        why: "Thresholds"
+    )
+    let thresholdPlan = BandleaderSuggestionPlanner.plan(
+        response: thresholdResp,
+        paragraph: splicePara,
+        paragraphRange: NSRange(location: 0, length: (splicePara as NSString).length),
+        documentText: splicePara,
+        mode: .copyedit,
+        memory: BandleaderSessionMemory()
+    )
+    check(thresholdPlan.automaticEdits.isEmpty && thresholdPlan.offeredEdits.count == 1
+          && thresholdPlan.offeredEdits.first?.replacement == "late; we",
+          "Below-threshold punctuation fix is offered as suggestion, and < 0.5 is dropped")
+
+    // Held back in poems, dialogue, quotations, Slack, and when rule is inactive
+    let poemPlan = BandleaderSuggestionPlanner.plan(
+        response: JazzTextLeadResponse(genre: .poem, palette: [], suggestions: thresholdResp.suggestions, why: "Verse"),
+        paragraph: splicePara,
+        paragraphRange: NSRange(location: 0, length: (splicePara as NSString).length),
+        documentText: splicePara,
+        mode: .copyedit,
+        memory: BandleaderSessionMemory()
+    )
+    check(poemPlan.automaticEdits.isEmpty && poemPlan.offeredEdits.isEmpty, "Run-on fixes held back in poems")
+
+    let quotePara = "\"It was late, we went home.\""
+    let quotePlan = BandleaderSuggestionPlanner.plan(
+        response: JazzTextLeadResponse(
+            genre: .prose,
+            palette: [],
+            suggestions: [
+                JazzTextSuggestion(kind: .punctuation, range: JazzTextRange(start: 8, end: 16),
+                                   replacement: "late. We", why: "Comma splice", confidence: 0.95)
+            ],
+            why: "Dialogue"
+        ),
+        paragraph: quotePara,
+        paragraphRange: NSRange(location: 0, length: (quotePara as NSString).length),
+        documentText: quotePara,
+        mode: .copyedit,
+        memory: BandleaderSessionMemory()
+    )
+    check(quotePlan.automaticEdits.isEmpty && quotePlan.offeredEdits.isEmpty, "Run-on fixes held back in dialogue/quotations")
+
+    let disabledRulePlan = BandleaderSuggestionPlanner.plan(
+        response: stubbedResp,
+        paragraph: splicePara,
+        paragraphRange: NSRange(location: 0, length: (splicePara as NSString).length),
+        documentText: splicePara,
+        mode: .copyedit,
+        isRuleActive: { $0 != .runOnSentences },
+        memory: BandleaderSessionMemory()
+    )
+    check(disabledRulePlan.automaticEdits.isEmpty && disabledRulePlan.offeredEdits.isEmpty,
+          "Run-on fixes stop when .runOnSentences is inactive (learned from ⌘Z)")
+}
 
 runFormattingTests()
+runUnmatchedMarksTests()
 
 print("\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
