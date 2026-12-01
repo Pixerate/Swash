@@ -93,6 +93,19 @@ final class SwashEditorController {
         guard let textView, textView.isEditable != isWriting else { return }
         textView.isEditable = isWriting
     }
+
+    /// Moves the document into writing for a command that edits (a format or insert command, from
+    /// the Format menu, a shortcut or the editor), and returns whether it can go ahead: false only
+    /// for a read-only document. With `focus`, the editor becomes first responder, keeping its
+    /// selection; with none to act on, the caret goes to the first fully visible line.
+    @MainActor @discardableResult
+    func enterWriting(_ trigger: WritingTrigger, focus: Bool) -> Bool {
+        if let activity, !activity.enterWriting(trigger) { return false }
+        guard focus, let textView else { return true }
+        if let window = textView.window, window.firstResponder !== textView { window.makeFirstResponder(textView) }
+        (textView as? SwashNSTextView)?.placeCaretInViewIfNeeded()
+        return true
+    }
     /// Called when the find bar's search has matches it can't show (inside tables and images in
     /// Formatted) or Replace All skipped some; nil when there's nothing to say (#271).
     var onFindHintChange: ((EditorFindHint?) -> Void)?
@@ -264,6 +277,9 @@ final class SwashEditorController {
         edits: [(range: NSRange, replacementLength: Int)] = [],
         actionName: String
     ) -> Bool {
+        // An edit is writing, even an agent's: the document enters writing, without focusing the
+        // editor (READING_AND_WRITING_PLAN.md, open question 4). Agents don't edit read-only documents.
+        MainActor.assumeIsolated { _ = enterWriting(.agentEdit, focus: false) }
         guard let textView = textView, let coordinator = coordinator, textView.window != nil else { return false }
         let userSelectionBefore = coordinator.rawRange(forStorage: textView.selectedRange(), in: textView)
         let oldRaw = coordinator.rawText(of: textView) as NSString
@@ -603,6 +619,93 @@ class SwashNSTextView: NSTextView {
             }
         }
     }
+    // MARK: Reading to writing (READING_AND_WRITING_PLAN.md section 1.2)
+
+    /// The document's reading or writing state, through the editor controller `ContentView` hands
+    /// over. Nil for an editor without one (tests, previews), which is always editable.
+    @MainActor var documentActivity: DocumentActivityModel? {
+        (delegate as? SwashTextView.Coordinator)?.parent.controller?.activity
+    }
+
+    /// Whether an edit can go ahead here: the editor is editable, or the document is being read
+    /// and can move into writing. False for a read-only document.
+    @MainActor var acceptsWritingTriggers: Bool {
+        isEditable || documentActivity?.canWrite == true
+    }
+
+    /// Moves the document into writing for `trigger`, before the edit it goes on to make, and
+    /// returns whether the edit can go ahead. When the trigger has no selection to act on (a key
+    /// or command after only scrolling), the caret goes to the start of the first fully visible
+    /// line, so nothing scrolls.
+    @MainActor @discardableResult
+    func enterWriting(_ trigger: WritingTrigger, placingCaret: Bool = true) -> Bool {
+        if isEditable { return true }
+        guard let activity = documentActivity, activity.enterWriting(trigger) else { return false }
+        // The controller makes its own text view editable; this one, should it be another
+        if !isEditable { isEditable = true }
+        if placingCaret { placeCaretInViewIfNeeded() }
+        return true
+    }
+
+    /// Puts an empty selection that isn't on a fully visible line at the start of the first fully
+    /// visible line. A selection the person made, or a caret already in view, is kept.
+    @MainActor func placeCaretInViewIfNeeded() {
+        guard selectedRange().length == 0, let layoutManager, let textContainer, let storage = textStorage,
+              storage.length > 0 else { return }
+        let visible = visibleRect
+        let originY = textContainerOrigin.y
+        func isFullyVisible(_ rect: NSRect) -> Bool {
+            rect.minY + originY >= visible.minY - 0.5 && rect.maxY + originY <= visible.maxY + 0.5
+        }
+        let location = selectedRange().location
+        let caretLine: NSRect
+        if location >= storage.length, !layoutManager.extraLineFragmentRect.isEmpty {
+            caretLine = layoutManager.extraLineFragmentRect
+        } else {
+            let glyph = layoutManager.glyphIndexForCharacter(at: min(location, storage.length - 1))
+            caretLine = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        }
+        if isFullyVisible(caretLine) { return }
+        let containerRect = visible.offsetBy(dx: -textContainerOrigin.x, dy: -originY)
+        let glyphs = layoutManager.glyphRange(forBoundingRect: containerRect, in: textContainer)
+        var target: Int?
+        layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { rect, _, _, lineGlyphs, stop in
+            if isFullyVisible(rect) {
+                target = layoutManager.characterIndexForGlyph(at: lineGlyphs.location)
+                stop.pointee = true
+            }
+        }
+        if let target { setSelectedRange(NSRange(location: target, length: 0)) }
+    }
+
+    /// Whether a key typed while reading edits, and so enters writing: printable characters,
+    /// Return, Tab and Delete. Arrows, Page Up/Down, Home/End, Escape and ⌘ or ⌃ shortcuts don't.
+    static func isEditingKey(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags.contains(.command) || flags.contains(.control) { return false }
+        switch event.keyCode {
+        case 36, 76, 48, 51, 117: return true  // Return, keypad Enter, Tab, Delete, Forward Delete
+        default: break
+        }
+        guard let scalar = event.characters?.unicodeScalars.first else { return false }
+        // Function keys (arrows, Page Up/Down, Home/End, F1…) and control characters (Escape)
+        if (0xF700...0xF8FF).contains(scalar.value) || scalar.value < 0x20 || scalar.value == 0x7F { return false }
+        return true
+    }
+
+    /// The link or attachment a click at `point` (view coordinates) lands on, which opens or
+    /// selects rather than placing a caret.
+    @MainActor func isLinkOrAttachment(at point: NSPoint) -> Bool {
+        guard let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 else { return false }
+        let containerPoint = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let glyph = layoutManager.glyphIndex(for: containerPoint, in: textContainer)
+        guard layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer).contains(containerPoint) else { return false }
+        let index = layoutManager.characterIndexForGlyph(at: glyph)
+        guard index < storage.length else { return false }
+        return storage.attribute(.link, at: index, effectiveRange: nil) != nil
+            || storage.attribute(.attachment, at: index, effectiveRange: nil) != nil
+    }
+
     /// Allows test harnesses to simulate an active system Writing Tools session.
     var writingToolsActiveOverride: Bool? = nil
 
@@ -820,6 +923,8 @@ class SwashNSTextView: NSTextView {
             return
         }
         if let marker = taskMarkerRange(at: point), let coordinator = delegate as? SwashTextView.Coordinator {
+            // Ticking a box edits the file: it enters writing, leaving the selection where it is
+            guard enterWriting(.checkbox, placingCaret: false) else { return }
             coordinator.toggleTask(markerRange: marker, in: self)
             return
         }
@@ -834,7 +939,18 @@ class SwashNSTextView: NSTextView {
             return
         }
         let imageLocation = event.clickCount == 1 ? imageAttachmentLocation(at: point) : nil
+        // While reading, a plain click that ends without a drag places a caret, so it enters
+        // writing. Drags, double and triple clicks, extending the selection, links and
+        // attachments select or open, and stay in reading.
+        let placesCaret = !isEditable && acceptsWritingTriggers && event.clickCount == 1
+            && event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty
+            && !isLinkOrAttachment(at: point)
         super.mouseDown(with: event)
+        if placesCaret, selectedRange().length == 0, enterWriting(.caret, placingCaret: false) {
+            // AppKit's own tracking loop has ended (mouse up); the caret goes where the click was
+            setSelectedRange(NSRange(location: characterIndexForInsertion(at: point), length: 0))
+            window?.makeFirstResponder(self)
+        }
         // A click on an image selects it, which shows the image bubble menu. Done after the
         // tracking loop so images can still be dragged.
         if let location = imageLocation, selectedRange().length == 0,
@@ -848,6 +964,8 @@ class SwashNSTextView: NSTextView {
     /// In Edit Text, pasted rich text (HTML / RTF) is converted to Markdown; Swash's own copies paste
     /// their raw Markdown. "Paste and Match Style" and the source modes paste plain text.
     override func paste(_ sender: Any?) {
+        // Pasting while reading enters writing first, so the paste isn't lost
+        guard enterWriting(.paste) else { return }
         if insertImages(from: NSPasteboard.general) { return }
         let coordinator = delegate as? SwashTextView.Coordinator
         if isStyled, let markdown = Self.markdownForPaste(from: NSPasteboard.general), let coordinator {
@@ -860,6 +978,7 @@ class SwashNSTextView: NSTextView {
     }
 
     override func pasteAsPlainText(_ sender: Any?) {
+        guard enterWriting(.paste) else { return }
         let coordinator = delegate as? SwashTextView.Coordinator
         coordinator?.writingPartner.isPasting = true
         defer { coordinator?.writingPartner.isPasting = false }
@@ -884,12 +1003,33 @@ class SwashNSTextView: NSTextView {
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         let operation = super.draggingEntered(sender)
-        return ImageInsertion.items(on: sender.draggingPasteboard) != nil ? .copy : operation
+        if ImageInsertion.items(on: sender.draggingPasteboard) != nil { return .copy }
+        return operation.isEmpty ? readingDropOperation(for: sender) : operation
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         let operation = super.draggingUpdated(sender)
-        return ImageInsertion.items(on: sender.draggingPasteboard) != nil ? .copy : operation
+        if ImageInsertion.items(on: sender.draggingPasteboard) != nil { return .copy }
+        return operation.isEmpty ? readingDropOperation(for: sender) : operation
+    }
+
+    /// While reading, NSTextView refuses drops. Text the editor could take is accepted, and the
+    /// drop itself enters writing (`prepareForDragOperation`); passing over the text doesn't.
+    private func readingDropOperation(for sender: NSDraggingInfo) -> NSDragOperation {
+        guard !isEditable, acceptsWritingTriggers,
+              sender.draggingPasteboard.canReadItem(withDataConformingToTypes: acceptableDragTypes.map(\.rawValue)) else { return [] }
+        let mask = sender.draggingSourceOperationMask
+        if sender.draggingSource as AnyObject? === self, mask.contains(.move) { return .move }
+        return mask.contains(.copy) ? .copy : mask.contains(.generic) ? .generic : []
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if !isEditable {
+            guard enterWriting(.drop, placingCaret: false) else { return false }
+            // Now editable: let NSTextView work out where the text goes, as it does while writing
+            _ = super.draggingUpdated(sender)
+        }
+        return super.prepareForDragOperation(sender)
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
@@ -1068,6 +1208,14 @@ class SwashNSTextView: NSTextView {
             guard let coordinator = delegate as? SwashTextView.Coordinator else { return false }
             return !coordinator.writingPartner.marks.isEmpty
         }
+        // NSTextView disables Paste while it isn't editable; pasting while reading enters writing
+        if !isEditable, item.action == #selector(paste(_:)) || item.action == #selector(pasteAsPlainText(_:)) {
+            guard acceptsWritingTriggers else { return false }
+            let pasteboard = NSPasteboard.general
+            return pasteboard.availableType(from: readablePasteboardTypes) != nil
+                || pasteboard.canReadObject(forClasses: [NSString.self, NSAttributedString.self], options: nil)
+                || ImageInsertion.items(on: pasteboard) != nil
+        }
         if item.action == #selector(nextMarkCandidate(_:)) {
             guard let coordinator = delegate as? SwashTextView.Coordinator,
                   let id = coordinator.writingPartner.activeMarkID else { return false }
@@ -1147,6 +1295,11 @@ class SwashNSTextView: NSTextView {
             if coordinator.writingPartner.dismissSuggestion(in: self, coordinator: coordinator) {
                 return
             }
+        }
+        // While reading, a key that edits enters writing and then goes on as typed; moving and
+        // shortcuts behave as in a read-only view
+        if !isEditable, Self.isEditingKey(event), acceptsWritingTriggers {
+            enterWriting(.typing)
         }
         super.keyDown(with: event)
     }

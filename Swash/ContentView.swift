@@ -69,6 +69,9 @@ struct ContentView: View {
     /// False for documents SwiftUI opened read-only (a locked file, a version being browsed).
     /// Agent tools then only read (#49).
     var isEditable: Bool = true
+    /// What the document opens in; nil for the app's default (`DocumentActivityModel.openingActivity`).
+    /// Previews and tests set it to show reading.
+    var startingIn: DocumentActivity? = nil
     /// Set by `FolderWorkspace` when an open file was deleted externally and recreated on disk.
     var recreatedFileURL: URL? = nil
     var onDismissRecreatedFile: (() -> Void)? = nil
@@ -92,7 +95,9 @@ struct ContentView: View {
     /// Whether the file shown is being read or written: a new model for each file a folder window
     /// shows, and for a document that becomes read-only (READING_AND_WRITING.md).
     @State private var activities = DocumentActivityStore()
-    private var activity: DocumentActivityModel { activities.model(for: documentID, canWrite: isEditable) }
+    private var activity: DocumentActivityModel {
+        activities.model(for: documentID, canWrite: isEditable, startingIn: startingIn)
+    }
     /// The document's agent tools, shared by MCP agents (`AgentToolsHookup`) and Pixie.
     @State private var agentSession = AgentDocumentSession()
     /// Whether the Pixie inspector is open (View › Show Pixie, ⌥⌘I).
@@ -1175,7 +1180,11 @@ struct ContentView: View {
     // MARK: - Keyboard & Format Menu Commands
     
     /// Handles shortcuts and Format menu items using the live editor selection (carets included).
+    /// Every format and insert command edits, so a document being read enters writing first, with
+    /// the editor focused and its selection kept (READING_AND_WRITING_PLAN.md section 1.2); a
+    /// read-only document ignores them.
     private func handleFormatCommand(_ command: FormatCommand) {
+        guard editor.enterWriting(.command, focus: true) else { return }
         if command == .tableOfContents {
             insertTableOfContents()
             return
@@ -1352,6 +1361,9 @@ struct ContentView: View {
     /// Switches the flavor (and optionally rewrites the text) as a single undoable step. The text edit
     /// goes through the live text view's undo; the flavor is restored by an action in the same group.
     private func changeFlavor(to newFlavor: MarkdownFlavor, convertedText: String?) {
+        // Rewriting the text is an edit: a document being read enters writing, or the read-only
+        // editor would refuse the rewrite. Keeping the raw text only changes how it's read.
+        if convertedText != nil, !editor.enterWriting(.command, focus: false) { return }
         let undoManager = editor.textView?.undoManager ?? window?.undoManager
         let actionName = convertedText == nil ? "Change Markdown Flavor" : "Convert to \(newFlavor.displayName)"
         undoManager?.beginUndoGrouping()
@@ -2215,6 +2227,13 @@ struct WritingPartnerToolbarMenu: View {
 #Preview("macOS Editor - Empty Document") {
     @Previewable @State var document = SwashSampleDocument.empty
     ContentView(document: $document)
+}
+
+/// A document being read: no caret or bubble menu. A click in the text, typing, pasting or a Format
+/// command moves it into writing (READING_AND_WRITING_PLAN.md section 1.2).
+#Preview("macOS Editor - Reading") {
+    @Previewable @State var document = SwashSampleDocument.standard
+    ContentView(document: $document, startingIn: .reading)
 }
 
 /// A locked file or a version being browsed: it stays in reading (`DocumentActivityModel.canWrite`).
