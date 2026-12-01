@@ -2698,8 +2698,85 @@ do {
           "Run-on fixes stop when .runOnSentences is inactive (learned from ⌘Z)")
 }
 
+// Punctuation spacing and doubled punctuation (#264, PunctuateVoice typing tier)
+expect("Word ,next ", "Word, next ")
+expect("Word , next ", "Word, next ")
+expect("Word . ", "Word. ")
+expect("Word ; next ", "Word; next ")
+expect("Word : next ", "Word: next ")
+expect("Word ? ", "Word? ")
+expect("Word ! ", "Word! ")
+expect("End.Next ", "End. Next ")
+expect("Hello,world ", "Hello, world ")
+expect("One;two ", "One; two ")
+expect("Note:see ", "Note: see ")
+expect("Why?Because ", "Why? Because ")
+expect("Stop!Now ", "Stop! Now ")
+expect("Word,, ", "Word, ")
+expect("Word.. ", "Word. ")
+expect("Word;; ", "Word; ")
+expect("Word,,next ", "Word, next ")
+expect("End..Next ", "End. Next ")
+// Ellipsis, !!, ?! left alone
+expect("Word... ", "Word... ")
+expect("Wait... ", "Wait... ")
+expect("Wait!! ", "Wait!! ")
+expect("What?! ", "What?! ")
+// Decimals, times, abbreviations, URLs, file names, domains left alone
+expect("Pi is 3.14 ", "Pi is 3.14 ")
+expect("At 10:30 ", "At 10:30 ")
+expect("Use e.g. this ", "Use e.g. this ")
+expect("Also i.e. that ", "Also i.e. that ", isActive: { $0 == .formatSpacing })
+expect("Visit https://example.com ", "Visit https://example.com ")
+expect("Check www.example.com ", "Check www.example.com ")
+expect("Open file.txt ", "Open file.txt ")
+expect("Edit Package.swift ", "Edit Package.swift ")
+expect("See example.com ", "See example.com ")
+expect("Open .gitignore ", "Open .gitignore ")
+expect("Hello :) ", "Hello :) ")
+expect("React :smile: ", "React :smile: ")
+// Non-prose and Slack left alone
+expect("`word ,next` ", "`word ,next` ")
+expect("$a,b$ ", "$a,b$ ")
+expect("[link ,here](https://example.com) ", "[link ,here](https://example.com) ")
+expect("word ,next ", "word ,next ", flavor: .slack)
+// French spacing before ?, !, :, ; stays; space before , and . is still removed
+expect("Bonjour ! Comment ça va ? ", "Bonjour ! Comment ça va ? ")
+expect("Oui : c'est vrai ; merci ! ", "Oui : c'est vrai ; merci ! ")
+expect("Bonjour , comment ça va . ", "Bonjour, comment ça va. ")
+
 runFormattingTests()
 runUnmatchedMarksTests()
+
+do {
+    let suiteName = "writing-partner-mode-pro-gating-\(UUID().uuidString)"
+    let suite = UserDefaults(suiteName: suiteName)!
+    defer { suite.removePersistentDomain(forName: suiteName) }
+
+    suite.set(WritingPartnerMode.ghostwrite.rawValue, forKey: WritingPartnerDefaults.mode)
+    check(WritingPartnerDefaults.effectiveMode(suite, hasPro: false) == .copyedit,
+          "Ghostwrite falls back to Copyedit when Swash Pro is unavailable")
+    check(WritingPartnerDefaults.storedMode(suite) == .ghostwrite,
+          "Fallback does not overwrite stored ghostwrite preference in UserDefaults")
+    check(WritingPartnerDefaults.effectiveMode(suite, hasPro: true) == .ghostwrite,
+          "Ghostwrite stays active when Swash Pro is available")
+
+    let freeBridge = WritingPartnerProBridge(isSubscribed: false, hasLoadedEntitlements: true)
+    suite.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+    var paywallOpened = 0
+    let switchedFree = freeBridge.selectMode(.ghostwrite, defaults: suite) { paywallOpened += 1 }
+    check(!switchedFree && paywallOpened == 1,
+          "Selecting Ghostwrite without Pro triggers paywall and returns false")
+    check(WritingPartnerDefaults.storedMode(suite) == .copyedit,
+          "Selecting Ghostwrite without Pro leaves stored mode unchanged")
+
+    let proBridge = WritingPartnerProBridge(isSubscribed: true, hasLoadedEntitlements: true)
+    let switchedPro = proBridge.selectMode(.ghostwrite, defaults: suite) { paywallOpened += 1 }
+    check(switchedPro && paywallOpened == 1,
+          "Selecting Ghostwrite with Pro succeeds without opening paywall")
+    check(WritingPartnerDefaults.storedMode(suite) == .ghostwrite,
+          "Selecting Ghostwrite with Pro writes ghostwrite to UserDefaults")
+}
 
 print("\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

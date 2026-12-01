@@ -22,6 +22,7 @@ struct SwashApp: App {
             // The iPadOS menu bar and hardware-keyboard shortcuts, as on the Mac
             FormatMenuCommands()
             WritingModeCommands()
+            IOSWritingPartnerCommands()
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -59,6 +60,13 @@ final class SwashAppDelegate: NSObject, UIApplicationDelegate {
         UserDefaults.standard.register(defaults: [
             AppSettings.showEmptyLineInsertAffordance: true
         ])
+        PixerateAccess.shared.onEntitlementsChange = { isSubscribed, hasLoadedEntitlements in
+            WritingPartnerProBridge.shared.isSubscribed = isSubscribed
+            WritingPartnerProBridge.shared.hasLoadedEntitlements = hasLoadedEntitlements
+        }
+        WritingPartnerProBridge.shared.isSubscribed = PixerateAccess.shared.isSubscribed
+        WritingPartnerProBridge.shared.hasLoadedEntitlements = PixerateAccess.shared.hasLoadedEntitlements
+        WritingPartnerProBridge.shared.makePaywallSheet = { AnyView(SwashProPaywallSheet()) }
         PixerateAccess.startAtLaunch()
         // Levels stored before #229 become Copyedit; the switches Settings no longer shows are cleared once
         WritingPartnerDefaults.adoptLearnedDefaults()

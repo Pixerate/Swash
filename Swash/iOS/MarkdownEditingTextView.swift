@@ -52,6 +52,7 @@ final class IOSEditorController {
     private(set) var partnerPaused = false
     /// Called when the partner pauses or resumes itself (the undo reminder's Pause button).
     var onPartnerPauseChange: ((Bool) -> Void)?
+    var onRequestProPaywall: (() -> Void)?
 
     func setPartnerPaused(_ paused: Bool) {
         partnerPaused = paused
@@ -100,6 +101,9 @@ final class IOSEditorController {
                 guard let self, paused != self.partnerPaused else { return }
                 self.partnerPaused = paused
                 self.onPartnerPauseChange?(paused)
+            }
+            partner.onRequestProPaywall = { [weak self] in
+                self?.onRequestProPaywall?()
             }
         }
     }

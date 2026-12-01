@@ -21,7 +21,7 @@ Ghostwrite requires **Swash Pro** (it synthesizes and rewrites prose in place vi
 Swash sends a writing-partner request to Pixerate only when **all** of these are true:
 
 - you have **Swash Pro** (bought in the App Store, shared through Family Sharing, or unlocked by signing in to an optional Pixerate account with Pixerate Pro or a complimentary grant);
-- the writing partner is on (Settings › Writing on the Mac, Settings › Writing Partner on iPhone and iPad);
+- the writing partner is on (**Edit › Writing Partner** on the Mac, or **Writing › Writing Partner** in the toolbar on iPhone and iPad); Ghostwrite requires **Swash Pro**;
 - you've paused after finishing a sentence or leaving a paragraph.
 
 **No Pixerate account is required.** In the App Store version of Swash, StoreKit's signed `AppTransaction` and subscription transaction JWS (`signedTransactionInfo`) are verified with Pixerate to mint an App Store customer session (`X-Pixerate-App-Store-Customer`) and assign the short Support ID shown in Settings › Account.
@@ -69,7 +69,7 @@ Pixie is in the Mac App Store version only (the direct download and builds from 
 
 ## Turning it off
 
-- **Settings › Writing › Writing partner › Off** stops the writing partner.
+- **Edit › Writing Partner › Off** (Mac) or **Writing › Writing Partner › Off** (iPhone and iPad) stops the writing partner.
 - Pixie sends nothing unless you open her panel and send her a message.
 - If you signed in to a Pixerate account, **Sign Out** in Settings › Account removes the account key from this device.
 

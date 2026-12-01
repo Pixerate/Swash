@@ -38,6 +38,8 @@ struct IOSContentView: View {
     @State private var conflictCount = 0
     @State private var showingConflictSheet = false
     @State private var conflictError: String?
+    @State private var saveFailure: SaveFailure?
+    @State private var showingSaveFailureAlert = false
     /// Where "Rename to …" moved the file, until DocumentGroup reports the new `fileURL` itself.
     @State private var renamedFileURL: URL?
     @State private var renameError: String?
@@ -115,6 +117,26 @@ struct IOSContentView: View {
         } message: {
             Text(conflictError ?? "")
         }
+        .alert(
+            "Couldn’t Save “\(saveFailure?.title ?? documentTitle)”",
+            isPresented: $showingSaveFailureAlert,
+            presenting: saveFailure
+        ) { failure in
+            Button("Save As…") {
+                saveAsFromFailure()
+            }
+            if !failure.isOutOfSpaceError {
+                Button(UIDevice.current.userInterfaceIdiom == .pad ? "Save to On My iPad" : "Save to On My iPhone") {
+                    rescueCopyFromFailure()
+                }
+            }
+            Button("Share…") {
+                DocumentSaveRecovery.presentShareFallback(text: document.text)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { failure in
+            Text("\(failure.errorDescription)\n\nYour edits haven’t been lost. Export with “Save As…” or save a local rescue copy.")
+        }
         .alert(linkPrompt?.isEditing == true ? "Edit Link" : "Add Link", isPresented: Binding(
             get: { linkPrompt != nil },
             set: { if !$0 { linkPrompt = nil } }
@@ -138,12 +160,14 @@ struct IOSContentView: View {
         .focusedSceneValue(\.distractionFreeToggle, DistractionFreeToggle(isOn: distractionFree,
                                                                            toggle: sceneActions.toggleDistractionFree))
         .focusedSceneValue(\.documentActivity, activity.activity)
+        .focusedSceneValue(\.showProPaywall, sceneActions.showProPaywall)
         .onChange(of: partnerPaused) { _, paused in
             editor.setPartnerPaused(paused)
         }
         .onAppear {
             editor.activity = activity
             editor.onPartnerPauseChange = { partnerPaused = $0 }
+            editor.onRequestProPaywall = { features.showingProPaywall = true }
             editor.onFindHintChange = { hint in
                 withAnimation(.easeInOut(duration: 0.2)) { findHint = hint }
             }
@@ -154,6 +178,7 @@ struct IOSContentView: View {
                     distractionFree.toggle()
                 }
             }
+            sceneActions.onShowProPaywall = { features.showingProPaywall = true }
             editor.flavor = document.flavor
             editor.prewarmWritingPartner()
             refreshConflicts()
@@ -236,6 +261,14 @@ struct IOSContentView: View {
             }
         }
         .safeAreaBar(edge: .top) {
+            if let failure = saveFailure {
+                SaveFailureBanner(
+                    failure: failure,
+                    onSaveAs: { saveAsFromFailure() },
+                    onRescueCopy: { rescueCopyFromFailure() },
+                    onShare: { DocumentSaveRecovery.presentShareFallback(text: document.text) }
+                )
+            }
             // Conflict and folder-access banners stay visible in Focus Mode: they guard the file
             if !chrome.hidesInterface {
                 if conflictCount > 0 {
@@ -250,9 +283,68 @@ struct IOSContentView: View {
         // Only distraction-free hides the bar: Focus dimming changes the text's colour, not the screen
         .toolbar(chrome.navigationBarHidden ? .hidden : .visible, for: .navigationBar)
         .toolbarRole(.editor)
-        .background(DocumentShareBridge(source: exportSource, model: features))
+        .background(DocumentShareBridge(source: exportSource, model: features, onSaveErrorStateChange: { hasError in
+            handleSaveErrorStateChange(hasError)
+        }))
         // Opening or closing an iPhone Duo: tidy up, then fold the old page into the new layout
         .background(FoldTransitionHost(onHingeMove: { prepareForDisplayChange() }))
+    }
+
+    private func handleSaveErrorStateChange(_ hasError: Bool) {
+        if hasError {
+            if distractionFree {
+                distractionFree = false
+            }
+            if saveFailure == nil {
+                let isOutOfSpace = Self.isLocalVolumeFull(around: fileURL)
+                saveFailure = SaveFailure(
+                    fileURL: fileURL,
+                    title: documentTitle,
+                    errorDescription: isOutOfSpace
+                        ? "There isn’t enough free storage space to save this note."
+                        : "The file couldn’t be saved to its current location.",
+                    isPermissionError: false,
+                    isOutOfSpaceError: isOutOfSpace
+                )
+                showingSaveFailureAlert = true
+            }
+        } else {
+            saveFailure = nil
+            showingSaveFailureAlert = false
+        }
+    }
+
+    private static func isLocalVolumeFull(around url: URL?) -> Bool {
+        let target = url?.deletingLastPathComponent() ?? FileManager.default.temporaryDirectory
+        if let values = try? target.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+           let available = values.volumeAvailableCapacityForImportantUsage {
+            return available <= 0
+        }
+        return false
+    }
+
+    private func saveAsFromFailure() {
+        DocumentSaveRecovery.presentExportPicker(text: document.text, title: documentTitle) { exportedURL in
+            guard let exportedURL else { return }
+            saveFailure = nil
+            showingSaveFailureAlert = false
+            DocumentOpener.open(exportedURL)
+        }
+    }
+
+    private func rescueCopyFromFailure() {
+        do {
+            let rescuedURL = try DocumentSaveRecovery.writeEmergencyCopy(
+                text: document.text,
+                title: documentTitle,
+                pathExtension: fileURL?.pathExtension ?? "md"
+            )
+            saveFailure = nil
+            showingSaveFailureAlert = false
+            DocumentOpener.open(rescuedURL)
+        } catch {
+            DocumentSaveRecovery.presentShareFallback(text: document.text)
+        }
     }
 
     /// Switches to Source and searches there for what the Formatted editor's find bar couldn't show.
@@ -630,6 +722,7 @@ struct IOSContentView: View {
     private final class SceneActions {
         var onFormatCommand: (FormatCommand) -> Void = { _ in }
         var onToggleDistractionFree: () -> Void = {}
+        var onShowProPaywall: () -> Void = {}
 
         /// A struct, not a bare closure: passing a closure to the generic `focusedSceneValue` wraps
         /// it in a new thunk each time, so even a stored one looked new on every pass.
@@ -638,6 +731,9 @@ struct IOSContentView: View {
         }
         private(set) lazy var toggleDistractionFree: () -> Void = { [unowned self] in
             onToggleDistractionFree()
+        }
+        private(set) lazy var showProPaywall = ProPaywallAction { [unowned self] in
+            onShowProPaywall()
         }
     }
 

@@ -1170,6 +1170,12 @@ final class TableAttachmentCell: NSTextAttachmentCell {
                 if parentView.selectedRange() != NSRange(location: location, length: 0) {
                     parentView.setSelectedRange(NSRange(location: location, length: 0))
                 }
+            },
+            onRequestEditing: { [weak self] in
+                // A cell tapped while reading: the document enters writing, which makes this
+                // table editable (`isTableEditable`) before the cell starts editing
+                guard let parentView = self?.parentView as? SwashNSTextView else { return false }
+                return parentView.enterWriting(.tableCell, placingCaret: false)
             }
         )
     }
@@ -1282,7 +1288,8 @@ final class TableTextAttachment: NSTextAttachment, RawMarkdownAttachment {
 }
 
 /// A table in a document being read: read-only, at the size it has while editable (its column
-/// menus and footer keep their room), so entering writing doesn't move the text.
+/// menus and footer keep their room), so entering writing doesn't move the text. Clicking a cell
+/// moves the document into writing (`onRequestEditing`) and starts editing that cell.
 #Preview("Interactive Table - Reading", traits: .sizeThatFitsLayout) {
     @Previewable @State var isEditable = false
     VStack(alignment: .leading) {
@@ -1295,7 +1302,11 @@ final class TableTextAttachment: NSTextAttachment, RawMarkdownAttachment {
             ),
             flavor: .github,
             isEditable: isEditable,
-            reservesEditingSpace: true
+            reservesEditingSpace: true,
+            onRequestEditing: {
+                isEditable = true
+                return true
+            }
         )
     }
     .padding()
