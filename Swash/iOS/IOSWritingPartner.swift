@@ -250,7 +250,16 @@ final class IOSWritingPartnerHost: WritingPartnerHost {
 /// the view that draws the glyphs, so a ribbon can pass under the letters. With Reduce Motion on,
 /// Flair holds each stage still and fades it.
 final class IOSWritingPartnerOverlay: UIView, WritingPartnerCanvas {
-    static let tint = UIColor.systemPurple
+    /// The Swash accent (docs/BRAND.md), stronger under Increase Contrast (#316).
+    static let tint = UIColor { traits in
+        let dark = traits.userInterfaceStyle == .dark
+        if traits.accessibilityContrast == .high {
+            return dark ? UIColor(red: 0xF7 / 255, green: 0xA8 / 255, blue: 1, alpha: 1)
+                        : UIColor(red: 0x9A / 255, green: 0, blue: 0xAB / 255, alpha: 1)
+        }
+        return dark ? UIColor(red: 0xEE / 255, green: 0x6B / 255, blue: 1, alpha: 1)
+                    : UIColor(red: 0xC8 / 255, green: 0, blue: 0xDE / 255, alpha: 1)
+    }
 
     private weak var host: IOSWritingPartnerHost?
     private let suggestionLayer = CAShapeLayer()
@@ -296,9 +305,10 @@ final class IOSWritingPartnerOverlay: UIView, WritingPartnerCanvas {
         self.layer.addSublayer(renderer.aboveLayer)
         suggestionLayer.lineWidth = 2
         suggestionLayer.fillColor = nil
+        // Square "pixels", not round dots, so it isn't the system's spelling squiggle (#316)
         markLayer.lineWidth = 2
-        markLayer.lineDashPattern = [1.5, 3]
-        markLayer.lineCap = .round
+        markLayer.lineDashPattern = [2, 2]
+        markLayer.lineCap = .butt
         markLayer.fillColor = nil
         applyColors()
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _: UITraitCollection) in
@@ -315,14 +325,14 @@ final class IOSWritingPartnerOverlay: UIView, WritingPartnerCanvas {
     /// subscription and the display link are dropped when the overlay leaves its text view instead.
     nonisolated deinit {}
 
-    /// The underline colours in the current appearance (`systemPurple` is lighter in Dark Mode).
+    /// The underline colours in the current appearance (the accent is lighter in Dark Mode).
     private func applyColors() {
         let tint = Self.tint.resolvedColor(with: traitCollection)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         suggestionTintLayer.fillColor = tint.withAlphaComponent(0.10).cgColor
         suggestionLayer.strokeColor = tint.cgColor
-        markLayer.strokeColor = tint.withAlphaComponent(0.7).cgColor
+        markLayer.strokeColor = tint.withAlphaComponent(0.8).cgColor
         CATransaction.commit()
     }
 

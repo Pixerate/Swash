@@ -164,7 +164,7 @@ final class WritingPartnerTarget: AgentTextTarget {
 /// coordinator isn't on the main actor); everything that touches the director runs on the main actor.
 final class WritingPartnerSession {
     /// Who the partner is, for its cursor.
-    static let agent = AgentCaretInfo(id: "writing-partner", name: "Writing partner", color: "#AF52DE")
+    static let agent = AgentCaretInfo(id: "writing-partner", name: "Writing partner", color: "#C800DE")
     /// How long the partner's cursor takes to select a word before typing over it.
     static let selectMs: Double = 180
 
