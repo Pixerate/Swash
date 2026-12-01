@@ -16,6 +16,8 @@ import UIKit
 import NaturalLanguage
 import PixerateCore
 import PixerateMarkdown
+import PixerateAccount
+import PixerateStore
 
 // MARK: - Host
 
@@ -169,7 +171,7 @@ final class IOSWritingPartnerHost: WritingPartnerHost {
     var partnerReducesMotion: Bool { UIAccessibility.isReduceMotionEnabled }
 
     var partnerUndoReminderText: String {
-        "Pause for this document in the Writing menu, or turn the partner off in Settings › Writing Partner."
+        "Pause or switch mode in the Writing menu while writing."
     }
 
     // MARK: Geometry
@@ -621,11 +623,15 @@ final class IOSWritingPartnerOverlay: UIView, WritingPartnerCanvas {
 
     // MARK: Notes
 
-    func showIntroduction(at rect: CGRect, onChooseMode: @escaping (WritingPartnerMode) -> Void, onDismiss: @escaping () -> Void) {
+    func showIntroduction(at rect: CGRect, onChooseMode: @escaping (WritingPartnerMode) -> Void, onRequirePro: @escaping () -> Void = {}, onDismiss: @escaping () -> Void) {
         hideIntroduction()
+        let isSubscribed = WritingBandleaderFactory.isPixerateAvailable()
         let signedIn = WritingPartnerDefaults.provider() == .pixerate
         introduction = place(PartnerIntroductionCard(privacy: WritingPartnerCopy.privacy(signedIn: signedIn),
-                                                     onChooseMode: onChooseMode, onDismiss: onDismiss), near: rect)
+                                                     isSubscribed: isSubscribed,
+                                                     onChooseMode: onChooseMode,
+                                                     onRequirePro: onRequirePro,
+                                                     onDismiss: onDismiss), near: rect)
     }
 
     func hideIntroduction() {
@@ -701,6 +707,7 @@ extension JazzTextSuggestionKind {
         case .spelling, .wrongWord: return "textformat.abc"
         case .houseStyle: return "person.2"
         case .tone: return "waveform"
+        case .punctuation: return "textformat"
         }
     }
 }
@@ -710,7 +717,9 @@ extension JazzTextSuggestionKind {
 /// The first-run introduction: what the partner does, what it sends, and how it should act.
 struct PartnerIntroductionCard: View {
     var privacy: String
+    var isSubscribed: Bool = true
     var onChooseMode: (WritingPartnerMode) -> Void
+    var onRequirePro: () -> Void = {}
     var onDismiss: () -> Void
 
     var body: some View {
@@ -724,8 +733,17 @@ struct PartnerIntroductionCard: View {
             HStack {
                 Button(WritingPartnerMode.copyedit.title) { onChooseMode(.copyedit) }
                     .buttonStyle(.glassProminent)
-                Button(WritingPartnerMode.ghostwrite.title) { onChooseMode(.ghostwrite) }
+                if isSubscribed {
+                    Button(WritingPartnerMode.ghostwrite.title) { onChooseMode(.ghostwrite) }
+                        .buttonStyle(.glass)
+                } else {
+                    Button(action: onRequirePro) {
+                        Label(WritingPartnerMode.ghostwrite.title, systemImage: "lock.fill")
+                    }
                     .buttonStyle(.glass)
+                    .accessibilityLabel("Ghostwrite, requires Swash Pro")
+                    .accessibilityHint("Opens Swash Pro")
+                }
                 Spacer(minLength: 0)
                 Button("Not now", action: onDismiss)
                     .buttonStyle(.borderless)
@@ -795,17 +813,46 @@ struct PartnerSuggestionCard: View {
     }
 }
 
-#Preview("Introduction", traits: .sizeThatFitsLayout) {
-    PartnerIntroductionCard(privacy: WritingPartnerCopy.privacy(signedIn: false), onChooseMode: { _ in }, onDismiss: {})
-        .padding()
-        .frame(width: 420)
+#Preview("Introduction (Free)", traits: .sizeThatFitsLayout) {
+    let access = PixerateAccess.preview(distribution: .appStore)
+    PartnerIntroductionCard(
+        privacy: WritingPartnerCopy.privacy(signedIn: access.isSubscribed),
+        isSubscribed: access.isSubscribed,
+        onChooseMode: { _ in },
+        onRequirePro: {},
+        onDismiss: {}
+    )
+    .padding()
+    .frame(width: 420)
 }
 
-#Preview("Introduction, signed in", traits: .sizeThatFitsLayout) {
-    PartnerIntroductionCard(privacy: WritingPartnerCopy.privacy(signedIn: true), onChooseMode: { _ in }, onDismiss: {})
-        .padding()
-        .frame(width: 360)
-        .preferredColorScheme(.dark)
+#Preview("Introduction (Swash Pro)", traits: .sizeThatFitsLayout) {
+    let access = PixerateAccess.preview(
+        distribution: .appStore,
+        entitlements: PixerateEntitlements(
+            entitlements: [PixerateEntitlement.swashPro],
+            grants: [
+                PixerateEntitlementGrant(
+                    entitlement: PixerateEntitlement.swashPro,
+                    source: "app_store",
+                    via: "customer",
+                    productId: "com.pixerate.swash.pro.monthly",
+                    ownership: "PURCHASED"
+                )
+            ],
+            supportId: "SWSH-4X9Q"
+        )
+    )
+    PartnerIntroductionCard(
+        privacy: WritingPartnerCopy.privacy(signedIn: access.isSubscribed),
+        isSubscribed: access.isSubscribed,
+        onChooseMode: { _ in },
+        onRequirePro: {},
+        onDismiss: {}
+    )
+    .padding()
+    .frame(width: 360)
+    .preferredColorScheme(.dark)
 }
 
 #Preview("Undo reminder", traits: .sizeThatFitsLayout) {

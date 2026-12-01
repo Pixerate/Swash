@@ -41,13 +41,15 @@ func makeEditor(_ box: TextBox, styled: Bool = true, flavor: MarkdownFlavor = .g
 
 /// An editor whose document is being read (READING_AND_WRITING_PLAN.md, PR 3): `controller.activity`
 /// holds the model, as `ContentView` sets it.
-@MainActor func makeReadingEditor(_ box: TextBox, styled: Bool = true) -> (NSTextView, DocumentActivityModel, SwashEditorController) {
+@MainActor func makeReadingEditor(_ box: TextBox, styled: Bool = true, canWrite: Bool = true,
+                                  onFormatCommand: ((SwashEditorController, FormatCommand) -> Void)? = nil) -> (NSTextView, DocumentActivityModel, SwashEditorController) {
     let binding = Binding<String>(get: { box.text }, set: { box.text = $0 })
     let controller = SwashEditorController()
-    let model = DocumentActivityModel(startingIn: .reading)
+    let model = DocumentActivityModel(canWrite: canWrite, startingIn: .reading)
     controller.activity = model
     let editor = SwashTextView(text: binding, selectedRange: .constant(nil), selectionRect: .constant(nil),
-                               isStyled: styled, flavor: .github, controller: controller)
+                               isStyled: styled, flavor: .github, controller: controller,
+                               onFormatCommand: onFormatCommand.map { handler in { [weak controller] in if let controller { handler(controller, $0) } } })
     let host = NSHostingView(rootView: editor.frame(width: 600, height: 600))
     host.frame = NSRect(x: 0, y: 0, width: 600, height: 600)
     let win = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
@@ -1294,6 +1296,115 @@ struct InteractionRunner {
                  coord3.writingPartner.setBandleaderForTesting(nil)
              }
 
+             // Proper capitals (#266): typing tier + ⌘Z learning, pause-tier proper noun marks & repeated-lowercase suppression
+             do {
+                 defaults.removeObject(forKey: WritingPartnerDefaults.stats)
+                 defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+                 WritingPartnerDefaults.setIntroShown(true, defaults)
+
+                 let box = TextBox("")
+                 let tv = makeEditor(box, styled: true)
+                 typeEach("meet on monday ", into: tv)
+                 log("writing-partner-proper-capitals-typing", "type 'meet on monday '", box.text, expect: "Meet on Monday ")
+                 tv.undoManager?.undo(); pump(0.3); waitForPartner(tv)
+                 let statsAfterUndo = WritingPartnerStats.load(defaults)
+                 log("writing-partner-proper-capitals-undo", "⌘Z", "text=\(box.text) weight=\(statsAfterUndo.weight(.properCapitals))",
+                     expect: "text=Meet on monday  weight=0.5")
+
+                 let boxPause = TextBox("I visited paris yesterday.")
+                 let tvPause = makeEditor(boxPause, styled: true)
+                 let coordPause = tvPause.delegate as! SwashTextView.Coordinator
+                 coordPause.writingPartner.properCapitalsNameTaggerForTesting = { text in
+                     let ns = text as NSString
+                     let r = ns.range(of: "paris")
+                     return r.location == NSNotFound ? [] : [(r, .placeName)]
+                 }
+                 caretAfter("I visited paris yesterday.", in: tvPause)
+                 let detPause = WritingPauseDetector(pauseDelay: 0)
+                 detPause.noteTyping(character: 0x2E, paragraph: boxPause.text, range: NSRange(location: 0, length: (boxPause.text as NSString).length), caret: (boxPause.text as NSString).length, enterEndedSentence: false)
+                 coordPause.writingPartner.setPauseDetectorForTesting(detPause)
+                 coordPause.writingPartner.triggerPauseCheckForTesting(in: tvPause, coordinator: coordPause)
+                 pump(0.1)
+                 log("writing-partner-proper-capitals-pause-mark", "pause on 'paris'",
+                     coordPause.writingPartner.marks.map(\.original).joined(separator: ","),
+                     expect: "paris")
+
+                 // Typing 'paris' lowercase a second time clears its mark automatically
+                 typeEach(" Love paris ", into: tvPause)
+                 log("writing-partner-proper-capitals-repeated-clears-mark", "type second 'paris'",
+                     "marks=\(coordPause.writingPartner.marks.map(\.original).joined(separator: ","))",
+                     expect: "marks=")
+                 defaults.removeObject(forKey: WritingPartnerDefaults.stats)
+             }
+
+             // Unmatched quotes & brackets (#267): local pause check marks the opening delimiter
+             // without modifying text (even with no bandleader and in Ghostwrite), offers the close
+             // at sentence end on review/Tab, clears on manual close or continuation paragraph, and
+             // respects Suggestions off.
+             do {
+                 defaults.removeObject(forKey: WritingPartnerDefaults.stats)
+                 defaults.removeObject(forKey: WritingPartnerDefaults.suggestions)
+                 defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+                 let initial = "He said \"I'll be there."
+                 let box = TextBox(initial)
+                 let tv = makeEditor(box, styled: true)
+                 let coord = tv.delegate as! SwashTextView.Coordinator
+                 caretAfter(initial, in: tv)
+                 coord.writingPartner.setBandleaderForTesting(nil)
+                 coord.writingPartner.triggerPauseCheckForTesting(in: tv, coordinator: coord)
+                 waitForPartner(tv)
+                 let markLocs = coord.writingPartner.marks.map { "\($0.range.location):\($0.closingMark ?? "")" }.joined(separator: ",")
+                 log("writing-partner-unmatched-mark-pause", initial,
+                     "text=\(box.text) marks=\(markLocs) offered=\(coord.writingPartner.suggestions.count)",
+                     expect: "text=\(initial) marks=8:\" offered=0")
+
+                 // Review + Tab inserts closing quote at sentence end as one Suggestion undo step
+                 _ = coord.writingPartner.reviewMarks(in: tv, coordinator: coord)
+                 tv.doCommand(by: #selector(NSResponder.insertTab(_:)))
+                 waitForPartner(tv)
+                 log("writing-partner-unmatched-mark-accept", "⌥⌘' then Tab",
+                     "text=\(box.text) marks=\(coord.writingPartner.marks.count)",
+                     expect: "text=He said \"I'll be there.\" marks=0")
+                 tv.undoManager?.undo(); pump(0.3); waitForPartner(tv)
+                 log("writing-partner-unmatched-mark-undo", "⌘Z", box.text, expect: initial)
+
+                 // Manual close clears mark immediately
+                 let box2 = TextBox(initial)
+                 let tv2 = makeEditor(box2, styled: false)
+                 let coord2 = tv2.delegate as! SwashTextView.Coordinator
+                 caretAfter(initial, in: tv2)
+                 coord2.writingPartner.triggerPauseCheckForTesting(in: tv2, coordinator: coord2)
+                 waitForPartner(tv2)
+                 tv2.insertText("\"", replacementRange: tv2.selectedRange()); pump(0.1)
+                 log("writing-partner-unmatched-mark-manual-close", "type \"",
+                     "text=\(box2.text) marks=\(coord2.writingPartner.marks.count)",
+                     expect: "text=He said \"I'll be there.\" marks=0")
+
+                 // Multi-paragraph continuation clears prior paragraph's mark
+                 let multiInit = "\"Para 1.\n\n\"Para 2."
+                 let box3 = TextBox(multiInit)
+                 let tv3 = makeEditor(box3, styled: false)
+                 let coord3 = tv3.delegate as! SwashTextView.Coordinator
+                 caretAfter(multiInit, in: tv3)
+                 coord3.writingPartner.triggerPauseCheckForTesting(in: tv3, coordinator: coord3)
+                 waitForPartner(tv3)
+                 let multiMarks = coord3.writingPartner.marks.map(\.range.location)
+                 log("writing-partner-unmatched-mark-multiparagraph", multiInit,
+                     "marks=\(multiMarks)", expect: "marks=[10]")
+
+                 // Suggestions off suppresses unmatched marks
+                 defaults.set(false, forKey: WritingPartnerDefaults.suggestions)
+                 let box4 = TextBox(initial)
+                 let tv4 = makeEditor(box4, styled: false)
+                 let coord4 = tv4.delegate as! SwashTextView.Coordinator
+                 caretAfter(initial, in: tv4)
+                 coord4.writingPartner.triggerPauseCheckForTesting(in: tv4, coordinator: coord4)
+                 waitForPartner(tv4)
+                 log("writing-partner-unmatched-mark-suggestions-off", "Suggestions off",
+                     "marks=\(coord4.writingPartner.marks.count)", expect: "marks=0")
+                 defaults.removeObject(forKey: WritingPartnerDefaults.suggestions)
+             }
+
              // Pre-warm LanguageModelSession on key-window attach & activation (SWA-43)
              do {
                  defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
@@ -1411,6 +1522,8 @@ struct InteractionRunner {
                  log("writing-partner-split-list-copyedit-undo", "⌘Z", boxCopy.text, expect: split)
                  coordCopy.writingPartner.setBandleaderForTesting(nil)
 
+                 let savedIsPixerate = WritingBandleaderFactory.isPixerateAvailable
+                 WritingBandleaderFactory.isPixerateAvailable = { true }
                  defaults.set(WritingPartnerMode.ghostwrite.rawValue, forKey: WritingPartnerDefaults.mode)
                  let boxGhost = TextBox(split)
                  let tvGhost = makeEditor(boxGhost, styled: false)
@@ -1433,6 +1546,53 @@ struct InteractionRunner {
                  pump(0.1)
                  log("writing-partner-split-list-ghostwrite-revert", "revert Ghostwrite", boxGhost.text, expect: split)
                  coordGhost.writingPartner.setBandleaderForTesting(nil)
+
+                 // Stored Ghostwrite without Pro behaves as Copyedit and keeps UserDefaults intact (#268)
+                 WritingBandleaderFactory.isPixerateAvailable = { false }
+                 let boxLapsed = TextBox(split)
+                 let tvLapsed = makeEditor(boxLapsed, styled: false)
+                 let coordLapsed = tvLapsed.delegate as! SwashTextView.Coordinator
+                 caretAfter("Third", in: tvLapsed)
+                 let detLapsed = WritingPauseDetector(pauseDelay: 0)
+                 detLapsed.noteTyping(character: 0x0A, paragraph: split, range: NSRange(location: 0, length: (split as NSString).length),
+                                      caret: (split as NSString).length, enterEndedSentence: true)
+                 coordLapsed.writingPartner.setBandleaderForTesting(makeSplitStub())
+                 coordLapsed.writingPartner.setPauseDetectorForTesting(detLapsed)
+                 coordLapsed.writingPartner.triggerPauseCheckForTesting(in: tvLapsed, coordinator: coordLapsed)
+                 waitForPartner(tvLapsed)
+                 let lapsedOffered = coordLapsed.writingPartner.hasActiveSuggestion
+                 let lapsedStored = defaults.string(forKey: WritingPartnerDefaults.mode) ?? ""
+                 log("writing-partner-split-list-lapsed-ghostwrite", "stored ghostwrite without Pro",
+                     "offered=\(lapsedOffered) text=\(boxLapsed.text) stored=\(lapsedStored)",
+                     expect: "offered=true text=\(split) stored=ghostwrite")
+                 coordLapsed.writingPartner.setBandleaderForTesting(nil)
+                 WritingBandleaderFactory.isPixerateAvailable = savedIsPixerate
+
+                 // PartnerIntroductionView Pro gating (#268)
+                 let intro = PartnerIntroductionView(frame: NSRect(origin: .zero, size: PartnerIntroductionView.preferredSize))
+                 var chosenFree: WritingPartnerMode?
+                 var paywallOpened = 0
+                 intro.configure(
+                     onChooseMode: { chosenFree = $0 },
+                     onRequirePro: { paywallOpened += 1 },
+                     isSubscribed: false,
+                     onDismiss: {}
+                 )
+                 let freeTitle = intro.ghostwriteButton.title
+                 let freeAx = intro.ghostwriteButton.accessibilityLabel() ?? ""
+                 intro.ghostwriteButton.performClick(nil)
+                 var chosenPro: WritingPartnerMode?
+                 intro.configure(
+                     onChooseMode: { chosenPro = $0 },
+                     onRequirePro: { paywallOpened += 1 },
+                     isSubscribed: true,
+                     onDismiss: {}
+                 )
+                 let proTitle = intro.ghostwriteButton.title
+                 intro.ghostwriteButton.performClick(nil)
+                 log("writing-partner-intro-pro-gating", "PartnerIntroductionView Free vs Pro",
+                     "free=\(freeTitle) ax=\(freeAx) chosenFree=\(chosenFree?.rawValue ?? "none") paywall=\(paywallOpened) pro=\(proTitle) chosenPro=\(chosenPro?.rawValue ?? "none")",
+                     expect: "free=Ghostwrite · Pro ax=Ghostwrite, requires Swash Pro chosenFree=none paywall=1 pro=Ghostwrite chosenPro=ghostwrite")
              }
 
              // Short-sentence pause punctuation (#263): only after Enter or moving caret off the line,
@@ -1765,7 +1925,7 @@ struct InteractionRunner {
 
             tv.insertText("typed", replacementRange: tv.selectedRange()); pump()
             log("reading-\(label)-ignores-typing", md, b.text == md ? "unchanged" : b.text,
-                "typing doesn't edit a document being read (PR 4 makes it enter writing)", expect: "unchanged")
+                "a programmatic insertText doesn't edit a document being read (typed keys enter writing first)", expect: "unchanged")
 
             if let clip = tv.enclosingScrollView?.contentView {
                 tv.layoutManager?.ensureLayout(for: tv.textContainer!)
@@ -1804,6 +1964,166 @@ struct InteractionRunner {
                  "reading=\(readingEditable)/\(readingRoot) writing=\(cell?.isTableEditable ?? false)/\(cell?.hostingView?.rootView.isEditable ?? false) moved=\(abs(afterY() - readingY) > 0.5)",
                  "tables are read-only while reading and keep their size when writing starts",
                  expect: "reading=false/false writing=true/true moved=false") }
+
+        // Reading to writing on the Mac (READING_AND_WRITING_PLAN.md section 1.2, PR 4)
+        /// A click at `index`'s glyph (view coordinates), with the mouse-dragged and mouse-up events
+        /// AppKit's tracking loop waits for queued first.
+        func click(_ tv: NSTextView, at index: Int, dragTo dragIndex: Int? = nil, clickCount: Int = 1) -> NSPoint {
+            guard let lm = tv.layoutManager, let tc = tv.textContainer else { return .zero }
+            lm.ensureLayout(for: tc)
+            func point(_ i: Int) -> NSPoint {
+                let rect = lm.boundingRect(forGlyphRange: lm.glyphRange(forCharacterRange: NSRange(location: i, length: 1), actualCharacterRange: nil), in: tc)
+                return NSPoint(x: rect.minX + rect.width * 0.3 + tv.textContainerOrigin.x, y: rect.midY + tv.textContainerOrigin.y)
+            }
+            let start = point(index)
+            let end = dragIndex.map(point) ?? start
+            let windowNumber = tv.window?.windowNumber ?? 0
+            func event(_ type: NSEvent.EventType, _ p: NSPoint) -> NSEvent {
+                NSEvent.mouseEvent(with: type, location: tv.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                   windowNumber: windowNumber, context: nil, eventNumber: 0, clickCount: clickCount, pressure: type == .leftMouseUp ? 0 : 1)!
+            }
+            if dragIndex != nil {
+                let mid = NSPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+                NSApp.postEvent(event(.leftMouseDragged, mid), atStart: false)
+                NSApp.postEvent(event(.leftMouseDragged, end), atStart: false)
+            }
+            NSApp.postEvent(event(.leftMouseUp, end), atStart: false)
+            tv.mouseDown(with: event(.leftMouseDown, start))
+            pump()
+            return start
+        }
+        func key(_ tv: NSTextView, _ characters: String, keyCode: UInt16, flags: NSEvent.ModifierFlags = []) -> NSEvent {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: tv.window!.windowNumber,
+                             context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)!
+        }
+        func pasteEnabled(_ tv: NSTextView) -> Bool {
+            let item = NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+            return tv.validateUserInterfaceItem(item)
+        }
+        /// ⌘B the way `ContentView.handleFormatCommand` takes it: enter writing (focused, keeping
+        /// the selection), then edit the live selection.
+        let boldLikeContentView: (SwashEditorController, FormatCommand) -> Void = { controller, command in
+            guard command == .bold, controller.enterWriting(.command, focus: true),
+                  let selection = controller.currentRawSelection, let raw = controller.currentRawText else { return }
+            let ns = raw as NSString
+            let wrapped = ns.replacingCharacters(in: selection, with: "**" + ns.substring(with: selection) + "**")
+            controller.apply(newText: wrapped, selection: NSRange(location: selection.location + 2, length: selection.length), actionName: "Bold")
+        }
+        let triggerText = "# Title\n\nSome plain words to read.\n\n- [ ] a task\n\n" + (1...60).map { "Paragraph \($0) of the document." }.joined(separator: "\n\n")
+
+        do { let b = TextBox(triggerText); let (tv, model, _) = makeReadingEditor(b)
+             let index = (tv.string as NSString).range(of: "words").location + 2
+             let point = click(tv, at: index)
+             let expected = tv.characterIndexForInsertion(at: point)
+             log("reading-click-enters-writing", "", "writing=\(model.isWriting) editable=\(tv.isEditable) caret=\(tv.selectedRange() == NSRange(location: expected, length: 0)) near=\(abs(expected - index) <= 1) first=\(tv.window?.firstResponder === tv)",
+                 "a plain click while reading enters writing with the caret at the click",
+                 expect: "writing=true editable=true caret=true near=true first=true") }
+        do { let b = TextBox(triggerText); let (tv, model, _) = makeReadingEditor(b)
+             let ns = tv.string as NSString
+             _ = click(tv, at: ns.range(of: "plain").location, dragTo: ns.range(of: "read.").location)
+             log("reading-drag-selects", "", "writing=\(model.isWriting) editable=\(tv.isEditable) selected=\(tv.selectedRange().length > 0)",
+                 "dragging selects and stays in reading", expect: "writing=false editable=false selected=true")
+             _ = click(tv, at: ns.range(of: "words").location + 1, clickCount: 2)
+             log("reading-double-click-selects", "", "writing=\(model.isWriting) selected=\((ns.substring(with: tv.selectedRange())))",
+                 "a double click selects a word and stays in reading", expect: "writing=false selected=words") }
+        do { let b = TextBox(triggerText); let (tv, model, _) = makeReadingEditor(b)
+             let ns = tv.string as NSString
+             NSPasteboard.general.clearContents(); NSPasteboard.general.setString("pasted", forType: .string)
+             let enabled = pasteEnabled(tv)
+             tv.setSelectedRange(ns.range(of: "words"))
+             tv.paste(nil); pump(0.3)
+             log("reading-paste-enters-writing", "", "enabled=\(enabled) writing=\(model.isWriting) text=\(b.text.contains("Some plain pasted to read."))",
+                 "⌘V while reading is enabled, enters writing and pastes over the selection",
+                 expect: "enabled=true writing=true text=true") }
+        do { let b = TextBox(triggerText); let (tv, model, controller) = makeReadingEditor(b, onFormatCommand: boldLikeContentView)
+             let ns = tv.string as NSString
+             tv.setSelectedRange(ns.range(of: "words"))
+             let handled = tv.performKeyEquivalent(with: key(tv, "b", keyCode: 11, flags: .command)); pump(0.3)
+             let selected = controller.currentRawSelection.map { (b.text as NSString).substring(with: $0) } ?? "-"
+             log("reading-format-command-enters-writing", "", "handled=\(handled) writing=\(model.isWriting) bold=\(b.text.contains("Some plain **words** to read.")) selection=\(selected)",
+                 "a Format command while reading enters writing, formats the selection and keeps it",
+                 expect: "handled=true writing=true bold=true selection=words") }
+        do { let b = TextBox(triggerText); let (tv, model, _) = makeReadingEditor(b)
+             let ns = tv.string as NSString
+             tv.setSelectedRange(NSRange(location: ns.range(of: "words").location, length: 0))
+             for (chars, code) in [("\u{F703}", UInt16(124)), ("\u{F701}", 125), ("\u{F72D}", 121), ("\u{F729}", 115)] { tv.keyDown(with: key(tv, chars, keyCode: code)) }
+             tv.keyDown(with: key(tv, "c", keyCode: 8, flags: .command)); pump()
+             let afterMoves = model.isWriting
+             tv.keyDown(with: key(tv, "x", keyCode: 7)); pump(0.3)
+             log("reading-keys", "", "moves=\(afterMoves) typed=\(model.isWriting) text=\(b.text == triggerText ? "unchanged" : "edited")",
+                 "arrows, Page Down, Home and ⌘-shortcuts stay in reading; a printable key enters writing and types",
+                 expect: "moves=false typed=true text=edited") }
+        for (label, chars, code) in [("return", "\r", UInt16(36)), ("tab", "\t", 48), ("delete", "\u{7F}", 51)] {
+            let b = TextBox("Alpha beta"); let (tv, model, _) = makeReadingEditor(b, styled: false)
+            tv.setSelectedRange(NSRange(location: 5, length: 0))
+            tv.keyDown(with: key(tv, chars, keyCode: code)); pump()
+            log("reading-key-\(label)-enters-writing", "", "writing=\(model.isWriting) edited=\(b.text != "Alpha beta")",
+                "\(label) while reading enters writing and edits", expect: "writing=true edited=true")
+        }
+        do { let b = TextBox(triggerText); let (tv, model, _) = makeReadingEditor(b, styled: false)
+             tv.setSelectedRange(NSRange(location: 0, length: 0))
+             tv.layoutManager?.ensureLayout(for: tv.textContainer!)
+             if let clip = tv.enclosingScrollView?.contentView { clip.scroll(to: NSPoint(x: 0, y: 600)); tv.enclosingScrollView?.reflectScrolledClipView(clip) }
+             pump()
+             let origin = tv.enclosingScrollView?.contentView.bounds.origin.y ?? -1
+             tv.keyDown(with: key(tv, "Z", keyCode: 6)); pump(0.3)
+             let caret = tv.selectedRange().location
+             let lineStart = (tv.string as NSString).lineRange(for: NSRange(location: max(0, caret - 1), length: 0)).location
+             let moved = abs((tv.enclosingScrollView?.contentView.bounds.origin.y ?? -2) - origin) > 0.5
+             log("reading-key-after-scrolling", "", "writing=\(model.isWriting) atTop=\(b.text.hasPrefix("Z")) lineStart=\(lineStart == caret - 1) moved=\(moved)",
+                 "a key after only scrolling types at the start of the first fully visible line, without scrolling",
+                 expect: "writing=true atTop=false lineStart=true moved=false") }
+        do { let b = TextBox(triggerText); let (tv, model, _) = makeReadingEditor(b)
+             let ns = tv.string as NSString
+             let client = findClient(tv)
+             let replaceOffered = client?.isEditable ?? false
+             tv.setSelectedRange(ns.range(of: "words"))
+             tv.scrollRangeToVisible(ns.range(of: "Paragraph 30")); pump()
+             let found = EditorFind.matches(of: "Paragraph", in: ns, options: []).count
+             log("reading-find-stays-reading", "", "writing=\(model.isWriting) found=\(found > 0) replaceOffered=\(replaceOffered)",
+                 "finding and scrolling to matches stays in reading; the find bar still offers Replace",
+                 expect: "writing=false found=true replaceOffered=true")
+             let replaced = replaceAll("plain", with: "simple", in: tv); pump(0.3)
+             log("reading-replace-enters-writing", "", "replaced=\(replaced) writing=\(model.isWriting) text=\(b.text.contains("Some simple words"))",
+                 "Replace while reading enters writing first", expect: "replaced=true writing=true text=true") }
+        do { let b = TextBox(triggerText); let (tv, model, controller) = makeReadingEditor(b)
+             let words = (b.text as NSString).range(of: "words")
+             tv.setSelectedRange((tv.string as NSString).range(of: "words"))
+             clickCheckbox(tv, line: 0); pump()
+             log("reading-checkbox-enters-writing", "", "writing=\(model.isWriting) ticked=\(b.text.contains("- [x] a task")) selection=\(controller.currentRawSelection == words)",
+                 "ticking a task box while reading enters writing and leaves the selection",
+                 expect: "writing=true ticked=true selection=true") }
+        do { let md = "Before\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\nAfter"
+             let b = TextBox(md); let (tv, model, _) = makeReadingEditor(b); pump(0.3)
+             var cell: TableAttachmentCell?
+             tv.textStorage?.enumerateAttribute(.attachment, in: NSRange(location: 0, length: tv.textStorage?.length ?? 0)) { value, _, _ in
+                 if let table = value as? TableTextAttachment { cell = table.cell } }
+             let allowed = cell?.hostingView?.rootView.onRequestEditing?() ?? false
+             log("reading-table-cell-enters-writing", "", "allowed=\(allowed) writing=\(model.isWriting) table=\(cell?.isTableEditable ?? false)",
+                 "starting to edit a table cell while reading enters writing and makes the table editable",
+                 expect: "allowed=true writing=true table=true") }
+        do { let b = TextBox(triggerText); let (tv, model, controller) = makeReadingEditor(b)
+             let other = NSTextField(); tv.window?.contentView?.addSubview(other); tv.window?.makeFirstResponder(other)
+             let edited = controller.applyAgentEdit(newText: triggerText.replacingOccurrences(of: "plain", with: "agent"), actionName: "Agent Edit"); pump(0.3)
+             log("reading-agent-edit-enters-writing", "", "edited=\(edited) writing=\(model.isWriting) text=\(b.text.contains("Some agent words")) focused=\(tv.window?.firstResponder === tv)",
+                 "an agent's edit enters writing without focusing the editor",
+                 expect: "edited=true writing=true text=true focused=false") }
+        do { let b = TextBox(triggerText); let (tv, model, _) = makeReadingEditor(b, canWrite: false, onFormatCommand: boldLikeContentView)
+             let ns = tv.string as NSString
+             _ = click(tv, at: ns.range(of: "words").location + 2)
+             tv.keyDown(with: key(tv, "x", keyCode: 7))
+             NSPasteboard.general.clearContents(); NSPasteboard.general.setString("pasted", forType: .string)
+             let enabled = pasteEnabled(tv)
+             tv.paste(nil)
+             tv.setSelectedRange(ns.range(of: "words"))
+             _ = tv.performKeyEquivalent(with: key(tv, "b", keyCode: 11, flags: .command))
+             let replaced = replaceAll("plain", with: "simple", in: tv)
+             clickCheckbox(tv, line: 0)
+             let offered = findClient(tv)?.isEditable ?? true
+             pump(0.3)
+             log("read-only-ignores-triggers", "", "writing=\(model.isWriting) editable=\(tv.isEditable) paste=\(enabled) replace=\(replaced)/\(offered) text=\(b.text == triggerText ? "unchanged" : b.text)",
+                 "a read-only document ignores clicks, keys, paste, Format commands, Replace and checkboxes",
+                 expect: "writing=false editable=false paste=false replace=false/false text=unchanged") }
 
         // SWA-82: Partner style settings section should not render the redundant treatment description footer
         do {

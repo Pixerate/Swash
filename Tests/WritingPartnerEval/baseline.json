@@ -52,8 +52,8 @@
       "precision" : 1,
       "protectedChanges" : 0,
       "recall" : 1,
-      "restored" : 32,
-      "stripped" : 32,
+      "restored" : 33,
+      "stripped" : 33,
       "wrongChanges" : 0
     },
     {
@@ -125,20 +125,34 @@
       "restored" : 14,
       "stripped" : 15,
       "wrongChanges" : 0
+    },
+    {
+      "caretWordEdits" : 0,
+      "f1" : 1,
+      "flavor" : "GitHub",
+      "missed" : 0,
+      "name" : "10-dates-languages-and-names.md",
+      "netScore" : 1,
+      "precision" : 1,
+      "protectedChanges" : 0,
+      "recall" : 1,
+      "restored" : 36,
+      "stripped" : 36,
+      "wrongChanges" : 0
     }
   ],
   "maxRuleScoreDropMargin" : 0.02,
   "maxScoreDropMargin" : 0.01,
   "overall" : {
     "caretWordEdits" : 0,
-    "f1" : 0.9814,
+    "f1" : 0.9835,
     "missed" : 9,
-    "netScore" : 0.9814,
-    "precision" : 0.9932,
+    "netScore" : 0.9835,
+    "precision" : 0.9939,
     "protectedChanges" : 0,
-    "recall" : 0.9699,
-    "restored" : 290,
-    "stripped" : 299,
+    "recall" : 0.9732,
+    "restored" : 327,
+    "stripped" : 336,
     "wrongChanges" : 2
   },
   "rules" : {
@@ -241,13 +255,22 @@
       "stripped" : 26,
       "wrongChanges" : 0
     },
+    "properCapitals" : {
+      "f1" : 1,
+      "missed" : 0,
+      "precision" : 1,
+      "recall" : 1,
+      "restored" : 15,
+      "stripped" : 15,
+      "wrongChanges" : 0
+    },
     "sentenceCase" : {
-      "f1" : 0.99,
+      "f1" : 0.9912,
       "missed" : 2,
       "precision" : 1,
-      "recall" : 0.9802,
-      "restored" : 99,
-      "stripped" : 101,
+      "recall" : 0.9825,
+      "restored" : 112,
+      "stripped" : 114,
       "wrongChanges" : 0
     },
     "spelling" : {
@@ -260,12 +283,12 @@
       "wrongChanges" : 0
     },
     "terminalPunctuation" : {
-      "f1" : 0.9589,
+      "f1" : 0.967,
       "missed" : 2,
-      "precision" : 0.9722,
-      "recall" : 0.9459,
-      "restored" : 35,
-      "stripped" : 37,
+      "precision" : 0.9778,
+      "recall" : 0.9565,
+      "restored" : 44,
+      "stripped" : 46,
       "wrongChanges" : 1
     }
   },

@@ -100,6 +100,7 @@
         "Swash/FolderWindowView.swift",
         "Swash/FolderAccessManager.swift",
         "Swash/ConflictResolution.swift",
+        "Swash/SaveRecovery.swift",
         "Swash/DefaultAppManager.swift",
         "Swash/iOS/DocumentOpener.swift",
         "Swash/iOS/IOSDocumentFeatures.swift",

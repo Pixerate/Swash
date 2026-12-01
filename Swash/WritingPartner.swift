@@ -14,7 +14,9 @@
 
 import Foundation
 import NaturalLanguage
+import Observation
 import PixerateMarkdown
+import SwiftUI
 
 /// How much the writing partner does (#229): nothing, tidy up, or write with you.
 nonisolated enum WritingPartnerMode: String, CaseIterable, Identifiable, Sendable {
@@ -67,6 +69,41 @@ nonisolated enum WritingPartnerMode: String, CaseIterable, Identifiable, Sendabl
     /// Whether the partner is on at all.
     var isOn: Bool { self != .off }
 
+    /// The mode the partner actually runs in (#268): Ghostwrite requires Swash Pro, so when Pro
+    /// has lapsed or has not loaded yet, it runs as Copyedit without overwriting the saved choice.
+    func effective(isSubscribed: Bool) -> WritingPartnerMode {
+        self == .ghostwrite && !isSubscribed ? .copyedit : self
+    }
+
+    /// True when the person chose Ghostwrite, but Swash Pro is not currently active (#268).
+    func hasLapsedGhostwrite(isSubscribed: Bool) -> Bool {
+        self == .ghostwrite && !isSubscribed
+    }
+
+    /// SF Symbol representing this mode in menus and toolbars.
+    var symbolName: String {
+        switch self {
+        case .off: return "pencil.slash"
+        case .copyedit: return "character.cursor.ibeam"
+        case .ghostwrite: return "pencil.and.scribble"
+        }
+    }
+
+    /// SF Symbol shown in the toolbar when the writing partner is paused for a document.
+    static let pausedSymbolName = "pause.circle"
+
+    /// Digit used with `⌃⌥⌘` to switch to this mode from menus and hardware keyboards.
+    var shortcutDigit: Character {
+        switch self {
+        case .off: return "0"
+        case .copyedit: return "1"
+        case .ghostwrite: return "2"
+        }
+    }
+
+    /// Whether selecting this mode requires Swash Pro (#268).
+    var requiresPro: Bool { self == .ghostwrite }
+
     /// What the bandleader is asked to do on a pause (#229, Pixerate/schemas#87).
     var engagementMode: JazzTextEngagementMode? {
         switch self {
@@ -75,6 +112,66 @@ nonisolated enum WritingPartnerMode: String, CaseIterable, Identifiable, Sendabl
         case .ghostwrite: return .ghostwrite
         }
     }
+}
+
+/// Bridges Swash Pro entitlement state and paywall presentation into shared editor/menu views
+/// without importing `PixerateStore` or `PixerateAccount` (which `SwashQuickLookExtension` and
+/// headless test harnesses do not link, GOTCHAS #82, #119).
+@MainActor
+@Observable
+final class WritingPartnerProBridge {
+    static let shared = WritingPartnerProBridge()
+
+    var isSubscribed: Bool = false
+    var hasLoadedEntitlements: Bool = false
+    @ObservationIgnored var makePaywallSheet: (() -> AnyView)?
+
+    init(
+        isSubscribed: Bool = false,
+        hasLoadedEntitlements: Bool = false,
+        makePaywallSheet: (() -> AnyView)? = nil
+    ) {
+        self.isSubscribed = isSubscribed
+        self.hasLoadedEntitlements = hasLoadedEntitlements
+        self.makePaywallSheet = makePaywallSheet
+    }
+
+    static func preview(
+        isSubscribed: Bool,
+        hasLoadedEntitlements: Bool = true,
+        makePaywallSheet: (() -> AnyView)? = nil
+    ) -> WritingPartnerProBridge {
+        WritingPartnerProBridge(
+            isSubscribed: isSubscribed,
+            hasLoadedEntitlements: hasLoadedEntitlements,
+            makePaywallSheet: makePaywallSheet
+        )
+    }
+
+    /// Returns the effective mode for `stored`, falling back to `.copyedit` when Ghostwrite is
+    /// stored without an active Swash Pro subscription.
+    func effectiveMode(for stored: WritingPartnerMode) -> WritingPartnerMode {
+        (stored == .ghostwrite && !isSubscribed) ? .copyedit : stored
+    }
+
+    /// Attempts to select `newMode` in `defaults`. If `newMode == .ghostwrite` and `!isSubscribed`,
+    /// leaves `defaults` untouched, invokes `onPaywall()`, and returns `false`.
+    @discardableResult
+    func selectMode(
+        _ newMode: WritingPartnerMode,
+        defaults: UserDefaults = .standard,
+        onPaywall: () -> Void
+    ) -> Bool {
+        if newMode.requiresPro && !isSubscribed {
+            onPaywall()
+            return false
+        }
+        defaults.set(newMode.rawValue, forKey: WritingPartnerDefaults.mode)
+        return true
+    }
+
+    /// Nonisolated: an isolated deinit crashes on the iOS Simulator (GOTCHAS #103).
+    nonisolated deinit {}
 }
 
 /// What the Partner style preview plays for each level (#229), on macOS and iOS: Off shows the
@@ -154,6 +251,7 @@ nonisolated enum WritingPartnerDefaults {
     static let aAndAn = "writingPartnerAAndAn"
     static let agreementAndTense = "writingPartnerAgreementAndTense"
     static let missingWords = "writingPartnerMissingWords"
+    static let properCapitals = "writingPartnerProperCapitals"
     /// The undo action name of the partner's edits.
     static let actionName = "Punctuation"
     /// The undo action name of the Formatting voice's tidies (#113).
@@ -223,6 +321,7 @@ nonisolated enum WritingPartnerDefaults {
         case .aAndAn: return hiddenSwitch(aAndAn, defaults)
         case .agreementAndTense: return hiddenSwitch(agreementAndTense, defaults)
         case .missingWords: return hiddenSwitch(missingWords, defaults)
+        case .properCapitals: return hiddenSwitch(properCapitals, defaults)
         default:
             return rule.isFormatting ? hiddenSwitch(formattingKey(rule), defaults) : true
         }
@@ -338,10 +437,26 @@ nonisolated enum WritingPartnerDefaults {
         return resolved
     }
 
-    /// A new install has the partner on in Copyedit (#112, #229); an explicit choice or migrated
-    /// upgrade setting takes precedence.
-    static func mode(_ defaults: UserDefaults = .standard) -> WritingPartnerMode {
+    /// The raw level stored in `defaults` (defaulting to Copyedit), before Swash Pro gating (#268).
+    static func storedMode(_ defaults: UserDefaults = .standard) -> WritingPartnerMode {
         defaults.string(forKey: mode).flatMap(WritingPartnerMode.init(rawValue:)) ?? .copyedit
+    }
+
+    /// A new install has the partner on in Copyedit (#112, #229); an explicit choice or migrated
+    /// upgrade setting takes precedence. Without Swash Pro, a stored `.ghostwrite` resolves to
+    /// `.copyedit` without modifying `defaults` (#268).
+    static func mode(_ defaults: UserDefaults = .standard) -> WritingPartnerMode {
+        storedMode(defaults).effective(isSubscribed: WritingBandleaderFactory.isPixerateAvailable())
+    }
+
+    /// Effective mode for runtime behaviour (#268): `.ghostwrite` runs as `.copyedit` without
+    /// Swash Pro, without overwriting `UserDefaults`, so Ghostwrite returns once entitlements load
+    /// or Pro is renewed.
+    static func effectiveMode(
+        _ defaults: UserDefaults = .standard,
+        hasPro: Bool = WritingBandleaderFactory.isPixerateAvailable()
+    ) -> WritingPartnerMode {
+        storedMode(defaults).effective(isSubscribed: hasPro)
     }
 
     /// Who answers when the person pauses (#101). Not a choice: Pixerate when signed in (signing in
@@ -367,8 +482,12 @@ nonisolated enum PunctuationRule: String, CaseIterable, Codable, Sendable {
     case spelling
     /// Words always written in capitals: `ok` → `OK`.
     case capitals
+    /// Days, months, languages/nationalities, and proper nouns: `monday` → `Monday`, `paris` → `Paris`.
+    case properCapitals
     /// A comma before `but` when it joins two clauses: "It works, but it's slow".
     case clauseComma
+    /// Run-on sentences and comma splices fixed on a pause (#261).
+    case runOnSentences
     /// Accidental doubled words (`the the` → `the`), keeping deliberate ones (`had had`, `that that`).
     case doubledWords
     /// `a` and `an` before a vowel or consonant sound (`a apple` → `an apple`, `an user` → `a user`).
@@ -403,6 +522,8 @@ nonisolated enum PunctuationRule: String, CaseIterable, Codable, Sendable {
     /// Formatting voice, Copyedit's auto-formatting (#229): a short title line on its own, followed
     /// by the text it introduces, becomes a heading.
     case formatTitleLines
+    /// Pause-tier suggestion (#267): unmatched opening quotes or brackets, or mis-curled closing quotes.
+    case unmatchedMarks
 
     /// Curly quotes, dashes and ellipses: style, not correction. The strip-and-restore eval and the
     /// voice tests leave them out; in the app, curly quotes has a switch and the others are learned.
@@ -411,6 +532,9 @@ nonisolated enum PunctuationRule: String, CaseIterable, Codable, Sendable {
     /// The Formatting voice's rules (#113): they tidy Markdown, not words, so the Punctuate voice's
     /// tests and the strip-and-restore eval leave them out.
     var isFormatting: Bool { FormattingVoice.rules.contains(self) }
+
+    /// Pause-only suggestion rules (#267) that are excluded from bandleader voice state and strip-and-restore eval.
+    var isSuggestionOnly: Bool { self == .unmatchedMarks }
 
     /// The four grammar rules (#111): always on (#229) and learn from ⌘Z.
     var isGrammar: Bool {
@@ -430,7 +554,9 @@ nonisolated enum PunctuationRule: String, CaseIterable, Codable, Sendable {
         case .terminalPunctuation: return "Full stops and question marks"
         case .spelling: return "Spelling"
         case .capitals: return "Capitals in OK"
+        case .properCapitals: return "Capitals in names, days and months"
         case .clauseComma: return "Commas before “but”"
+        case .runOnSentences: return "Run-on sentences"
         case .doubledWords: return "Doubled words"
         case .aAndAn: return "A and an"
         case .agreementAndTense: return "Agreement and tense"
@@ -447,6 +573,7 @@ nonisolated enum PunctuationRule: String, CaseIterable, Codable, Sendable {
         case .formatTables: return "Table columns"
         case .formatLinks: return "Bare links"
         case .formatTitleLines: return "Title lines as headings"
+        case .unmatchedMarks: return "Unmatched quotes and brackets"
         }
     }
 
@@ -462,6 +589,7 @@ nonisolated enum PunctuationRule: String, CaseIterable, Codable, Sendable {
         case .formatTables: return "Columns lined up"
         case .formatLinks: return "https://… → <https://…>"
         case .formatTitleLines: return "Next steps → ## Next steps"
+        case .unmatchedMarks: return "He said “hello. → He said “hello.”"
         default: return nil
         }
     }
@@ -520,8 +648,9 @@ nonisolated struct WritingPartnerStats: Codable, Equatable, Sendable {
         var totalKept = 0
         var totalUndone = 0
 
-        // The bandleader's voice state is the Punctuate voice's: formatting isn't part of its schema
-        for rule in PunctuationRule.allCases where !rule.isFormatting {
+        // The bandleader's voice state is the Punctuate voice's: formatting and local suggestion-only
+        // rules aren't part of its schema
+        for rule in PunctuationRule.allCases where !rule.isFormatting && !rule.isSuggestionOnly {
             let key = Self.schemaRuleKey(for: rule)
             let entry = rules[rule.rawValue]
             let kept = entry?.kept ?? 0
@@ -548,7 +677,9 @@ nonisolated struct WritingPartnerStats: Codable, Equatable, Sendable {
         case .terminalPunctuation: return "end-stop"
         case .spelling: return "spelling"
         case .capitals: return "capitals"
+        case .properCapitals: return "proper-capitals"
         case .clauseComma: return "clause-comma"
+        case .runOnSentences: return "run-on-sentences"
         case .doubledWords: return "doubled-words"
         case .aAndAn: return "a-and-an"
         case .agreementAndTense: return "agreement-and-tense"
@@ -565,6 +696,7 @@ nonisolated struct WritingPartnerStats: Codable, Equatable, Sendable {
         case .formatTables: return "format-tables"
         case .formatLinks: return "format-links"
         case .formatTitleLines: return "format-title-lines"
+        case .unmatchedMarks: return "unmatched-marks"
         }
     }
     func save(_ defaults: UserDefaults = .standard, voice: WritingPartnerVoice = .punctuate) {
@@ -703,6 +835,30 @@ nonisolated struct PunctuateVoice: WritingPartner, Sendable {
                 isActive: isActive
             )
             var merged = GrammarVoice.merge(baseEdits: baseEdits, grammarEdits: grammarEdits)
+            if flavor != .slack, isActive(.properCapitals), boundary >= 0, boundary < ns.length {
+                let properEdits = ProperCapitals.edits(
+                    ns: ns,
+                    boundary: boundary,
+                    document: document,
+                    flavor: flavor,
+                    priorEdits: merged,
+                    curlyQuotes: isActive(.curlyQuotes),
+                    tagger: tagger
+                )
+                if !properEdits.isEmpty {
+                    merged = GrammarVoice.merge(baseEdits: merged, grammarEdits: properEdits)
+                }
+            }
+            if flavor != .slack, isActive(.formatSpacing) {
+                let isFrench = PunctuationSpacing.isFrench(in: text)
+                let spacingEdits = PunctuationSpacing.typingEdits(
+                    at: boundary,
+                    ns: ns,
+                    document: document,
+                    isFrench: isFrench
+                )
+                merged = PunctuationSpacing.merge(spacingEdits, into: merged)
+            }
             if flavor != .slack,
                boundary >= 0,
                boundary < ns.length,
@@ -2854,5 +3010,1174 @@ nonisolated enum GrammarVoice {
         let lines = ns.substring(with: NSRange(location: first, length: end - first)).components(separatedBy: "\n")
         guard let firstLine = lines.first, firstLine.range(of: "^[A-Za-z0-9_-]+[ \\t]*:", options: .regularExpression) != nil else { return false }
         return !lines.dropFirst().contains { $0.trimmingCharacters(in: .whitespaces) == "---" || $0.trimmingCharacters(in: .whitespaces) == "..." }
+    }
+}
+
+// MARK: - Proper Capitals (Days, Months, Languages, Names)
+
+/// Typing-tier capitalization for days, months, and languages/nationalities, plus shared
+/// document-wide lowercase-recurrence and identifier-token guards (#266).
+nonisolated enum ProperCapitals {
+    private static let englishDays: Set<String> = [
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+        "mondays", "tuesdays", "wednesdays", "thursdays", "fridays", "saturdays", "sundays",
+    ]
+
+    private static let englishMonthsUnambiguous: Set<String> = [
+        "january", "february", "april", "june", "july",
+        "september", "october", "november", "december",
+    ]
+
+    private static let englishLanguagesUnambiguous: Set<String> = [
+        "english", "french", "german", "spanish", "italian", "portuguese", "dutch",
+        "japanese", "chinese", "korean", "arabic", "russian", "hindi", "greek",
+        "turkish", "swedish", "norwegian", "finnish", "irish", "scottish", "welsh",
+        "british", "american", "canadian", "australian", "european", "asian", "african",
+        "latin", "hebrew", "ukrainian", "czech", "hungarian", "vietnamese", "thai",
+        "icelandic", "flemish", "catalan", "basque", "persian", "farsi", "urdu",
+        "bengali", "tamil", "swahili", "brazilian", "mexican", "argentinian", "swiss",
+        "austrian", "belgian", "egyptian", "israeli", "saudi", "iranian", "iraqi",
+        "pakistani", "indian", "indonesian", "malaysian", "filipino", "taiwanese",
+        "nigerian", "kenyan", "ethiopian", "moroccan",
+    ]
+
+    private static let germanDays: Set<String> = [
+        "montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonnabend", "sonntag",
+    ]
+
+    private static let germanMonthsUnambiguous: Set<String> = [
+        "januar", "jänner", "februar", "märz", "april", "mai", "juni", "juli",
+        "september", "oktober", "november", "dezember",
+    ]
+
+    private static let dutchLanguages: Set<String> = [
+        "nederlands", "engels", "frans", "duits", "spaans", "italiaans", "portugees",
+        "russisch", "chinees", "japans", "arabisch", "turks", "grieks", "zweeds",
+        "noors", "deens", "fins", "pools", "hongaars", "tsjechisch", "oekraïens",
+        "hebreeuws", "hindi", "koreaans", "vietnamees", "thais", "indonesisch",
+    ]
+
+    private static let englishCalendarPrepositions: Set<String> = [
+        "in", "since", "until", "till", "during", "through", "by", "before", "after",
+        "early", "mid", "late", "last", "next", "this", "every", "come",
+    ]
+
+    private static let englishMonthsAll: Set<String> = [
+        "january", "february", "march", "april", "may", "june",
+        "july", "august", "september", "october", "november", "december",
+    ]
+
+    private static let englishPolishVerbs: Set<String> = [
+        "speak", "speaks", "spoke", "spoken", "speaking",
+        "learn", "learns", "learned", "learnt", "learning",
+        "study", "studies", "studied", "studying",
+        "read", "reads", "reading",
+        "write", "writes", "wrote", "written", "writing",
+        "translate", "translates", "translated", "translating",
+        "understand", "understands", "understood", "understanding",
+    ]
+
+    private static let englishPolishCivicNouns: Set<String> = [
+        "language", "languages", "speaker", "speakers", "translation", "translations",
+        "government", "parliament", "citizen", "citizens", "embassy", "border",
+        "city", "cities", "town", "village", "history", "culture", "literature",
+        "music", "cinema", "cuisine", "author", "writer", "poet", "teacher",
+    ]
+
+    private static let englishChinaCountryMarkers: Set<String> = [
+        "in", "from", "to", "visit", "visited", "visiting", "across", "around",
+        "mainland", "northern", "southern", "eastern", "western", "central",
+        "rural", "modern", "ancient",
+    ]
+
+    private static let englishChinaMaterialBefore: Set<String> = [
+        "fine", "bone", "broken", "old", "antique", "delicate", "white", "blue",
+        "painted", "chipped", "the", "some", "real", "good", "best",
+    ]
+
+    private static let englishChinaMaterialAfter: Set<String> = [
+        "cup", "cups", "plate", "plates", "bowl", "bowls", "tea", "teapot", "teapots",
+        "set", "sets", "cabinet", "cabinets", "shop", "shops", "clay", "doll", "dolls",
+        "vase", "vases", "dish", "dishes", "ware", "saucer", "saucers", "mug", "mugs",
+    ]
+
+    private static let englishPolishMaterialBefore: Set<String> = [
+        "nail", "shoe", "floor", "furniture", "silver", "metal", "brass", "car",
+        "wax", "high", "more", "some", "fresh", "clear", "red", "black", "white",
+    ]
+
+    private static let englishNonCalendarBeforeIn: Set<String> = [
+        "logging", "log", "logs", "logged", "sign", "signs", "signed", "signing",
+        "check", "checks", "checked", "checking", "step", "steps", "stepped", "stepping",
+        "walk", "walks", "walked", "walking", "come", "comes", "came", "coming",
+        "go", "goes", "went", "going", "drop", "drops", "dropped", "dropping",
+        "jump", "jumps", "jumped", "jumping", "move", "moves", "moved", "moving",
+        "plug", "plugs", "plugged", "plugging", "tune", "tunes", "tuned", "tuning",
+        "join", "joins", "joined", "joining", "break", "breaks", "broke", "breaking",
+        "let", "lets", "letting", "stay", "stays", "stayed", "staying",
+        "opt", "opts", "opted", "opting", "trade", "trades", "traded", "trading",
+        "fill", "fills", "filled", "filling", "turn", "turns", "turned", "turning",
+        "bring", "brings", "brought", "bringing", "put", "puts", "putting",
+    ]
+
+    private static let englishOrdinalWords: Set<String> = [
+        "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth",
+        "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth",
+        "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth",
+        "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth",
+        "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth", "thirty-first",
+    ]
+
+    private static let englishAdjacentCountries: Set<String> = [
+        "japan", "korea", "india", "russia", "vietnam", "taiwan", "france",
+        "germany", "america", "britain", "europe", "asia", "thailand", "mongolia",
+    ]
+
+    private struct WordToken {
+        var range: NSRange
+        var text: String
+    }
+
+    /// Typing-tier capitalization at `boundary` (raw-Markdown UTF-16 offset).
+    static func edits(
+        ns: NSString,
+        boundary: Int,
+        document: MarkdownDocument,
+        flavor: MarkdownFlavor,
+        priorEdits: [PunctuationEdit],
+        curlyQuotes: Bool,
+        tagger: TextMechanicsTagger
+    ) -> [PunctuationEdit] {
+        guard flavor != .slack, boundary >= 0, boundary < ns.length else { return [] }
+        let typed = ns.character(at: boundary)
+        // Defer `.` boundaries so domain/file tokens like `monday.com` aren't capitalized before `com` is typed.
+        guard typed != 0x2E, PunctuateVoice.isWordBoundary(typed) || typed == 0x0A else { return [] }
+
+        let current: WordToken
+        if let direct = tokenBefore(boundary, in: ns) {
+            current = direct
+        } else if (typed == 0x20 || typed == 0x09 || typed == 0x0A),
+                  boundary > 0,
+                  ns.character(at: boundary - 1) == 0x2E,
+                  let beforePeriod = tokenBefore(boundary - 1, in: ns) {
+            // Sentence-ending `.` followed by whitespace/newline: check the word before `.` now that we know it isn't `.com`.
+            current = beforePeriod
+        } else if let numericOrWord = previousToken(before: boundary, in: ns) {
+            current = numericOrWord
+        } else {
+            return []
+        }
+        let language = GrammarLanguageSupport.detectLanguage(in: ns as String)
+
+        // Only run fixed typing-tier lists for English, German, and Dutch.
+        guard language == .english || language == .german || language == .dutch else {
+            return []
+        }
+
+        var results: [PunctuationEdit] = []
+
+        // 1. Check the immediate word at the boundary.
+        if let edit = checkToken(
+            current,
+            ns: ns,
+            document: document,
+            language: language,
+            priorEdits: priorEdits,
+            curlyQuotes: curlyQuotes,
+            tagger: tagger,
+            nextToken: nil
+        ) {
+            results.append(edit)
+        }
+
+        // 2. One-word lookback for ambiguous words resolved by the following word
+        // (e.g. "may 2026", "march 15", "august 12", "danish language", "mandarin chinese").
+        if let prev = previousToken(before: current.range.location, in: ns),
+           results.allSatisfy({ NSIntersectionRange($0.range, prev.range).length == 0 }) {
+            if let lookbackEdit = checkToken(
+                prev,
+                ns: ns,
+                document: document,
+                language: language,
+                priorEdits: priorEdits,
+                curlyQuotes: curlyQuotes,
+                tagger: tagger,
+                nextToken: current
+            ) {
+                results.append(lookbackEdit)
+            } else if ["and", "or", "to"].contains(prev.text.lowercased()),
+                      englishMonthsAll.contains(current.text.lowercased()),
+                      let prev2 = previousToken(before: prev.range.location, in: ns),
+                      ["may", "march", "august"].contains(prev2.text.lowercased()),
+                      results.allSatisfy({ NSIntersectionRange($0.range, prev2.range).length == 0 }),
+                      let conjEdit = checkToken(
+                        prev2,
+                        ns: ns,
+                        document: document,
+                        language: language,
+                        priorEdits: priorEdits,
+                        curlyQuotes: curlyQuotes,
+                        tagger: tagger,
+                        nextToken: current
+                      ) {
+                results.append(conjEdit)
+            }
+        }
+
+        return results.sorted { $0.range.location < $1.range.location }
+    }
+
+    private static func checkToken(
+        _ token: WordToken,
+        ns: NSString,
+        document: MarkdownDocument,
+        language: NLLanguage,
+        priorEdits: [PunctuationEdit],
+        curlyQuotes: Bool,
+        tagger: TextMechanicsTagger,
+        nextToken: WordToken?
+    ) -> PunctuationEdit? {
+        guard priorEdits.allSatisfy({ NSIntersectionRange($0.range, token.range).length == 0 }) else {
+            return nil
+        }
+        guard token.text == token.text.lowercased() else { return nil }
+        guard GrammarVoice.isProseRange(token.range, in: ns, document: document) else { return nil }
+        guard !isIdentifierOrDomainToken(wordRange: token.range, in: ns) else { return nil }
+
+        let (base, suffix) = splitPossessiveSuffix(token.text)
+        guard !base.isEmpty else { return nil }
+        guard !isRepeatedLowercase(word: base, in: ns, document: document) else { return nil }
+
+        let shouldCapitalize: Bool
+        switch language {
+        case .english:
+            shouldCapitalize = shouldCapitalizeEnglish(
+                base: base,
+                hasPossessive: !suffix.isEmpty,
+                token: token,
+                nextToken: nextToken,
+                ns: ns,
+                tagger: tagger
+            )
+        case .german:
+            shouldCapitalize = shouldCapitalizeGerman(
+                base: base,
+                hasPossessive: !suffix.isEmpty,
+                token: token,
+                nextToken: nextToken,
+                ns: ns
+            )
+        case .dutch:
+            shouldCapitalize = suffix.isEmpty && dutchLanguages.contains(base)
+        default:
+            shouldCapitalize = false
+        }
+
+        guard shouldCapitalize else { return nil }
+
+        var replacement = capitalizedWord(base) + suffix
+        var rules: [PunctuationRule] = [.properCapitals]
+        if curlyQuotes, replacement.contains("'") {
+            replacement = replacement.replacingOccurrences(of: "'", with: "’")
+            rules.append(.curlyQuotes)
+        }
+        guard replacement != token.text else { return nil }
+        return PunctuationEdit(range: token.range, replacement: replacement, rules: rules)
+    }
+
+    // MARK: - Language Rules
+
+    private static func shouldCapitalizeEnglish(
+        base: String,
+        hasPossessive: Bool,
+        token: WordToken,
+        nextToken: WordToken?,
+        ns: NSString,
+        tagger: TextMechanicsTagger
+    ) -> Bool {
+        if englishDays.contains(base) || englishMonthsUnambiguous.contains(base) {
+            return true
+        }
+        if !hasPossessive, englishLanguagesUnambiguous.contains(base) {
+            if base == "english",
+               let prev = previousToken(before: token.range.location, in: ns),
+               prev.text.lowercased() == "some",
+               let prev2 = previousToken(before: prev.range.location, in: ns),
+               ["put", "puts", "putting", "with"].contains(prev2.text.lowercased()) {
+                return false
+            }
+            return true
+        }
+
+        guard !hasPossessive else { return false }
+
+        switch base {
+        case "may":
+            return isEnglishCalendarMonth(
+                token: token,
+                nextToken: nextToken,
+                prevMonth: "april",
+                nextMonth: "june",
+                ns: ns,
+                tagger: tagger
+            )
+        case "march":
+            return isEnglishCalendarMonth(
+                token: token,
+                nextToken: nextToken,
+                prevMonth: "february",
+                nextMonth: "april",
+                ns: ns,
+                tagger: tagger
+            )
+        case "august":
+            return isEnglishCalendarMonth(
+                token: token,
+                nextToken: nextToken,
+                prevMonth: "july",
+                nextMonth: "september",
+                ns: ns,
+                tagger: tagger
+            )
+        case "polish":
+            return isEnglishPolishLanguageOrNationality(
+                token: token,
+                nextToken: nextToken,
+                ns: ns,
+                tagger: tagger
+            )
+        case "china":
+            return isEnglishChinaCountry(
+                token: token,
+                nextToken: nextToken,
+                ns: ns
+            )
+        case "danish":
+            return isEnglishDanishLanguageOrNationality(token: token, nextToken: nextToken, ns: ns)
+        case "mandarin":
+            return isEnglishMandarinLanguage(token: token, nextToken: nextToken, ns: ns)
+        default:
+            return false
+        }
+    }
+
+    private static func isEnglishCalendarMonth(
+        token: WordToken,
+        nextToken: WordToken?,
+        prevMonth: String,
+        nextMonth: String,
+        ns: NSString,
+        tagger: TextMechanicsTagger
+    ) -> Bool {
+        let prev = previousToken(before: token.range.location, in: ns)
+        let prevLower = prev?.text.lowercased()
+
+        // Following token disambiguation (lookback path): "may 15", "may 15th", "may 2026", "may and june"
+        if let nextToken {
+            let nextLower = nextToken.text.lowercased()
+            if isCalendarDayOrYear(nextLower) {
+                // Guard against modal + number if any, though "may 15" / "march 2026" is calendar.
+                if let prevLower, ["a", "the", "to", "will", "would", "can", "could", "should", "must", "we", "they", "you", "it", "she", "he"].contains(prevLower) {
+                    return false
+                }
+                return true
+            }
+            if nextLower == "and" || nextLower == "or" {
+                // Wait for the token after "and" or check if there is a month after it already
+                return false
+            }
+            if englishMonthsAll.contains(nextLower) {
+                return nextLower == nextMonth || nextLower == prevMonth
+            }
+            // "an august gathering", "his august presence" -> adjective modifying noun, never capitalize
+            if token.text == "august", let prevLower, ["an", "most", "very", "his", "her", "their", "its", "this", "that"].contains(prevLower) {
+                return false
+            }
+            return false
+        }
+
+        // Immediate boundary path (no nextToken yet):
+        guard let prev, let prevLower else { return false }
+
+        // "<day/ordinal> [of] <month>"
+        if prevLower == "of", let beforeOf = previousToken(before: prev.range.location, in: ns),
+           isCalendarDayOrOrdinal(beforeOf.text.lowercased()) {
+            return true
+        }
+        if isCalendarDayOrOrdinal(prevLower) {
+            return true
+        }
+
+        // "<prevMonth> and <month>" or "<month> and <nextMonth>"
+        if prevLower == "and" || prevLower == "or" || prevLower == "to",
+           let beforeConj = previousToken(before: prev.range.location, in: ns) {
+            let bLower = beforeConj.text.lowercased()
+            if englishMonthsAll.contains(bLower) || bLower == prevMonth || bLower == nextMonth {
+                return true
+            }
+        }
+
+        // Calendar preposition: "in/since/until/during/early/late/last/next/every <month>"
+        if englishCalendarPrepositions.contains(prevLower) {
+            if prevLower == "in" {
+                if let beforeIn = previousToken(before: prev.range.location, in: ns) {
+                    let bLower = beforeIn.text.lowercased()
+                    if englishNonCalendarBeforeIn.contains(bLower) {
+                        return false
+                    }
+                }
+                return true
+            }
+            // "a march", "the march" -> common noun, not calendar; "last/next/early/late/every march" -> calendar
+            if prevLower == "this" && token.text == "march" {
+                return false
+            }
+            return true
+        }
+
+        return false
+    }
+
+    private static func isEnglishPolishLanguageOrNationality(
+        token: WordToken,
+        nextToken: WordToken?,
+        ns: NSString,
+        tagger: TextMechanicsTagger
+    ) -> Bool {
+        let prev = previousToken(before: token.range.location, in: ns)
+        let prevLower = prev?.text.lowercased()
+
+        if let nextToken {
+            let nextLower = nextToken.text.lowercased()
+            if englishPolishCivicNouns.contains(nextLower) {
+                if let prevLower, englishPolishMaterialBefore.contains(prevLower) {
+                    return false
+                }
+                return true
+            }
+            // Tag-confirmed noun/proper context when NLTagger is available (fails closed on Simulator)
+            if let prevLower, ["a", "the", "of", "with"].contains(prevLower) {
+                return false
+            }
+            let tags = tagTokens(in: ns, range: NSUnionRange(token.range, nextToken.range), tagger: tagger)
+            if let nextTag = tags.last?.tag, nextTag == .noun {
+                if let prevLower, ["to", "will", "must", "can", "could", "would", "should", "and"].contains(prevLower) {
+                    return false
+                }
+                if ["the", "a", "an", "it", "off", "up", "my", "your", "his", "her", "their", "this", "that"].contains(nextLower) {
+                    return false
+                }
+                return englishPolishCivicNouns.contains(nextLower)
+            }
+            return false
+        }
+
+        guard let prev, let prevLower else { return false }
+        if englishPolishMaterialBefore.contains(prevLower) { return false }
+        if ["to", "will", "must", "can", "could", "would", "should", "dont", "don't"].contains(prevLower) {
+            return false
+        }
+        if englishPolishVerbs.contains(prevLower) {
+            return true
+        }
+        if ["in", "into", "from"].contains(prevLower) {
+            if let beforePrep = previousToken(before: prev.range.location, in: ns),
+               ["covered", "coated", "dipped", "painted", "stained"].contains(beforePrep.text.lowercased()) {
+                return false
+            }
+            return true
+        }
+        return false
+    }
+
+    private static func isEnglishChinaCountry(
+        token: WordToken,
+        nextToken: WordToken?,
+        ns: NSString
+    ) -> Bool {
+        let prev = previousToken(before: token.range.location, in: ns)
+        let prevLower = prev?.text.lowercased()
+
+        if let nextToken {
+            let nextLower = nextToken.text.lowercased()
+            if englishChinaMaterialAfter.contains(nextLower) {
+                return false
+            }
+            if ["government", "economy", "trade", "policy", "border", "history"].contains(nextLower) {
+                return true
+            }
+            return false
+        }
+
+        guard let prev, let prevLower else { return false }
+        if englishChinaMaterialBefore.contains(prevLower) {
+            return false
+        }
+        if prevLower == "of",
+           let beforeOf = previousToken(before: prev.range.location, in: ns),
+           ["piece", "pieces", "set", "sets", "cup", "cups", "bowl", "bowls", "plate", "plates", "shard", "shards"].contains(beforeOf.text.lowercased()) {
+            return false
+        }
+        if prevLower == "and",
+           let beforeAnd = previousToken(before: prev.range.location, in: ns),
+           englishAdjacentCountries.contains(beforeAnd.text.lowercased()) {
+            return true
+        }
+        if englishChinaCountryMarkers.contains(prevLower) {
+            return true
+        }
+        return false
+    }
+
+    private static func isEnglishDanishLanguageOrNationality(
+        token: WordToken,
+        nextToken: WordToken?,
+        ns: NSString
+    ) -> Bool {
+        let prevLower = previousToken(before: token.range.location, in: ns)?.text.lowercased()
+        if let nextToken {
+            let nextLower = nextToken.text.lowercased()
+            if ["pastry", "pastries", "roll", "rolls"].contains(nextLower) { return false }
+            if ["language", "speaker", "speakers", "author", "writer", "government", "design"].contains(nextLower) {
+                return prevLower != "a" && prevLower != "an"
+            }
+            return false
+        }
+        guard let prevLower else { return false }
+        if ["a", "an", "cheese", "apple", "cherry", "cinnamon", "the", "eat", "ate", "eating"].contains(prevLower) {
+            return false
+        }
+        return englishPolishVerbs.contains(prevLower) || ["in", "into", "from"].contains(prevLower)
+    }
+
+    private static func isEnglishMandarinLanguage(
+        token: WordToken,
+        nextToken: WordToken?,
+        ns: NSString
+    ) -> Bool {
+        let prevLower = previousToken(before: token.range.location, in: ns)?.text.lowercased()
+        if let nextToken {
+            let nextLower = nextToken.text.lowercased()
+            if ["orange", "oranges", "collar", "collars", "duck", "ducks"].contains(nextLower) { return false }
+            if ["chinese", "language", "speaker", "speakers"].contains(nextLower) {
+                return prevLower != "a" && prevLower != "an"
+            }
+            return false
+        }
+        guard let prevLower else { return false }
+        if ["a", "an", "the", "eat", "ate", "eating", "peel", "peeled", "peeling", "sweet"].contains(prevLower) {
+            return false
+        }
+        return englishPolishVerbs.contains(prevLower) || ["in", "into", "from"].contains(prevLower)
+    }
+
+    private static func shouldCapitalizeGerman(
+        base: String,
+        hasPossessive: Bool,
+        token: WordToken,
+        nextToken: WordToken?,
+        ns: NSString
+    ) -> Bool {
+        guard !hasPossessive else { return false }
+        if germanDays.contains(base) || germanMonthsUnambiguous.contains(base) {
+            return true
+        }
+        if base == "august" {
+            if let nextToken, isCalendarDayOrYear(nextToken.text.lowercased()) {
+                return true
+            }
+            if let prev = previousToken(before: token.range.location, in: ns) {
+                let p = prev.text.lowercased()
+                if ["im", "am", "seit", "bis", "ab", "ende", "anfang", "mitte", "letzten", "nächsten"].contains(p) {
+                    return true
+                }
+                if isCalendarDayOrOrdinal(p) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    // MARK: - Shared Guards & Scanning Helpers
+
+    /// True when `word` appears all-lowercase more than once (`count > 1`) in prose outside
+    /// code, math, HTML, front matter, tables, and link destinations/autolinks.
+    static func isRepeatedLowercase(word: String, in ns: NSString, document: MarkdownDocument) -> Bool {
+        let target = splitPossessiveSuffix(word.lowercased()).base
+        guard !target.isEmpty else { return false }
+        var count = 0
+        var i = 0
+        let length = ns.length
+        while i < length {
+            let c = ns.character(at: i)
+            if !PunctuateVoice.isWordCharacter(c) {
+                i += 1
+                continue
+            }
+            let start = i
+            while i < length && PunctuateVoice.isWordCharacter(ns.character(at: i)) {
+                i += 1
+            }
+            let range = NSRange(location: start, length: i - start)
+            let token = ns.substring(with: range)
+            guard token == token.lowercased() else { continue }
+            let tokenBase = splitPossessiveSuffix(token).base
+            guard tokenBase == target else { continue }
+            guard !isIdentifierOrDomainToken(wordRange: range, in: ns) else { continue }
+            guard GrammarVoice.isProseRange(range, in: ns, document: document) else { continue }
+            count += 1
+            if count > 1 { return true }
+        }
+        return false
+    }
+
+    /// True when `wordRange` is part of a domain name, file path, or identifier (`monday.com`, `paris.md`).
+    static func isIdentifierOrDomainToken(wordRange: NSRange, in ns: NSString) -> Bool {
+        let end = NSMaxRange(wordRange)
+        if end < ns.length {
+            let after = ns.character(at: end)
+            if after == 0x2E, end + 1 < ns.length, isASCIIAlphaNumeric(ns.character(at: end + 1)) {
+                return true
+            }
+            if after == 0x40 || after == 0x2F || after == 0x5F {
+                return true
+            }
+        }
+        if wordRange.location > 0 {
+            let before = ns.character(at: wordRange.location - 1)
+            if before == 0x40 || before == 0x2F || before == 0x5F {
+                return true
+            }
+            if before == 0x2E, wordRange.location >= 2, isASCIIAlphaNumeric(ns.character(at: wordRange.location - 2)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func tokenBefore(_ boundary: Int, in ns: NSString) -> WordToken? {
+        var end = boundary
+        guard end > 0 else { return nil }
+        // Trim trailing apostrophe if any
+        if !PunctuateVoice.isWordCharacter(ns.character(at: end - 1)) {
+            return nil
+        }
+        var start = end
+        while start > 0 && PunctuateVoice.isWordCharacter(ns.character(at: start - 1)) {
+            start -= 1
+        }
+        // Trim leading apostrophes
+        while start < end && isApostrophe(ns.character(at: start)) { start += 1 }
+        while end > start && isApostrophe(ns.character(at: end - 1)) { end -= 1 }
+        guard end > start else { return nil }
+        let range = NSRange(location: start, length: end - start)
+        return WordToken(range: range, text: ns.substring(with: range))
+    }
+
+    private static func previousToken(before location: Int, in ns: NSString) -> WordToken? {
+        var i = location
+        while i > 0 {
+            let c = ns.character(at: i - 1)
+            if c == 0x0A || c == 0x0D { return nil }
+            if c == 0x2E {
+                // Allow German ordinal dots like "5." before a space, otherwise treat as sentence boundary.
+                if i >= 2, isASCIIDigit(ns.character(at: i - 2)) {
+                    i -= 1
+                    continue
+                }
+                return nil
+            }
+            if c == 0x21 || c == 0x3F || c == 0x3B || c == 0x3A {
+                // Sentence boundary punctuation
+                return nil
+            }
+            if PunctuateVoice.isWordCharacter(c) || isASCIIDigit(c) {
+                break
+            }
+            i -= 1
+        }
+        guard i > 0 else { return nil }
+        let end = i
+        var start = end
+        while start > 0 {
+            let c = ns.character(at: start - 1)
+            if PunctuateVoice.isWordCharacter(c) || isASCIIDigit(c) || c == 0x2D {
+                start -= 1
+            } else {
+                break
+            }
+        }
+        guard end > start else { return nil }
+        let range = NSRange(location: start, length: end - start)
+        return WordToken(range: range, text: ns.substring(with: range))
+    }
+
+    private static func splitPossessiveSuffix(_ word: String) -> (base: String, suffix: String) {
+        if word.hasSuffix("'s") {
+            return (String(word.dropLast(2)), "'s")
+        }
+        if word.hasSuffix("’s") {
+            return (String(word.dropLast(2)), "’s")
+        }
+        return (word, "")
+    }
+
+    private static func capitalizedWord(_ word: String) -> String {
+        guard let first = word.first else { return word }
+        return String(first).uppercased() + word.dropFirst()
+    }
+
+    private static func isCalendarDayOrYear(_ token: String) -> Bool {
+        if let n = Int(token), (1...31).contains(n) || (1900...2100).contains(n) {
+            return true
+        }
+        return isCalendarDayOrOrdinal(token)
+    }
+
+    private static func isCalendarDayOrOrdinal(_ token: String) -> Bool {
+        if let n = Int(token), (1...31).contains(n) {
+            return true
+        }
+        if englishOrdinalWords.contains(token) {
+            return true
+        }
+        for suffix in ["st", "nd", "rd", "th"] where token.hasSuffix(suffix) {
+            let prefix = String(token.dropLast(2))
+            if let n = Int(prefix), (1...31).contains(n) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func isVerbTag(at token: WordToken, in ns: NSString, tagger: TextMechanicsTagger) -> Bool {
+        // Check a short sentence window around the token
+        let start = max(0, token.range.location - 40)
+        let end = min(ns.length, NSMaxRange(token.range) + 20)
+        let window = NSRange(location: start, length: end - start)
+        let tags = tagTokens(in: ns, range: window, tagger: tagger)
+        return tags.contains { NSIntersectionRange($0.range, token.range).length > 0 && $0.tag == .verb }
+    }
+
+    private static func tagTokens(
+        in ns: NSString,
+        range: NSRange,
+        tagger: TextMechanicsTagger
+    ) -> [(range: NSRange, tag: TextMechanicsWordClass)] {
+        guard range.location >= 0, NSMaxRange(range) <= ns.length, range.length > 0 else { return [] }
+        let substring = ns.substring(with: range)
+        return tagger(substring).map { item in
+            (NSRange(location: range.location + item.range.location, length: item.range.length), item.tag)
+        }
+    }
+
+    private static func isASCIIAlphaNumeric(_ c: unichar) -> Bool {
+        (c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A)
+    }
+
+    private static func isASCIIDigit(_ c: unichar) -> Bool {
+        c >= 0x30 && c <= 0x39
+    }
+
+    private static func isApostrophe(_ c: unichar) -> Bool {
+        c == 0x27 || c == 0x2019
+    }
+}
+
+/// Spacing around punctuation and doubled punctuation (#264): shared by `PunctuateVoice` (as you
+/// type) and `FormattingVoice` (`.formatSpacing` when leaving a block).
+nonisolated enum PunctuationSpacing {
+    private static let space: unichar = 0x20
+    private static let tab: unichar = 0x09
+    private static let newline: unichar = 0x0A
+    private static let comma: unichar = 0x2C
+    private static let period: unichar = 0x2E
+    private static let semicolon: unichar = 0x3B
+    private static let colon: unichar = 0x3A
+    private static let question: unichar = 0x3F
+    private static let exclamation: unichar = 0x21
+
+    private static let knownTLDs: Set<String> = [
+        "com", "org", "net", "edu", "gov", "io", "co", "uk", "de", "fr", "jp", "au", "ca",
+        "dev", "app", "ai", "me", "tv", "cc", "info", "biz", "xyz", "tech", "cloud", "site",
+        "online", "store", "blog", "news", "page", "link", "click", "top", "pro", "club",
+        "gg", "fm", "sh", "rs", "to", "ly", "it", "nl", "es", "se", "no", "fi", "dk", "ch",
+        "at", "be", "pl", "cz", "ru", "cn", "kr", "in", "br", "mx", "ar", "za", "nz", "ie",
+        "pt", "gr", "tr", "il", "ae", "sg", "hk", "tw", "id", "th", "vn", "ph", "my",
+    ]
+
+    private static let knownExtensions: Set<String> = [
+        "txt", "md", "markdown", "swift", "json", "html", "htm", "css", "scss", "js", "jsx",
+        "ts", "tsx", "mjs", "cjs", "py", "rb", "go", "rs", "java", "kt", "kts", "c", "h",
+        "cpp", "hpp", "cc", "m", "mm", "cs", "php", "pl", "sh", "bash", "zsh", "fish", "ps1",
+        "sql", "xml", "yml", "yaml", "toml", "ini", "cfg", "conf", "env", "log", "lock",
+        "csv", "tsv", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "png", "jpg",
+        "jpeg", "gif", "webp", "svg", "ico", "bmp", "tiff", "heic", "mp3", "mp4", "mov",
+        "avi", "mkv", "wav", "flac", "aac", "ogg", "webm", "zip", "tar", "gz", "bz2", "xz",
+        "7z", "rar", "dmg", "pkg", "app", "ipa", "apk", "deb", "rpm", "exe", "dll", "so",
+        "dylib", "framework", "xcodeproj", "xcworkspace", "pbxproj", "plist", "entitlements",
+        "storyboard", "xib", "wasm", "vue", "svelte", "astro", "mdx", "tex", "bib", "rtf",
+        "epub", "otf", "ttf", "woff", "woff2", "gitignore", "gitattributes", "eslintrc",
+        "prettierrc", "editorconfig", "dockerignore", "npmignore", "ds_store",
+    ]
+
+    private static let knownAbbreviations: Set<String> = [
+        "etc", "vs", "fig", "no", "approx", "est", "inc", "corp", "ltd", "jr", "sr",
+        "prof", "rev", "gen", "col", "lt", "sgt", "capt", "gov", "pres", "dept", "vol",
+        "ch", "sec", "pp", "ed", "trans", "jan", "feb", "mar", "apr", "aug", "sept",
+        "sep", "oct", "nov", "dec", "mon", "tue", "wed", "thu", "fri", "sat", "sun",
+        "st", "ave", "blvd", "rd",
+    ]
+
+    static func isFrench(in text: String) -> Bool {
+        if GrammarLanguageSupport.detectLanguage(in: text) == .french { return true }
+        guard text.count < 12 else { return false }
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        return recognizer.dominantLanguage == .french
+    }
+
+    private static func isTargetPunctuation(_ c: unichar) -> Bool {
+        c == comma || c == period || c == semicolon || c == colon || c == question || c == exclamation
+    }
+
+    private static func isCollapsibleDoubled(_ c: unichar) -> Bool {
+        c == comma || c == period || c == semicolon
+    }
+
+    private static func isFrenchSpacedPunctuation(_ c: unichar) -> Bool {
+        c == question || c == exclamation || c == colon || c == semicolon
+    }
+
+    private static func isLetter(_ c: unichar) -> Bool {
+        guard let scalar = Unicode.Scalar(c) else { return false }
+        return CharacterSet.letters.contains(scalar)
+    }
+
+    private static func isLowercaseLetter(_ c: unichar) -> Bool {
+        guard let scalar = Unicode.Scalar(c) else { return false }
+        return CharacterSet.lowercaseLetters.contains(scalar)
+    }
+
+    private static func isDigit(_ c: unichar) -> Bool {
+        c >= 0x30 && c <= 0x39
+    }
+
+    private static func isWordOrDigit(_ c: unichar) -> Bool {
+        isLetter(c) || isDigit(c) || c == 0x27 || c == 0x2019
+    }
+
+    private static func isPrecedingProseChar(_ c: unichar) -> Bool {
+        if isLetter(c) || isDigit(c) { return true }
+        switch c {
+        case 0x22, 0x201D, 0x27, 0x2019, 0x29, 0x5D, 0x2A, 0x5F, 0x7E, 0x60: // " ” ' ’ ) ] * _ ~ `
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Typing-tier fixes at `boundary` (raw-Markdown UTF-16 offset).
+    static func typingEdits(
+        at boundary: Int,
+        ns: NSString,
+        document: MarkdownDocument,
+        isFrench: Bool
+    ) -> [PunctuationEdit] {
+        guard boundary > 0, boundary < ns.length else { return [] }
+        let typed = ns.character(at: boundary)
+        guard PunctuateVoice.isWordBoundary(typed) || typed == newline else { return [] }
+
+        var cursor = boundary
+        while cursor > 0, isWordOrDigit(ns.character(at: cursor - 1)) { cursor -= 1 }
+        guard cursor > 0 else { return [] }
+        let punctEnd = cursor
+        let punctChar = ns.character(at: punctEnd - 1)
+        guard isTargetPunctuation(punctChar) else { return [] }
+        // Wait for a non-matching boundary so `..` can still become `...`.
+        if punctEnd == boundary && typed == punctChar { return [] }
+
+        var punctStart = punctEnd - 1
+        while punctStart > 0, ns.character(at: punctStart - 1) == punctChar { punctStart -= 1 }
+
+        let probe = NSRange(location: punctStart, length: punctEnd - punctStart)
+        guard isProseLocation(punctStart, ns: ns, document: document) else { return [] }
+        return edits(in: probe, ns: ns, isFrench: isFrench)
+    }
+
+    /// Merges spacing edits into `base`, combining adjacent zero-length space insertions with
+    /// word replacements at the same offset so right-to-left application stays unambiguous.
+    static func merge(_ spacingEdits: [PunctuationEdit], into base: [PunctuationEdit]) -> [PunctuationEdit] {
+        guard !spacingEdits.isEmpty else { return base }
+        var result = base
+        for edit in spacingEdits {
+            if edit.range.length == 0,
+               let index = result.firstIndex(where: { $0.range.location == edit.range.location && $0.range.length > 0 }) {
+                result[index].replacement = edit.replacement + result[index].replacement
+                for rule in edit.rules where !result[index].rules.contains(rule) {
+                    result[index].rules.append(rule)
+                }
+                continue
+            }
+            let overlaps = result.contains { existing in
+                let maxExisting = NSMaxRange(existing.range)
+                let maxEdit = NSMaxRange(edit.range)
+                return edit.range.location < maxExisting && existing.range.location < maxEdit
+                    || (edit.range.length == 0 && existing.range.length == 0 && edit.range.location == existing.range.location)
+            }
+            if !overlaps {
+                result.append(edit)
+            }
+        }
+        return result
+    }
+
+    private static func isProseLocation(_ location: Int, ns: NSString, document: MarkdownDocument) -> Bool {
+        guard !GrammarVoice.insideUnclosedSpan(before: location, ns: ns) else { return false }
+        var current: MarkdownNode? = FormattingVoice.node(at: location, under: document.root)
+        guard current?.kind == .text else { return false }
+        while let node = current {
+            switch node.kind {
+            case .code, .codeBlock, .math, .htmlInline, .htmlBlock, .frontMatter, .image, .link, .table, .linkReferenceDefinition:
+                return false
+            default:
+                current = node.parent
+            }
+        }
+        return true
+    }
+
+    /// Scans `range` (within a plain-text prose node) for punctuation spacing and doubled
+    /// punctuation fixes.
+    static func edits(in range: NSRange, ns: NSString, isFrench: Bool) -> [PunctuationEdit] {
+        var out: [PunctuationEdit] = []
+        var i = range.location
+        let limit = min(NSMaxRange(range), ns.length)
+
+        while i < limit {
+            let c = ns.character(at: i)
+            guard isTargetPunctuation(c) else {
+                i += 1
+                continue
+            }
+            // Only process each punctuation run from its first character.
+            if i > 0 && ns.character(at: i - 1) == c {
+                i += 1
+                continue
+            }
+            var runEnd = i + 1
+            while runEnd < ns.length, ns.character(at: runEnd) == c { runEnd += 1 }
+            let runLen = runEnd - i
+
+            // Skip if part of a URL, path, email, query string, hashtag, or snake_case token.
+            if isSpecialToken(around: i, runEnd: runEnd, ns: ns) {
+                i = runEnd
+                continue
+            }
+            // Skip `:shortcode:` emoji (`:smile:`).
+            if c == colon && runLen == 1 && isShortcodeAfter(runEnd, ns: ns) {
+                i = runEnd
+                continue
+            }
+
+            // 1. Space before punctuation.
+            var spaceStart = i
+            while spaceStart > 0, ns.character(at: spaceStart - 1) == space { spaceStart -= 1 }
+            var removeSpaceBefore = spaceStart < i
+            if removeSpaceBefore {
+                if spaceStart == 0 || !isPrecedingProseChar(ns.character(at: spaceStart - 1)) {
+                    removeSpaceBefore = false
+                } else if isFrench && isFrenchSpacedPunctuation(c) {
+                    removeSpaceBefore = false
+                } else if c == period && runLen >= 3 {
+                    removeSpaceBefore = false
+                } else if c == exclamation && runEnd < ns.length && ns.character(at: runEnd) == 0x5B { // ![
+                    removeSpaceBefore = false
+                } else if (c == colon || c == semicolon) && isEmoticonAfter(runEnd, ns: ns) {
+                    removeSpaceBefore = false
+                } else if c == period && runLen == 1 && isDotfileOrExtensionAfter(runEnd, ns: ns) {
+                    removeSpaceBefore = false
+                }
+            }
+
+            // 2. Doubled punctuation (`,,`, `..`, `;;`).
+            let collapseDoubled = runLen == 2 && isCollapsibleDoubled(c)
+                && (spaceStart > 0 && isPrecedingProseChar(ns.character(at: spaceStart - 1)))
+
+            // 3. Space after punctuation when a letter follows.
+            var insertSpaceAfter = false
+            if runLen == 1 || collapseDoubled {
+                if runEnd < ns.length, isLetter(ns.character(at: runEnd)) {
+                    if spaceStart > 0 && isPrecedingProseChar(ns.character(at: spaceStart - 1)) {
+                        insertSpaceAfter = shouldInsertSpaceAfter(
+                            punct: c,
+                            punctStart: i,
+                            runEnd: runEnd,
+                            ns: ns
+                        )
+                    }
+                }
+            }
+
+            if removeSpaceBefore || collapseDoubled || insertSpaceAfter {
+                let editStart = removeSpaceBefore ? spaceStart : i
+                let editRange = NSRange(location: editStart, length: runEnd - editStart)
+                let punctStr = String(UnicodeScalar(c)!)
+                let replacementBase = (collapseDoubled || runLen == 1)
+                    ? punctStr
+                    : String(repeating: punctStr, count: runLen)
+                let replacement = insertSpaceAfter ? replacementBase + " " : replacementBase
+                if replacement != ns.substring(with: editRange) {
+                    out.append(PunctuationEdit(range: editRange, replacement: replacement, rules: [.formatSpacing]))
+                }
+            }
+
+            i = runEnd
+        }
+
+        return out
+    }
+
+    private static func isEmoticonAfter(_ pos: Int, ns: NSString) -> Bool {
+        guard pos < ns.length else { return false }
+        switch ns.character(at: pos) {
+        case 0x29, 0x28, 0x2D, 0x33, 0x2F, 0x7C: // ) ( - 3 / |
+            return true
+        case 0x44, 0x50, 0x70, 0x4F, 0x6F: // D P p O o (only when not starting a word)
+            return pos + 1 >= ns.length || !isLetter(ns.character(at: pos + 1))
+        default:
+            return false
+        }
+    }
+
+    private static func isShortcodeAfter(_ pos: Int, ns: NSString) -> Bool {
+        var end = pos
+        while end < ns.length {
+            let ch = ns.character(at: end)
+            if isLetter(ch) || isDigit(ch) || ch == 0x5F || ch == 0x2D || ch == 0x2B { // _ - +
+                end += 1
+            } else {
+                break
+            }
+        }
+        return end > pos && end < ns.length && ns.character(at: end) == colon
+    }
+
+    private static func isDotfileOrExtensionAfter(_ pos: Int, ns: NSString) -> Bool {
+        guard pos < ns.length, isLowercaseLetter(ns.character(at: pos)) else { return false }
+        var end = pos
+        while end < ns.length, isLetter(ns.character(at: end)) || isDigit(ns.character(at: end)) { end += 1 }
+        let word = ns.substring(with: NSRange(location: pos, length: end - pos)).lowercased()
+        return knownExtensions.contains(word)
+    }
+
+    private static func isSpecialToken(around punctStart: Int, runEnd: Int, ns: NSString) -> Bool {
+        var tokenStart = punctStart
+        while tokenStart > 0 {
+            let c = ns.character(at: tokenStart - 1)
+            if c == space || c == tab || c == newline { break }
+            tokenStart -= 1
+        }
+        var tokenEnd = runEnd
+        while tokenEnd < ns.length {
+            let c = ns.character(at: tokenEnd)
+            if c == space || c == tab || c == newline { break }
+            tokenEnd += 1
+        }
+        let token = ns.substring(with: NSRange(location: tokenStart, length: tokenEnd - tokenStart))
+        if token.contains("://") || token.lowercased().hasPrefix("www.") { return true }
+        if token.contains("/") || token.contains("\\") || token.contains("@") || token.contains("=")
+            || token.contains("&") || token.contains("_") || token.contains("#")
+            || token.contains("<") || token.contains(">") {
+            return true
+        }
+        // Inside an unclosed `<tag ...>` spanning multiple lines/tokens (e.g. `<foo bar=baz\nbim!bop />`).
+        var scan = tokenStart
+        while scan > 0 {
+            let ch = ns.character(at: scan - 1)
+            if ch == 0x3E { break } // '>'
+            if ch == 0x3C { // '<'
+                if scan < ns.length && isLetter(ns.character(at: scan)) {
+                    return true
+                }
+                break
+            }
+            if ch == newline && scan >= 2 && ns.character(at: scan - 2) == newline { break }
+            scan -= 1
+        }
+        return false
+    }
+
+    private static func shouldInsertSpaceAfter(
+        punct: unichar,
+        punctStart: Int,
+        runEnd: Int,
+        ns: NSString
+    ) -> Bool {
+        if punct == exclamation && ns.character(at: runEnd) == 0x5B { return false }
+        if (punct == colon || punct == semicolon) && isEmoticonAfter(runEnd, ns: ns) { return false }
+        // Keep `:shortcode:` emoji intact.
+        if punct == colon && punctStart > 0 && isLetter(ns.character(at: punctStart - 1)) {
+            var afterEnd = runEnd
+            while afterEnd < ns.length, isLetter(ns.character(at: afterEnd)) || isDigit(ns.character(at: afterEnd)) {
+                afterEnd += 1
+            }
+            if afterEnd < ns.length && ns.character(at: afterEnd) == colon { return false }
+        }
+        guard punct == period else { return true }
+
+        // Digit before `.` followed by lowercase letter (e.g. `v1.a` or `3.a`) is a version/section, not prose.
+        if punctStart > 0 && isDigit(ns.character(at: punctStart - 1)) && isLowercaseLetter(ns.character(at: runEnd)) {
+            return false
+        }
+
+        // Inspect contiguous word/dot segments around the period.
+        var leftStart = punctStart
+        while leftStart > 0 {
+            let ch = ns.character(at: leftStart - 1)
+            if isLetter(ch) || isDigit(ch) || ch == period { leftStart -= 1 } else { break }
+        }
+        let left = ns.substring(with: NSRange(location: leftStart, length: punctStart - leftStart))
+
+        // Broken ordered list marker at line start (`1.First`), handled by `.formatLists`.
+        if !left.isEmpty && left.allSatisfy({ $0.isASCII && $0.isNumber }) {
+            var linePos = leftStart
+            while linePos > 0 {
+                let ch = ns.character(at: linePos - 1)
+                if ch == newline { break }
+                if ch != space && ch != tab && ch != 0x3E { break } // space, tab, >
+                linePos -= 1
+            }
+            if linePos == 0 || ns.character(at: linePos - 1) == newline {
+                return false
+            }
+        }
+
+        var rightEnd = runEnd
+        while rightEnd < ns.length {
+            let ch = ns.character(at: rightEnd)
+            if isLetter(ch) || isDigit(ch) || ch == period { rightEnd += 1 } else { break }
+        }
+        let right = ns.substring(with: NSRange(location: runEnd, length: rightEnd - runEnd))
+
+        // Multi-dot tokens (`e.g.`, `i.e.`, `U.S.`, `a.m.`, `sub.domain.com`) stay intact.
+        if left.contains(".") || right.contains(".") { return false }
+
+        // Known abbreviations (`etc.next`, `vs.other`) followed by lowercase stay intact.
+        if isLowercaseLetter(ns.character(at: runEnd)) && knownAbbreviations.contains(left.lowercased()) {
+            return false
+        }
+
+        // Domains and file names (`example.com`, `README.md`, `Package.swift`, `EXAMPLE.COM`).
+        let isUniformCase = right == right.lowercased() || right == right.uppercased()
+        if isUniformCase {
+            let lowerRight = right.lowercased()
+            if knownTLDs.contains(lowerRight) || knownExtensions.contains(lowerRight) {
+                return false
+            }
+        }
+
+        return true
     }
 }
