@@ -1337,7 +1337,7 @@ final class PartnerIntroductionView: NSView {
 /// explaining where to pause the partner for this document or turn it off in Settings › Writing.
 @MainActor
 final class PartnerUndoReminderView: NSView {
-    nonisolated static let messageText = "Pause for this document in Edit › Pause Writing Partner (⌥⌘P), or turn it off in Settings › Writing."
+    nonisolated static let messageText = "Pause for this document in Edit › Writing Partner (⌥⌘P), or turn it off there."
     nonisolated static let preferredSize = NSSize(width: 460, height: 42)
 
     let messageLabel = NSTextField(wrappingLabelWithString: PartnerUndoReminderView.messageText)

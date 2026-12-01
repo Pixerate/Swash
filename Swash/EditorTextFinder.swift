@@ -32,7 +32,9 @@ final class EditorTextFinderClient: NSObject, NSTextFinderClient {
     /// Nonisolated, like the editor's other classes (GOTCHAS #103).
     nonisolated deinit {}
 
-    var isEditable: Bool { textView?.isEditable ?? false }
+    /// True while reading too, when the document can be written, so the find bar offers Replace:
+    /// replacing enters writing first (`shouldReplaceCharacters`); finding doesn't.
+    var isEditable: Bool { textView?.acceptsWritingTriggers ?? false }
     var allowsMultipleSelection: Bool { false }
     var string: String { textView?.string ?? "" }
 
@@ -61,6 +63,8 @@ final class EditorTextFinderClient: NSObject, NSTextFinderClient {
             textView.noteFindReplacement(skipped: skipped)
             return false
         }
+        // Replace and Replace All edit: a document being read enters writing first
+        guard textView.enterWriting(.command, placingCaret: false) else { return false }
         textView.isReplacingFoundText = true
         // Registers the undo step for every range at once, and asks the delegate as typing does
         guard textView.shouldChangeText(inRanges: allowedRanges, replacementStrings: allowedStrings) else {

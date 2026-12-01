@@ -2,7 +2,8 @@ name: PR Build
 
 # Builds the app with the same runner and Xcode as the release workflow, so code that only
 # compiles with a newer local SDK is caught before it reaches main. The App Store variants are
-# built on main by app-store-build.yml instead, which saves each PR job 16-20 minutes (GOTCHAS #133).
+# archived by each release on main (release.yml) instead, which saves each PR job 16-20 minutes
+# (GOTCHAS #133).
 on:
   pull_request:
     branches:
