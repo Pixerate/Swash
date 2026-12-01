@@ -216,7 +216,12 @@ final class WritingPartnerSession {
     static let suggestionReach = 40
 
     /// Active suggestions, in document order.
-    private(set) var suggestions: [Suggestion] = []
+    private(set) var suggestions: [Suggestion] = [] {
+        didSet { if suggestions.isEmpty != oldValue.isEmpty { onMenuStateChange?() } }
+    }
+    /// Called when what the Edit menu's writing partner items can act on may have changed (#318):
+    /// suggestions appear or go, or the active mark changes.
+    var onMenuStateChange: (() -> Void)?
     /// Most recent VoiceOver announcement for a suggestion.
     private(set) var lastAnnouncement: String?
     /// Whether the first-run introduction note is currently visible (#112).
@@ -235,7 +240,9 @@ final class WritingPartnerSession {
     /// Words and phrases the person kept as written: not marked again in this document.
     private var keptMarks: Set<String> = []
     /// The mark whose candidate is shown in place (review, or the caret in it), and which candidate.
-    private(set) var activeMarkID: Int?
+    private(set) var activeMarkID: Int? {
+        didSet { if activeMarkID != oldValue { onMenuStateChange?() } }
+    }
     private var activeCandidate = 0
     /// Whether the person is stepping through the marks.
     private(set) var isReviewing = false

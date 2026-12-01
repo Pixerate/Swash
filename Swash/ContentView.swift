@@ -130,6 +130,8 @@ struct ContentView: View {
     @State private var isPartnerPaused = false
     /// How many of the partner's marks are left to check (#128), for the status bar.
     @State private var partnerMarkCount = 0
+    /// What the Edit menu's writing partner items can act on (#318).
+    @State private var partnerMenuState = PartnerMenuState()
     /// Writing Partner Edits (#229): the partner's edit layers for this document.
     @State private var showPartnerEdits = false
     /// Swash Pro paywall sheet when choosing a Pro-gated partner mode (#268, #269).
@@ -462,6 +464,7 @@ struct ContentView: View {
             editor.activity = activity
             outlineState.select = { heading in editor.reveal(rawLocation: heading.range.location) }
             editor.onPartnerMarksChange = { partnerMarkCount = $0 }
+            editor.onPartnerMenuStateChange = { partnerMenuState = $0 }
             editor.onFindHintChange = { hint in
                 withAnimation(.easeInOut(duration: 0.2)) { findHint = hint }
             }
@@ -693,6 +696,7 @@ struct ContentView: View {
             exportActions: focusedActions.exportActions,
             distractionFree: DistractionFreeToggle(isOn: distractionFree, toggle: focusedActions.toggleDistractionFree),
             partnerPaused: $isPartnerPaused,
+            partnerMenuState: partnerMenuState,
             isDocumentWriting: isEditable && activity.isWriting,
             window: window,
             onExitFullScreen: {
@@ -2190,6 +2194,7 @@ private struct ExportAndWritingCommandsModifier: ViewModifier {
     let exportActions: DocumentExportActions
     let distractionFree: DistractionFreeToggle
     let partnerPaused: Binding<Bool>
+    let partnerMenuState: PartnerMenuState
     let isDocumentWriting: Bool
     let window: NSWindow?
     let onExitFullScreen: () -> Void
@@ -2199,6 +2204,7 @@ private struct ExportAndWritingCommandsModifier: ViewModifier {
             .focusedSceneValue(\.documentExportActions, exportActions)
             .focusedSceneValue(\.distractionFreeToggle, distractionFree)
             .focusedSceneValue(\.partnerPaused, partnerPaused)
+            .focusedSceneValue(\.partnerMenuState, partnerMenuState)
             .focusedSceneValue(\.isDocumentWriting, isDocumentWriting)
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { notification in
                 guard let window, (notification.object as? NSWindow) === window else { return }

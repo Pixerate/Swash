@@ -349,9 +349,45 @@ final class SwashEditorController {
     private(set) var partnerMarkCount = 0
 
     func partnerMarksDidChange(_ count: Int) {
+        partnerMenuStateMayHaveChanged()
         guard count != partnerMarkCount else { return }
         partnerMarkCount = count
         onPartnerMarksChange?(count)
+    }
+
+    // MARK: Edit menu state (#318)
+
+    /// Called with what the Edit menu's writing partner items can act on, so each is disabled
+    /// when choosing it would do nothing. SwiftUI's menu items don't ask the text view's
+    /// `validateUserInterfaceItem`, so the state is published as a focused value instead.
+    var onPartnerMenuStateChange: ((PartnerMenuState) -> Void)?
+    private(set) var partnerMenuState = PartnerMenuState()
+    private var isPartnerMenuStateRefreshQueued = false
+
+    /// Recomputes the menu state on the next turn of the run loop: the partner changes its state
+    /// in the middle of edits and view updates, and several changes come together.
+    func partnerMenuStateMayHaveChanged() {
+        guard !isPartnerMenuStateRefreshQueued else { return }
+        isPartnerMenuStateRefreshQueued = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.isPartnerMenuStateRefreshQueued = false
+            let state = self.currentPartnerMenuState()
+            guard state != self.partnerMenuState else { return }
+            self.partnerMenuState = state
+            self.onPartnerMenuStateChange?(state)
+        }
+    }
+
+    private func currentPartnerMenuState() -> PartnerMenuState {
+        guard let partner = coordinator?.writingPartner else { return PartnerMenuState() }
+        let activeMark = partner.activeMarkID.flatMap { id in partner.marks.first { $0.id == id } }
+        return PartnerMenuState(
+            hasSuggestion: !partner.suggestions.isEmpty,
+            markCount: partner.marks.count,
+            hasOtherChoice: (activeMark?.candidates.count ?? 0) > 1,
+            editCount: partner.layers.edits.count
+        )
     }
 
     // MARK: Edit layers (#229)
@@ -361,6 +397,7 @@ final class SwashEditorController {
     private(set) var partnerLayerEditCount = 0
 
     func partnerLayersDidChange(_ count: Int) {
+        partnerMenuStateMayHaveChanged()
         guard count != partnerLayerEditCount else { return }
         partnerLayerEditCount = count
         onPartnerLayersChange?(count)
@@ -1759,6 +1796,7 @@ struct SwashTextView: NSViewRepresentable {
         context.coordinator.writingPartner.onPauseChange = onPartnerPauseChange
         context.coordinator.writingPartner.onRequestProPaywall = onRequestProPaywall
         context.coordinator.writingPartner.onMarksChange = { [weak controller] count in controller?.partnerMarksDidChange(count) }
+        context.coordinator.writingPartner.onMenuStateChange = { [weak controller] in controller?.partnerMenuStateMayHaveChanged() }
         context.coordinator.writingPartner.onLayersChange = { [weak controller, weak partner = context.coordinator.writingPartner] in
             controller?.partnerLayersDidChange(partner?.layers.edits.count ?? 0)
         }

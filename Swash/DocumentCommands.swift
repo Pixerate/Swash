@@ -104,6 +104,22 @@ struct PartnerPausedKey: FocusedValueKey {
     typealias Value = Binding<Bool>
 }
 
+/// What the Edit menu's writing partner items can act on in the focused document (#318).
+struct PartnerMenuState: Equatable {
+    /// A suggestion the partner is offering (Accept and Dismiss Suggestion).
+    var hasSuggestion = false
+    /// Marks of what it isn't sure about (Review What to Check, Next and Previous to Check).
+    var markCount = 0
+    /// The active mark has another candidate (Show Other Choice).
+    var hasOtherChoice = false
+    /// Edits it made this session (Writing Partner Edits…).
+    var editCount = 0
+}
+
+struct PartnerMenuStateKey: FocusedValueKey {
+    typealias Value = PartnerMenuState
+}
+
 /// Whether the focused document is currently in writing mode and editable (#269, #291).
 struct DocumentWritingKey: FocusedValueKey {
     typealias Value = Bool
@@ -118,6 +134,11 @@ extension FocusedValues {
     var documentFileURL: URL? {
         get { self[DocumentFileURLKey.self] }
         set { self[DocumentFileURLKey.self] = newValue }
+    }
+
+    var partnerMenuState: PartnerMenuState? {
+        get { self[PartnerMenuStateKey.self] }
+        set { self[PartnerMenuStateKey.self] = newValue }
     }
 
     var outlineVisibility: Binding<Bool>? {
@@ -148,6 +169,7 @@ struct DocumentMenuCommands: Commands {
     @FocusedValue(\.outlineVisibility) private var showOutline
     @FocusedValue(\.pixieVisibility) private var showPixie
     @FocusedValue(\.partnerPaused) private var partnerPaused
+    @FocusedValue(\.partnerMenuState) private var partnerMenuState
     @AppStorage("statusStatistic") private var statistic: StatusStatistic = .words
     @FocusedValue(\.isDocumentWriting) private var isDocumentWriting
     @AppStorage(WritingPartnerDefaults.mode) private var storedPartnerMode: WritingPartnerMode = .copyedit
@@ -155,6 +177,9 @@ struct DocumentMenuCommands: Commands {
     private var proBridge: WritingPartnerProBridge { .shared }
     private var effectivePartnerMode: WritingPartnerMode { proBridge.effectiveMode(for: storedPartnerMode) }
     private var partnerMenuEnabled: Bool { handler != nil && (isDocumentWriting ?? false) }
+    /// The partner is on in a document being written: the items below also need something to act on.
+    private var partnerIsWorking: Bool { partnerMenuEnabled && effectivePartnerMode != .off }
+    private var menuState: PartnerMenuState { partnerMenuState ?? PartnerMenuState() }
 
     var body: some Commands {
         CommandGroup(after: .undoRedo) {
@@ -199,13 +224,13 @@ struct DocumentMenuCommands: Commands {
                     }
                 }
                 .keyboardShortcut(.return, modifiers: .option)
-                .disabled(!partnerMenuEnabled || effectivePartnerMode == .off)
+                .disabled(!partnerIsWorking || !menuState.hasSuggestion)
                 Button("Dismiss Suggestion") {
                     if !NSApp.sendAction(#selector(SwashNSTextView.dismissSuggestion(_:)), to: nil, from: nil) {
                         handler?(.dismissSuggestion)
                     }
                 }
-                .disabled(!partnerMenuEnabled || effectivePartnerMode == .off)
+                .disabled(!partnerIsWorking || !menuState.hasSuggestion)
                 // What the partner isn't sure about (#128)
                 Button("Review What to Check") {
                     if !NSApp.sendAction(#selector(SwashNSTextView.reviewPartnerMarks(_:)), to: nil, from: nil) {
@@ -213,33 +238,33 @@ struct DocumentMenuCommands: Commands {
                     }
                 }
                 .keyboardShortcut("'", modifiers: [.command, .option])
-                .disabled(!partnerMenuEnabled || effectivePartnerMode == .off)
+                .disabled(!partnerIsWorking || menuState.markCount == 0)
                 Button("Next to Check") {
                     if !NSApp.sendAction(#selector(SwashNSTextView.nextPartnerMark(_:)), to: nil, from: nil) {
                         handler?(.nextPartnerMark)
                     }
                 }
                 .keyboardShortcut("]", modifiers: [.command, .option])
-                .disabled(!partnerMenuEnabled || effectivePartnerMode == .off)
+                .disabled(!partnerIsWorking || menuState.markCount == 0)
                 Button("Previous to Check") {
                     if !NSApp.sendAction(#selector(SwashNSTextView.previousPartnerMark(_:)), to: nil, from: nil) {
                         handler?(.previousPartnerMark)
                     }
                 }
                 .keyboardShortcut("[", modifiers: [.command, .option])
-                .disabled(!partnerMenuEnabled || effectivePartnerMode == .off)
+                .disabled(!partnerIsWorking || menuState.markCount == 0)
                 Button("Show Other Choice") {
                     _ = NSApp.sendAction(#selector(SwashNSTextView.nextMarkCandidate(_:)), to: nil, from: nil)
                 }
                 .keyboardShortcut("'", modifiers: [.command, .option, .shift])
-                .disabled(!partnerMenuEnabled || effectivePartnerMode == .off)
+                .disabled(!partnerIsWorking || !menuState.hasOtherChoice)
                 Divider()
                 // What the partner changed this session, on its Copyedit and Ghostwrite layers (#229)
                 Button("Writing Partner Edits…") {
                     handler?(.showPartnerEdits)
                 }
                 .keyboardShortcut("e", modifiers: [.command, .option, .shift])
-                .disabled(!partnerMenuEnabled)
+                .disabled(!partnerMenuEnabled || menuState.editCount == 0)
             }
         }
         CommandGroup(after: .pasteboard) {
