@@ -1,5 +1,15 @@
 # swash
 
+## 1.62.0
+
+### Minor Changes
+
+- c651fa6: Add hardware-keyboard shortcuts (⌘1 Formatted, ⌘2 Source) on iPadOS by sharing `ViewModeCommands` across macOS and iPadOS, publishing a stable `viewModeSelection` focused scene value from `IOSContentView`, and preserving raw-Markdown selection and hardware-keyboard focus when switching between Formatted and Source.
+
+### Patch Changes
+
+- 4cd483e: Update `Pixerate/editor` to `0.91.0` and replace the local `MCPServerController`/`MCPToolRouter` settings and target-lifecycle wrapper in `AgentBridge.swift` and `SettingsView.swift` with `PixerateCore`'s `MCPAppBridge` and `PixerateCoreUI`'s `MCPAgentServerSettingsSections`.
+
 ## 1.61.0
 
 ### Minor Changes
