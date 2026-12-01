@@ -255,7 +255,18 @@ struct ContentView: View {
             } else {
                 NavigationSplitView(columnVisibility: outlineColumnVisibility) {
                     DocumentOutlineView(state: outlineState)
-                        .navigationSplitViewColumnWidth(min: 160, ideal: 220, max: 360)
+                        // The same header and widths as a folder window's sidebar (#324)
+                        .safeAreaInset(edge: .top, spacing: 0) {
+                            SidebarHeader {
+                                Text("Outline")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, minHeight: SidebarMetrics.headerRowHeight, alignment: .leading)
+                                    .padding(.leading, 4)
+                                    .accessibilityAddTraits(.isHeader)
+                            }
+                        }
+                        .navigationSplitViewColumnWidth(min: SidebarMetrics.minWidth, ideal: SidebarMetrics.idealWidth, max: SidebarMetrics.maxWidth)
                         // SwiftUI's own sidebar button gets the same identifier in every window, and
                         // AppKit throws when windows sharing "mainToolbar" both add it. See GOTCHAS.
                         .toolbar(removing: .sidebarToggle)

@@ -19,6 +19,31 @@ final class DocumentOutlineState {
     @ObservationIgnored var select: (MarkdownOutline.Heading) -> Void = { _ in }
 }
 
+/// The sidebar's size and header, shared by document and folder windows so the sidebar looks and
+/// opens the same in both (#324).
+enum SidebarMetrics {
+    static let minWidth: CGFloat = 180
+    static let idealWidth: CGFloat = 240
+    static let maxWidth: CGFloat = 420
+    /// The height of the header's control row: a segmented control in a folder window, the title
+    /// in a document window.
+    static let headerRowHeight: CGFloat = 24
+}
+
+/// The strip at the top of a sidebar: the folder window's Files / Search / Outline control and
+/// filter field, or a document window's "Outline" title, with the same padding in both (#324).
+struct SidebarHeader<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(spacing: 6) {
+            content
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+    }
+}
+
 /// Sidebar listing the document's headings; the heading around the caret is highlighted and
 /// choosing one moves the editor there.
 struct DocumentOutlineView: View {
