@@ -753,7 +753,11 @@ class MarkdownEditingTextView: UITextView {
 
     @objc private func indentLine() {
         if acceptPartnerSuggestionAtCaret() { return }
-        if let edit = MarkdownEditingCommands.indent(text: markdownText, selection: markdownSelection) {
+        let text = markdownText
+        let currentFlavor = controller?.flavor ?? flavor
+        let document = cachedDocument(for: text, flavor: currentFlavor)
+        if let edit = MarkdownEditingCommands.indent(text: text, selection: markdownSelection, document: document) {
+            guard edit.text != text else { return }
             applyMarkdownEdit(edit, actionName: "Indent")
         } else {
             insertText("\t")
@@ -761,8 +765,40 @@ class MarkdownEditingTextView: UITextView {
     }
 
     @objc private func outdentLine() {
-        guard let edit = MarkdownEditingCommands.outdent(text: markdownText, selection: markdownSelection) else { return }
+        let text = markdownText
+        let currentFlavor = controller?.flavor ?? flavor
+        let document = cachedDocument(for: text, flavor: currentFlavor)
+        guard let edit = MarkdownEditingCommands.outdent(text: text, selection: markdownSelection, document: document),
+              edit.text != text else { return }
         applyMarkdownEdit(edit, actionName: "Outdent")
+    }
+
+    /// Indents the current list item line without falling back to Writing Partner suggestions or literal tabs.
+    @discardableResult
+    func indentListItem() -> Bool {
+        let text = markdownText
+        let currentFlavor = controller?.flavor ?? flavor
+        let document = cachedDocument(for: text, flavor: currentFlavor)
+        guard let edit = MarkdownEditingCommands.indent(text: text, selection: markdownSelection, document: document),
+              edit.text != text else {
+            return false
+        }
+        applyMarkdownEdit(edit, actionName: "Indent")
+        return true
+    }
+
+    /// Outdents the current list item line.
+    @discardableResult
+    func outdentListItem() -> Bool {
+        let text = markdownText
+        let currentFlavor = controller?.flavor ?? flavor
+        let document = cachedDocument(for: text, flavor: currentFlavor)
+        guard let edit = MarkdownEditingCommands.outdent(text: text, selection: markdownSelection, document: document),
+              edit.text != text else {
+            return false
+        }
+        applyMarkdownEdit(edit, actionName: "Outdent")
+        return true
     }
 
     // MARK: Edit menu
@@ -953,10 +989,14 @@ class MarkdownEditingTextView: UITextView {
         if isShowingFormatPanel {
             inputView = nil
         } else {
+            let active = activeFormats
             inputView = FormatPanelInputView(
                 entries: FormatManifestLayout.formatPanelEntries,
-                activeFormats: activeFormats,
+                activeFormats: active,
+                listIndentation: listIndentationState,
                 apply: { [weak self] command in self?.invokeFormatCommand(command) },
+                indent: { [weak self] in _ = self?.indentListItem() },
+                outdent: { [weak self] in _ = self?.outdentListItem() },
                 close: { [weak self] in self?.toggleFormatPanel() })
         }
         formatPanelButton?.isSelected = isShowingFormatPanel
@@ -1339,6 +1379,14 @@ class MarkdownEditingTextView: UITextView {
         return cached.formatting.document
     }
 
+    /// List indentation state at `markdownSelection`.
+    var listIndentationState: ListIndentationState {
+        let text = markdownText
+        let currentFlavor = controller?.flavor ?? flavor
+        let document = cachedDocument(for: text, flavor: currentFlavor)
+        return ListIndentationState.evaluate(text: text, selection: markdownSelection, document: document)
+    }
+
     /// Formats currently active at `markdownSelection`.
     var activeFormats: Set<FormatCommand> {
         let text = markdownText
@@ -1427,7 +1475,9 @@ class MarkdownEditingTextView: UITextView {
         guard formattingBarEnabled == true else { return }
         let active = activeFormats
         applyActiveFormatsToBarButtons(active)
-        (inputView as? FormatPanelInputView)?.update(activeFormats: active)
+        if let panel = inputView as? FormatPanelInputView {
+            panel.update(activeFormats: active, listIndentation: listIndentationState)
+        }
     }
 
     private func applyActiveFormatsToBarButtons(_ active: Set<FormatCommand>) {
