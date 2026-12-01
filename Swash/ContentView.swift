@@ -379,6 +379,7 @@ struct ContentView: View {
         .focusedSceneValue(\.formatCommandHandler, isEditable ? actions.formatCommand : nil)
         .modifier(exportAndWritingCommands)
         .focusedSceneValue(\.documentCommandHandler, actions.documentCommand)
+        .focusedSceneValue(\.insertImageAction, isEditable ? InsertImageAction { handleDocumentCommand(.insertImage) } : nil)
         .focusedSceneValue(\.documentFileURL, effectiveBaseURL)
         .focusedSceneValue(\.outlineVisibility, hostedOutline == nil ? $showOutline : nil)
         .focusedSceneValue(\.pixieVisibility, Self.pixieInspector == nil ? nil : $showPixie)

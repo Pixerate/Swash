@@ -63,6 +63,28 @@ extension FocusedValues {
     }
 }
 
+#if os(macOS)
+/// Opens the focused document's image picker from the Format menu. A key of its own rather than
+/// `documentCommandHandler`, so this file still builds without DocumentCommands.swift in
+/// scripts/run_rich_render_tests.sh; a struct for the same reason as `FormatCommandHandler`.
+struct InsertImageAction {
+    let perform: () -> Void
+
+    func callAsFunction() { perform() }
+}
+
+struct InsertImageActionKey: FocusedValueKey {
+    typealias Value = InsertImageAction
+}
+
+extension FocusedValues {
+    var insertImageAction: InsertImageAction? {
+        get { self[InsertImageActionKey.self] }
+        set { self[InsertImageActionKey.self] = newValue }
+    }
+}
+#endif
+
 /// The focused document's Markdown flavor and a request to switch it (ContentView asks how to convert).
 struct MarkdownFlavorSelection {
     let current: MarkdownFlavor
@@ -84,7 +106,7 @@ extension FocusedValues {
 struct FormatMenuCommands: Commands {
     @FocusedValue(\.formatCommandHandler) private var handler
     #if os(macOS)
-    @FocusedValue(\.documentCommandHandler) private var documentHandler
+    @FocusedValue(\.insertImageAction) private var insertImage
     #endif
     @FocusedValue(\.markdownFlavorSelection) private var flavorSelection
     
@@ -108,7 +130,7 @@ struct FormatMenuCommands: Commands {
             }
             .disabled(handler == nil)
             Divider()
-            Button("Insert Image…") { documentHandler?(.insertImage) }
+            Button("Insert Image…") { insertImage?() }
                 .disabled(handler == nil || flavorSelection?.current == .slack)
             Button("Insert Footnote") { handler?(.footnote) }
                 .disabled(handler == nil)
