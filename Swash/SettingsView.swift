@@ -288,11 +288,25 @@ private struct WritingPartnerSettingsView: View {
     @State private var proseStats = WritingPartnerStats.load(voice: .punctuate)
     @State private var chatStats = WritingPartnerStats.load(voice: .chat)
     var access: PixerateAccess = .shared
+    var previewStoredMode: WritingPartnerMode?
     @AppStorage(WritingPartnerDefaults.curlyQuotes) private var curlyQuotes = false
     @AppStorage(WritingPartnerDefaults.quickNoteTidy) private var quickNoteTidy = true
     @AppStorage(WritingPartnerDefaults.suggestions) private var suggestions = true
     @AppStorage(WritingPartnerDefaults.announceMarks) private var announceMarks = false
     @State private var showLearnedRules = false
+    @State private var showProPaywall = false
+
+    private var activeStoredMode: WritingPartnerMode {
+        previewStoredMode ?? mode
+    }
+
+    private var effectiveMode: WritingPartnerMode {
+        activeStoredMode.effective(isSubscribed: access.isSubscribed)
+    }
+
+    private var hasLapsedGhostwrite: Bool {
+        activeStoredMode.hasLapsedGhostwrite(isSubscribed: access.isSubscribed)
+    }
 
     private var provider: WritingPartnerProvider {
         WritingPartnerDefaults.provider()
@@ -331,19 +345,29 @@ private struct WritingPartnerSettingsView: View {
     var body: some View {
         Form {
             Section {
-                Picker("Writing partner", selection: $mode) {
-                    ForEach(WritingPartnerMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
+                if access.isSubscribed {
+                    Picker("Writing partner", selection: $mode) {
+                        ForEach(WritingPartnerMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                } else {
+                    WritingPartnerModePicker(
+                        selection: Binding(
+                            get: { effectiveMode },
+                            set: { mode = $0 }
+                        ),
+                        onRequirePro: { showProPaywall = true }
+                    )
                 }
-                .pickerStyle(.segmented)
                 Toggle(isOn: $suggestions) {
                     Text("Suggestions")
                     Text("Underlines fixes it isn't sure of instead of making them. Review with ⌥⌘' or the count in the status bar.")
                 }
-                .disabled(mode == .off)
+                .disabled(effectiveMode == .off)
                 Toggle("Announce suggestions with VoiceOver", isOn: $announceMarks)
-                    .disabled(mode == .off || !suggestions)
+                    .disabled(effectiveMode == .off || !suggestions)
                 LabeledContent("Voice") {
                     Text(WritingPartnerVoice.summary(for: flavor))
                         .foregroundStyle(.secondary)
@@ -351,13 +375,17 @@ private struct WritingPartnerSettingsView: View {
             } header: {
                 Text("Writing Partner")
             } footer: {
-                Text(mode.isOn ? "\(mode.summary) Every fix is its own undo step. Edit › Writing Partner Edits shows what it changed this session, to revert one edit or a whole layer." : mode.summary)
+                if hasLapsedGhostwrite {
+                    Text("Ghostwrite comes back with Swash Pro.")
+                        .settingsFooterStyle()
+                }
+                Text(effectiveMode.isOn ? "\(effectiveMode.summary) Every fix is its own undo step. Edit › Writing Partner Edits shows what it changed this session, to revert one edit or a whole layer." : effectiveMode.summary)
                     .settingsFooterStyle()
                 Link("What the writing partner sends", destination: URL(string: "https://github.com/Pixerate/Swash/blob/main/docs/writing-partner-privacy.md")!)
                     .font(.footnote)
             }
 
-            WritingPartnerStyleSection(level: mode)
+            WritingPartnerStyleSection(level: effectiveMode)
 
             Section {
                 LabeledContent("When you pause") {
@@ -373,7 +401,7 @@ private struct WritingPartnerSettingsView: View {
                         Text("Basic fixes only").foregroundStyle(.secondary)
                     }
                 }
-                .disabled(mode == .off)
+                .disabled(effectiveMode == .off)
                 if let languageReason = unsupportedLanguageReason {
                     LabeledContent("Language") {
                         Text(languageReason)
@@ -386,11 +414,7 @@ private struct WritingPartnerSettingsView: View {
                     PixerateProPaywall(
                         store: access.store,
                         title: "Swash Pro",
-                        features: [
-                            "Ghostwrite: prose rewritten and filled out in place when you pause",
-                            "Grammar, structure and house style suggestions when you pause",
-                            "Quick Note tidy-up on pause or save"
-                        ],
+                        features: PixerateAccountSections.proFeatures(),
                         termsURL: PixerateAccess.termsURL,
                         privacyURL: PixerateAccess.privacyURL,
                         directMessage: "Sign in to use Pixerate Pro or a complimentary subscription."
@@ -398,10 +422,10 @@ private struct WritingPartnerSettingsView: View {
                 }
             } footer: {
                 if !access.isSubscribed {
-                    Text("Copyedit works on this Mac without Swash Pro. Without it, or offline, Ghostwrite uses Copyedit and Apple Intelligence on this Mac.")
+                    Text("Copyedit works on this Mac without Swash Pro. Ghostwrite and Quick Note tidy-up require Swash Pro.")
                         .settingsFooterStyle()
                 } else {
-                    Text("Sends the paragraph you just wrote to Pixerate on pause: for corrections in Copyedit, and to rewrite it in Ghostwrite. Code, math, and tables are never sent.")
+                    Text("Sends the paragraph you just wrote to Pixerate on pause: for corrections in Copyedit, and to rewrite it in Ghostwrite. Code, math, and tables are never sent. Offline, the partner carries on on this Mac.")
                         .settingsFooterStyle()
                 }
             }
@@ -414,7 +438,7 @@ private struct WritingPartnerSettingsView: View {
                 Text("Converts straight quotes, dashes (--, ---), and ellipses (...) in prose only. Undo with ⌘Z to teach the partner to do it less.")
                     .settingsFooterStyle()
             }
-            .disabled(mode == .off)
+            .disabled(effectiveMode == .off)
 
             Section {
                 DisclosureGroup(isExpanded: $showLearnedRules) {
@@ -462,14 +486,75 @@ private struct WritingPartnerSettingsView: View {
                     .disabled(stats.rules.isEmpty)
                 }
             }
-            .disabled(mode == .off)
+            .disabled(effectiveMode == .off)
         }
         .formStyle(.grouped)
         .frame(height: 520)
+        .task {
+            guard !access.isPreview else { return }
+            await access.start()
+        }
+        .sheet(isPresented: $showProPaywall) {
+            SwashProPaywallSheet(access: access, onUnlocked: {
+                mode = .ghostwrite
+            })
+        }
         .onAppear { reloadStats() }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             reloadStats()
         }
+    }
+}
+
+/// Segmented mode picker used when Swash Pro is not active (#268): `Off` and `Copyedit` switch
+/// normally, while `Ghostwrite` shows a lock and opens Swash Pro instead of selecting.
+private struct WritingPartnerModePicker: View {
+    @Binding var selection: WritingPartnerMode
+    var onRequirePro: () -> Void
+
+    var body: some View {
+        LabeledContent("Writing partner") {
+            HStack(spacing: 2) {
+                segmentButton(title: WritingPartnerMode.off.title, isSelected: selection == .off) {
+                    selection = .off
+                }
+                segmentButton(title: WritingPartnerMode.copyedit.title, isSelected: selection == .copyedit) {
+                    selection = .copyedit
+                }
+                Button(action: onRequirePro) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "lock.fill")
+                            .font(.caption2)
+                        Text(WritingPartnerMode.ghostwrite.title)
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Ghostwrite, Swash Pro")
+                .accessibilityHint("Opens Swash Pro")
+            }
+            .padding(2)
+            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
+        }
+    }
+
+    @ViewBuilder
+    private func segmentButton(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .fontWeight(isSelected ? .medium : .regular)
+                .foregroundStyle(isSelected ? .primary : .secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(isSelected ? AnyShapeStyle(.background) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 5))
+                .shadow(color: isSelected ? .black.opacity(0.1) : .clear, radius: 1, y: 0.5)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -624,6 +709,13 @@ private extension View {
     WritingPartnerSettingsView(access: .preview(distribution: .appStore))
 }
 
+#Preview("Writing Partner Settings (Lapsed Ghostwrite)", traits: .sectionContainer) {
+    WritingPartnerSettingsView(
+        access: .preview(distribution: .appStore),
+        previewStoredMode: .ghostwrite
+    )
+}
+
 #Preview("Writing Partner Settings (Swash Pro)", traits: .sectionContainer) {
     WritingPartnerSettingsView(
         access: .preview(
@@ -660,5 +752,50 @@ private extension View {
 
 #Preview("Account Settings", traits: .sectionContainer) {
     AccountSettingsView(access: .preview(distribution: .appStore))
+}
+
+private struct PartnerIntroductionPreview: NSViewRepresentable {
+    var access: PixerateAccess
+
+    func makeNSView(context: Context) -> PartnerIntroductionView {
+        let view = PartnerIntroductionView(frame: NSRect(origin: .zero, size: PartnerIntroductionView.preferredSize))
+        view.isPresentedAsSheet = true
+        view.configure(
+            onChooseMode: { _ in },
+            onRequirePro: {},
+            isSubscribed: access.isSubscribed,
+            onDismiss: {}
+        )
+        return view
+    }
+
+    func updateNSView(_ nsView: PartnerIntroductionView, context: Context) {}
+}
+
+#Preview("Partner Introduction (Free)") {
+    PartnerIntroductionPreview(access: .preview(distribution: .appStore))
+        .frame(width: PartnerIntroductionView.preferredSize.width, height: PartnerIntroductionView.preferredSize.height)
+}
+
+#Preview("Partner Introduction (Swash Pro)") {
+    PartnerIntroductionPreview(
+        access: .preview(
+            distribution: .appStore,
+            entitlements: PixerateEntitlements(
+                entitlements: [PixerateEntitlement.swashPro],
+                grants: [
+                    PixerateEntitlementGrant(
+                        entitlement: PixerateEntitlement.swashPro,
+                        source: "app_store",
+                        via: "customer",
+                        productId: "com.pixerate.swash.pro.monthly",
+                        ownership: "PURCHASED"
+                    )
+                ],
+                supportId: "SWSH-4X9Q"
+            )
+        )
+    )
+    .frame(width: PartnerIntroductionView.preferredSize.width, height: PartnerIntroductionView.preferredSize.height)
 }
 #endif

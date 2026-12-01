@@ -547,6 +547,74 @@ final class WritingPartnerTests: XCTestCase {
         XCTAssertEqual(harness.text, "#Heading\n\nBody updated")
     }
 
+    func testProperCapitalsTypingUndoAndPauseMarks() throws {
+        let harness = try editor()
+        harness.textView.becomeFirstResponder()
+
+        type("meet on monday ", in: harness)
+        waitForPartner(harness)
+        XCTAssertEqual(harness.text, "Meet on Monday ")
+
+        harness.textView.undoManager?.undo()
+        harness.pump(0.15)
+        waitForPartner(harness)
+        XCTAssertEqual(harness.text, "Meet on monday ")
+        let stats = WritingPartnerStats.load(UserDefaults.standard)
+        XCTAssertEqual(stats.weight(.properCapitals), 0.5, accuracy: 0.001)
+
+        // Pause-tier proper noun marks using injected tagger (works deterministically on Simulator).
+        // With no pause provider the local proper-capitals pass runs synchronously; with Apple
+        // Intelligence available on the runner it would wait on an on-device request instead.
+        let savedAvailability = (WritingBandleaderFactory.isPixerateAvailable, WritingBandleaderFactory.isOnDeviceAvailable)
+        defer {
+            WritingBandleaderFactory.isPixerateAvailable = savedAvailability.0
+            WritingBandleaderFactory.isOnDeviceAvailable = savedAvailability.1
+        }
+        WritingBandleaderFactory.isPixerateAvailable = { false }
+        WritingBandleaderFactory.isOnDeviceAvailable = { false }
+        let pauseHarness = try editor("I visited paris yesterday.")
+        let host = try XCTUnwrap(pauseHarness.coordinator.partnerHost)
+        pauseHarness.coordinator.writingPartner.properCapitalsNameTaggerForTesting = { text in
+            let ns = text as NSString
+            let r = ns.range(of: "paris")
+            return r.location == NSNotFound ? [] : [(r, .placeName)]
+        }
+        let detector = WritingPauseDetector(pauseDelay: 0)
+        detector.noteTyping(
+            character: 0x2E,
+            paragraph: pauseHarness.text,
+            range: NSRange(location: 0, length: (pauseHarness.text as NSString).length),
+            caret: (pauseHarness.text as NSString).length,
+            enterEndedSentence: false
+        )
+        pauseHarness.coordinator.writingPartner.setPauseDetectorForTesting(detector)
+        pauseHarness.coordinator.writingPartner.triggerPauseCheckForTesting(in: host)
+        pauseHarness.pump(0.1)
+        XCTAssertEqual(pauseHarness.coordinator.writingPartner.marks.map(\.original), ["paris"])
+
+        // Typing a second lowercase occurrence clears the mark automatically
+        pauseHarness.textView.selectedRange = NSRange(location: (pauseHarness.text as NSString).length, length: 0)
+        type(" Love paris ", in: pauseHarness)
+        waitForPartner(pauseHarness)
+        XCTAssertTrue(pauseHarness.coordinator.writingPartner.marks.isEmpty)
+    }
+
+    func testProperCapitalsNLTaggerOnDevice() throws {
+        let sample = "I flew to paris to meet sarah."
+        let nlTags = ProperCapitals.defaultNameTagger(sample)
+        let hasNameTag = nlTags.contains { $0.tag == .placeName || $0.tag == .personalName }
+        try XCTSkipUnless(hasNameTag, "NLTagger .nameType returns no tags on this Simulator (GOTCHAS #102)")
+        let edits = ProperCapitals.pauseEdits(
+            paragraph: sample,
+            paragraphRange: NSRange(location: 0, length: (sample as NSString).length),
+            documentText: sample,
+            caret: (sample as NSString).length,
+            flavor: .github,
+            mode: .copyedit
+        )
+        XCTAssertFalse(edits.isEmpty)
+    }
+
     /// Types `string` through `UITextInput.replace(_:withText:)` so UIKit registers an undoable edit.
     private func typeUndoably(_ string: String, in textView: MarkdownEditingTextView) {
         for character in string {
@@ -634,6 +702,65 @@ final class WritingPartnerTests: XCTestCase {
         textView.isEditable = false
         session.prewarmBandleaderIfNeeded(in: host)
         XCTAssertEqual(stub.prewarmCount, 4)
+    }
+
+    // MARK: Unmatched Quotes & Brackets (#267)
+
+    func testUnmatchedQuoteMarksOpenerAndAcceptsAtSentenceEnd() throws {
+        let initial = "He said \"I'll be there."
+        let harness = try editor(initial)
+        let host = try XCTUnwrap(harness.coordinator.partnerHost)
+        let partner = harness.coordinator.writingPartner
+        partner.setBandleaderForTesting(nil)
+        harness.caret(after: initial)
+
+        partner.triggerPauseCheckForTesting(in: host)
+        waitForPartner(harness)
+
+        XCTAssertEqual(harness.text, initial, "Never auto-edits on pause")
+        XCTAssertEqual(partner.marks.count, 1)
+        XCTAssertEqual(partner.marks.first?.range, NSRange(location: 8, length: 1))
+        XCTAssertEqual(partner.marks.first?.closingMark, "\"")
+
+        XCTAssertTrue(partner.reviewMarks(in: host))
+        XCTAssertTrue(harness.textView.acceptPartnerSuggestionAtCaret())
+        waitForPartner(harness)
+        XCTAssertEqual(harness.text, "He said \"I'll be there.\"")
+        XCTAssertTrue(partner.marks.isEmpty)
+    }
+
+    func testMultiParagraphQuotationClearsPriorParagraphMark() throws {
+        let initial = "\"Para 1.\n\n\"Para 2."
+        let harness = try editor(initial)
+        let host = try XCTUnwrap(harness.coordinator.partnerHost)
+        let partner = harness.coordinator.writingPartner
+        partner.setBandleaderForTesting(nil)
+        harness.caret(after: initial)
+
+        partner.triggerPauseCheckForTesting(in: host)
+        waitForPartner(harness)
+
+        XCTAssertEqual(partner.marks.map(\.range.location), [10])
+    }
+
+    func testGhostwriteSurvivesLapsedProAndResumes() {
+        let suite = "ios-ghostwrite-pro-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        let saved = WritingBandleaderFactory.isPixerateAvailable
+        defer {
+            WritingBandleaderFactory.isPixerateAvailable = saved
+            defaults.removePersistentDomain(forName: suite)
+        }
+
+        defaults.set(WritingPartnerMode.ghostwrite.rawValue, forKey: WritingPartnerDefaults.mode)
+        WritingBandleaderFactory.isPixerateAvailable = { false }
+        XCTAssertEqual(WritingPartnerDefaults.mode(defaults), .copyedit)
+        XCTAssertEqual(WritingPartnerDefaults.storedMode(defaults), .ghostwrite)
+        XCTAssertEqual(defaults.string(forKey: WritingPartnerDefaults.mode), WritingPartnerMode.ghostwrite.rawValue)
+
+        WritingBandleaderFactory.isPixerateAvailable = { true }
+        XCTAssertEqual(WritingPartnerDefaults.mode(defaults), .ghostwrite)
     }
 }
 
