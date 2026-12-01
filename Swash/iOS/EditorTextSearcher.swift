@@ -48,7 +48,8 @@ final class EditorTextSearcher: NSObject, UITextSearching, UIFindInteractionDele
 
     var selectedTextRange: UITextRange? { textView?.selectedTextRange }
 
-    var supportsTextReplacement: Bool { textView?.isEditable ?? false }
+    /// While reading too: Replace enters writing first, Find alone doesn't (READING_AND_WRITING_PLAN.md 1.2).
+    var supportsTextReplacement: Bool { textView.map { $0.isEditable || $0.controller?.activity?.canWrite == true } ?? false }
 
     func compare(_ foundRange: UITextRange, toRange: UITextRange, document: AnyHashable??) -> ComparisonResult {
         guard let textView else { return .orderedSame }
@@ -79,12 +80,12 @@ final class EditorTextSearcher: NSObject, UITextSearching, UIFindInteractionDele
     }
 
     func replace(foundTextRange: UITextRange, document: AnyHashable??, withText replacement: String) {
-        guard let textView, let range = nsRange(foundTextRange) else { return }
+        guard let textView, let range = nsRange(foundTextRange), textView.enterWriting(.command, focus: false) else { return }
         textView.replaceFoundRanges([range], with: replacement, actionName: "Replace")
     }
 
     func replaceAll(queryString: String, options: UITextSearchOptions, withText replacement: String) {
-        guard let textView else { return }
+        guard let textView, textView.enterWriting(.command, focus: false) else { return }
         let skipped = textView.replaceFoundRanges(textView.findMatches(of: queryString, options: options),
                                                   with: replacement, actionName: "Replace All")
         textView.noteReplaceAll(queryString, skipped: skipped)

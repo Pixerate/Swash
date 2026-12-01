@@ -58,13 +58,13 @@ final class SizeClassContinuityTests: XCTestCase {
     }
 
     /// The document screen at compact width, with a long document.
-    private func hostDocument() throws -> (UIHostingController<AnyView>, MarkdownEditingTextView) {
+    private func hostDocument(startingIn activity: DocumentActivity? = nil) throws -> (UIHostingController<AnyView>, MarkdownEditingTextView) {
         var text = "# Fold Test\n\n"
         for index in 1...60 { text += "## Section \(index)\n\nParagraph \(index): the quick brown fox.\n\n" }
         let box = DocumentBox(SwashDocument(text: text))
         self.box = box
         let binding = Binding(get: { box.document }, set: { box.document = $0 })
-        let host = UIHostingController(rootView: AnyView(NavigationStack { IOSContentView(document: binding, fileURL: nil) }))
+        let host = UIHostingController(rootView: AnyView(NavigationStack { IOSContentView(document: binding, fileURL: nil, startingIn: activity) }))
         self.host = host
         host.traitOverrides.horizontalSizeClass = .compact
 
@@ -135,6 +135,50 @@ final class SizeClassContinuityTests: XCTestCase {
             XCTAssertFalse(current.isFirstResponder, "the keyboard came up \(label)")
             XCTAssertTrue(current.controller?.activity === activity, "the reading/writing state was replaced \(label)")
             XCTAssertTrue(activity.isWriting, "the document left writing \(label)")
+        }
+    }
+
+    /// Writing entered by a tap (READING_AND_WRITING_PLAN.md PR 5) keeps its caret, keyboard and
+    /// state across folds.
+    func testWritingEnteredByATapSurvivesSizeClassChanges() throws {
+        let (host, original) = try hostDocument(startingIn: .reading)
+        let activity = try XCTUnwrap(original.controller?.activity)
+        XCTAssertFalse(activity.isWriting)
+        let visible = original.bounds.inset(by: original.adjustedContentInset)
+        original.handleReadingTap(at: CGPoint(x: visible.midX, y: visible.minY + 60))
+        pump()
+        XCTAssertTrue(activity.isWriting, "the tap didn't enter writing")
+        XCTAssertTrue(original.isFirstResponder)
+        let selection = original.selectedRange
+
+        for sizeClass in sizeClasses {
+            host.traitOverrides.horizontalSizeClass = sizeClass
+            pump(0.6)
+            let label = "at size class \(sizeClass.rawValue)"
+            let current = try XCTUnwrap(EditorHarness.find(MarkdownEditingTextView.self, in: host.view), "no editor \(label)")
+            XCTAssertTrue(current === original, "the editor's text view was rebuilt \(label)")
+            XCTAssertTrue(current.controller?.activity === activity, "the reading/writing state was replaced \(label)")
+            XCTAssertTrue(activity.isWriting, "the document left writing \(label)")
+            XCTAssertTrue(current.isEditable, "the editor went read-only \(label)")
+            XCTAssertEqual(current.selectedRange, selection, "caret moved \(label)")
+            wait(until: { current.isFirstResponder }, timeout: 3)
+            XCTAssertTrue(current.isFirstResponder, "focus lost \(label)")
+        }
+    }
+
+    /// A document still being read stays in reading across folds: folding isn't a trigger.
+    func testReadingSurvivesSizeClassChanges() throws {
+        let (host, original) = try hostDocument(startingIn: .reading)
+        let activity = try XCTUnwrap(original.controller?.activity)
+        for sizeClass in sizeClasses {
+            host.traitOverrides.horizontalSizeClass = sizeClass
+            pump(0.6)
+            let label = "at size class \(sizeClass.rawValue)"
+            let current = try XCTUnwrap(EditorHarness.find(MarkdownEditingTextView.self, in: host.view), "no editor \(label)")
+            XCTAssertTrue(current.controller?.activity === activity, "the reading/writing state was replaced \(label)")
+            XCTAssertFalse(activity.isWriting, "folding entered writing \(label)")
+            XCTAssertFalse(current.isEditable, "the editor became editable \(label)")
+            XCTAssertNil(current.inputAccessoryView, "the formatting bar came back \(label)")
         }
     }
 

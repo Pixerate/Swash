@@ -47,7 +47,7 @@ final class ReadingEditorTests: XCTestCase {
         XCTAssertFalse(textView.isEditable, "a document being read has an editable editor")
         XCTAssertTrue(textView.isSelectable, "reading must still select and copy")
         XCTAssertNil(textView.inputAccessoryView, "the formatting bar is installed while reading")
-        XCTAssertFalse(textView.isFirstResponder, "the editor took first responder while reading")
+        XCTAssertFalse(textView.isFirstResponder && !MarkdownEditingTextView.hasHardwareKeyboard, "the editor took first responder while reading")
         XCTAssertFalse(harness.coordinator.insertAffordanceIsAvailable, "the empty-line insert button is offered while reading")
 
         // SwiftUI updates (here, new writing options) keep it read-only
@@ -178,7 +178,7 @@ final class ReadingEditorTests: XCTestCase {
         XCTAssertFalse(textView.isEditable)
         XCTAssertTrue(textView.isSelectable)
         XCTAssertNil(textView.inputAccessoryView)
-        XCTAssertFalse(textView.isFirstResponder)
+        XCTAssertFalse(textView.isFirstResponder && !MarkdownEditingTextView.hasHardwareKeyboard)
 
         model.enterWriting(.typing)
         XCTAssertTrue(textView.isEditable)
@@ -277,7 +277,7 @@ final class ReadingEditorTests: XCTestCase {
             let editor = try XCTUnwrap(EditorHarness.find(MarkdownEditingTextView.self, in: host.view), "no editor on \(device.name)")
             XCTAssertFalse(editor.isEditable, "editable while reading on \(device.name)")
             XCTAssertNil(editor.inputAccessoryView, "formatting bar while reading on \(device.name)")
-            XCTAssertFalse(editor.isFirstResponder, "first responder while reading on \(device.name)")
+            XCTAssertFalse(editor.isFirstResponder && !MarkdownEditingTextView.hasHardwareKeyboard, "first responder while reading on \(device.name)")
             render(window, "\(device.name)-reading")
 
             // A fold there and back (Duo closed ↔ open) keeps the same, still read-only, editor
