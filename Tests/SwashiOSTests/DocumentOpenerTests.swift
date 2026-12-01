@@ -23,17 +23,82 @@ final class TestDocument: UIDocument {
 @MainActor
 final class DocumentOpenerTests: XCTestCase {
     private var tempFolder: URL!
+    private var beginBackgroundTaskCount = 0
+    private var endBackgroundTaskCount = 0
+    private var nextBackgroundTaskID = 100
+    private var stubbedOpenDocuments: [UIDocument] = []
 
     override func setUpWithError() throws {
         try super.setUpWithError()
         tempFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: tempFolder, withIntermediateDirectories: true)
+        resetDocumentOpenerHooks()
     }
 
     override func tearDownWithError() throws {
+        resetDocumentOpenerHooks()
         try? FileManager.default.removeItem(at: tempFolder)
         tempFolder = nil
         try super.tearDownWithError()
+    }
+
+    private func resetDocumentOpenerHooks() {
+        DocumentOpener.cancelPendingBackgroundSave()
+        DocumentOpener.backgroundSaveDebounceInterval = .milliseconds(750)
+        DocumentOpener.openDocumentsProvider = { DocumentOpener.openDocuments() }
+        DocumentOpener.beginBackgroundTaskHandler = { name, expirationHandler in
+            UIApplication.shared.beginBackgroundTask(withName: name, expirationHandler: expirationHandler)
+        }
+        DocumentOpener.endBackgroundTaskHandler = { taskID in
+            UIApplication.shared.endBackgroundTask(taskID)
+        }
+        DocumentOpener.saveDocumentsHandler = { await DocumentOpener.save($0) }
+        beginBackgroundTaskCount = 0
+        endBackgroundTaskCount = 0
+        nextBackgroundTaskID = 100
+        stubbedOpenDocuments = []
+    }
+
+    private func installBackgroundSaveTestHooks(documents: [UIDocument]) {
+        stubbedOpenDocuments = documents
+        DocumentOpener.backgroundSaveDebounceInterval = .milliseconds(80)
+        DocumentOpener.openDocumentsProvider = { [weak self] in
+            self?.stubbedOpenDocuments ?? []
+        }
+        DocumentOpener.beginBackgroundTaskHandler = { [weak self] _, _ in
+            guard let self else { return .invalid }
+            self.beginBackgroundTaskCount += 1
+            self.nextBackgroundTaskID += 1
+            return UIBackgroundTaskIdentifier(rawValue: self.nextBackgroundTaskID)
+        }
+        DocumentOpener.endBackgroundTaskHandler = { [weak self] _ in
+            self?.endBackgroundTaskCount += 1
+        }
+    }
+
+    private func makeDirtyDocument(name: String = "Note.md", initial: String = "Initial", updated: String = "Updated") async throws -> TestDocument {
+        let fileURL = tempFolder.appendingPathComponent(name)
+        let doc = TestDocument(fileURL: fileURL)
+        doc.savedText = initial
+        let created = await doc.save(to: fileURL, for: .forCreating)
+        XCTAssertTrue(created)
+
+        doc.savedText = updated
+        doc.updateChangeCount(.done)
+        XCTAssertTrue(doc.hasUnsavedChanges)
+        return doc
+    }
+
+    private func waitUntil(timeout: Duration = .seconds(2), _ condition: () -> Bool) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now + timeout
+        while !condition() {
+            if clock.now >= deadline {
+                XCTFail("Timed out waiting for condition")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     func testFindOpenDocumentsInHierarchy() {
@@ -111,6 +176,158 @@ final class DocumentOpenerTests: XCTestCase {
     func testHandleRejectsNonSwashScheme() {
         let httpURL = URL(string: "https://example.com/note")!
         XCTAssertFalse(DocumentOpener.handle(httpURL))
+    }
+
+    func testSaveOpenDocumentsOnBackgroundDoesNotSaveImmediatelyOnTransientDeactivation() async throws {
+        let fileURL = tempFolder.appendingPathComponent("TransientNote.md")
+        let doc = TestDocument(fileURL: fileURL)
+        doc.savedText = "Initial"
+        let created = await doc.save(to: fileURL, for: .forCreating)
+        XCTAssertTrue(created)
+
+        doc.savedText = "Unsaved edit"
+        doc.updateChangeCount(.done)
+        XCTAssertTrue(doc.hasUnsavedChanges)
+
+        let windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = try XCTUnwrap(windowScene?.windows.first)
+        let originalRoot = window.rootViewController
+        let docVC = UIDocumentViewController(document: doc)
+        window.rootViewController = docVC
+        defer { window.rootViewController = originalRoot }
+
+        let callsBefore = doc.saveCallCount
+        DocumentOpener.saveOpenDocumentsOnBackground()
+        try await Task.sleep(for: .milliseconds(100))
+
+        // Transient deactivation should debounce rather than saving immediately within 100ms.
+        XCTAssertEqual(doc.saveCallCount, callsBefore)
+    }
+
+    func testTransientDeactivationCancelledOnReturnToActive() async throws {
+        let doc = try await makeDirtyDocument(name: "CancelledNote.md")
+        installBackgroundSaveTestHooks(documents: [doc])
+        let callsBefore = doc.saveCallCount
+
+        DocumentOpener.saveOpenDocumentsOnBackground()
+        try await Task.sleep(for: .milliseconds(20))
+        DocumentOpener.cancelPendingBackgroundSave()
+
+        // Wait past the 80ms debounce window to verify no save or background task occurs.
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(doc.saveCallCount, callsBefore)
+        XCTAssertEqual(beginBackgroundTaskCount, 0)
+        XCTAssertEqual(endBackgroundTaskCount, 0)
+        XCTAssertTrue(doc.hasUnsavedChanges)
+    }
+
+    func testRapidDeactivationBurstCoalescesIntoSingleBackgroundSave() async throws {
+        let doc = try await makeDirtyDocument(name: "BurstNote.md")
+        installBackgroundSaveTestHooks(documents: [doc])
+        let callsBefore = doc.saveCallCount
+
+        for _ in 0..<4 {
+            DocumentOpener.saveOpenDocumentsOnBackground()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        // Still within the trailing debounce window of the last call.
+        XCTAssertEqual(doc.saveCallCount, callsBefore)
+        XCTAssertEqual(beginBackgroundTaskCount, 0)
+
+        try await waitUntil { self.endBackgroundTaskCount == 1 }
+        XCTAssertEqual(beginBackgroundTaskCount, 1)
+        XCTAssertEqual(endBackgroundTaskCount, 1)
+        XCTAssertEqual(doc.saveCallCount, callsBefore + 1)
+        XCTAssertFalse(doc.hasUnsavedChanges)
+    }
+
+    func testInactiveThenBackgroundFlushesImmediatelyWithoutDuplicateSave() async throws {
+        let doc = try await makeDirtyDocument(name: "ImmediateFlushNote.md")
+        installBackgroundSaveTestHooks(documents: [doc])
+        let callsBefore = doc.saveCallCount
+
+        DocumentOpener.saveOpenDocumentsOnBackground()
+        DocumentOpener.saveOpenDocumentsOnBackground(immediately: true)
+
+        XCTAssertEqual(beginBackgroundTaskCount, 1)
+        try await waitUntil { self.endBackgroundTaskCount == 1 }
+        try await Task.sleep(for: .milliseconds(120))
+
+        XCTAssertEqual(beginBackgroundTaskCount, 1)
+        XCTAssertEqual(endBackgroundTaskCount, 1)
+        XCTAssertEqual(doc.saveCallCount, callsBefore + 1)
+        XCTAssertFalse(doc.hasUnsavedChanges)
+    }
+
+    func testCleanOrEmptyDocumentsSkipBackgroundTask() async throws {
+        let fileURL = tempFolder.appendingPathComponent("CleanNote.md")
+        let cleanDoc = TestDocument(fileURL: fileURL)
+        cleanDoc.savedText = "Clean"
+        let created = await cleanDoc.save(to: fileURL, for: .forCreating)
+        XCTAssertTrue(created)
+        XCTAssertFalse(cleanDoc.hasUnsavedChanges)
+
+        installBackgroundSaveTestHooks(documents: [cleanDoc])
+        let callsBefore = cleanDoc.saveCallCount
+
+        DocumentOpener.saveOpenDocumentsOnBackground()
+        try await Task.sleep(for: .milliseconds(120))
+        DocumentOpener.saveOpenDocumentsOnBackground(immediately: true)
+        try await Task.sleep(for: .milliseconds(40))
+
+        XCTAssertEqual(beginBackgroundTaskCount, 0)
+        XCTAssertEqual(endBackgroundTaskCount, 0)
+        XCTAssertEqual(cleanDoc.saveCallCount, callsBefore)
+
+        installBackgroundSaveTestHooks(documents: [])
+        DocumentOpener.saveOpenDocumentsOnBackground(immediately: true)
+        try await Task.sleep(for: .milliseconds(40))
+
+        XCTAssertEqual(beginBackgroundTaskCount, 0)
+        XCTAssertEqual(endBackgroundTaskCount, 0)
+    }
+
+    func testInFlightSaveCoalescesFollowUpAndOnlyRewritesWhenDirty() async throws {
+        let doc = try await makeDirtyDocument(name: "InFlightNote.md", initial: "V1", updated: "V2")
+        installBackgroundSaveTestHooks(documents: [doc])
+
+        var saveContinuation: CheckedContinuation<Void, Never>?
+        var enteredFirstSave = false
+        DocumentOpener.saveDocumentsHandler = { docs in
+            let result = await DocumentOpener.save(docs)
+            if !enteredFirstSave {
+                enteredFirstSave = true
+                await withCheckedContinuation { continuation in
+                    saveContinuation = continuation
+                }
+            }
+            return result
+        }
+
+        let callsBefore = doc.saveCallCount
+        DocumentOpener.saveOpenDocumentsOnBackground(immediately: true)
+        try await waitUntil { saveContinuation != nil }
+
+        XCTAssertEqual(beginBackgroundTaskCount, 1)
+        XCTAssertEqual(endBackgroundTaskCount, 0)
+
+        // Trigger another immediate save while the first is in flight and add a mid-save edit.
+        doc.savedText = "V3"
+        doc.updateChangeCount(.done)
+        DocumentOpener.saveOpenDocumentsOnBackground(immediately: true)
+        XCTAssertEqual(beginBackgroundTaskCount, 1)
+
+        saveContinuation?.resume()
+        saveContinuation = nil
+
+        try await waitUntil { self.endBackgroundTaskCount == 1 }
+        XCTAssertEqual(beginBackgroundTaskCount, 1)
+        XCTAssertEqual(endBackgroundTaskCount, 1)
+        XCTAssertEqual(doc.saveCallCount, callsBefore + 2)
+        XCTAssertFalse(doc.hasUnsavedChanges)
+        let onDisk = try String(contentsOf: doc.fileURL, encoding: .utf8)
+        XCTAssertEqual(onDisk, "V3")
     }
 }
 #endif
