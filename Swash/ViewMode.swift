@@ -33,8 +33,8 @@ enum ViewMode: String, CaseIterable, Identifiable {
 
     var tooltip: String {
         switch self {
-        case .edit: return "Show source"
-        case .preview: return "Edit text"
+        case .edit: return "Show Markdown source (⌘2)"
+        case .preview: return "Show formatted text (⌘1)"
         }
     }
 }

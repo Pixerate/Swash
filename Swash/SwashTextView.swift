@@ -117,6 +117,15 @@ final class SwashEditorController {
         pendingFind = showingReplace
     }
 
+    /// Focuses the live text view (without entering writing) and opens the find or replace bar.
+    @MainActor
+    func presentFind(showingReplace: Bool) {
+        guard let textView = textView as? SwashNSTextView else { return }
+        textView.window?.makeFirstResponder(textView)
+        textView.textFinder.performAction(showingReplace ? .showReplaceInterface : .showFindInterface)
+        textView.refreshFindHint()
+    }
+
     /// Opens the find bar in `textView` if "Show in Source" asked for it and it's a new editor.
     fileprivate func showPendingFind(in textView: SwashNSTextView, isNewEditor: Bool) {
         guard isNewEditor, let showingReplace = pendingFind else { return }
