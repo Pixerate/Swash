@@ -44,7 +44,7 @@ extension FormatShortcut {
 /// The focused editor's handler for Format menu commands. A struct, not a bare closure: a closure
 /// passed straight to a generic such as `focusedSceneValue(_:_:)` is wrapped in a new reabstraction
 /// thunk on every call, so its bits differ each pass even when it's stored once, and SwiftUI, which
-/// compares focused values by their bits, re-ran DocumentGroup in a loop (GOTCHAS #116). Make it
+/// compares focused values by their bits, re-ran DocumentGroup in a loop (GOTCHAS #142). Make it
 /// once and publish the same value.
 struct FormatCommandHandler {
     let perform: (FormatCommand) -> Void
