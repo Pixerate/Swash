@@ -26,12 +26,15 @@ struct SwashApp: App {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
+                DocumentOpener.cancelPendingBackgroundSave()
                 // Notes saved by the share extension open when Swash comes to the front
                 if let note = DocumentOpener.importInbox() {
                     DocumentOpener.open(note)
                 }
-            case .inactive, .background:
+            case .inactive:
                 DocumentOpener.saveOpenDocumentsOnBackground()
+            case .background:
+                DocumentOpener.saveOpenDocumentsOnBackground(immediately: true)
             @unknown default:
                 break
             }

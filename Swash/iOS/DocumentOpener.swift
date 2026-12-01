@@ -16,6 +16,22 @@ enum DocumentOpener {
     /// Shared with the share extension, which leaves notes in its `Inbox` folder.
     nonisolated static let appGroupIdentifier = "group.com.pixerate.Swash"
 
+    /// Trailing debounce interval applied to `.inactive` scene deactivations before saving.
+    static var backgroundSaveDebounceInterval: Duration = .milliseconds(750)
+    static var openDocumentsProvider: () -> [UIDocument] = { openDocuments() }
+    static var beginBackgroundTaskHandler: (String?, (@MainActor @Sendable () -> Void)?) -> UIBackgroundTaskIdentifier = { name, expirationHandler in
+        UIApplication.shared.beginBackgroundTask(withName: name, expirationHandler: expirationHandler)
+    }
+    static var endBackgroundTaskHandler: (UIBackgroundTaskIdentifier) -> Void = { taskID in
+        UIApplication.shared.endBackgroundTask(taskID)
+    }
+    static var saveDocumentsHandler: ([UIDocument]) async -> Bool = { await save($0) }
+
+    private static var pendingBackgroundSaveTask: Task<Void, Never>?
+    private static var activeBackgroundSaveTask: Task<Void, Never>?
+    private static var activeBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    private static var needsFollowUpBackgroundSave = false
+
     static var documentsFolder: URL {
         get throws {
             try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
@@ -162,22 +178,71 @@ enum DocumentOpener {
         return allSucceeded
     }
 
+    /// Returns open, non-closed documents that currently have unsaved changes.
+    private static func unsavedOpenDocuments() -> [UIDocument] {
+        openDocumentsProvider().filter { !$0.documentState.contains(.closed) && $0.hasUnsavedChanges }
+    }
+
+    /// Cancels any pending debounced `.inactive` save when the scene becomes active again.
+    /// An already-running coordinated write is allowed to finish cleanly.
+    static func cancelPendingBackgroundSave() {
+        pendingBackgroundSaveTask?.cancel()
+        pendingBackgroundSaveTask = nil
+    }
+
     /// Saves all open documents on scene backgrounding or deactivation, requesting background execution time.
-    static func saveOpenDocumentsOnBackground() {
-        var taskID: UIBackgroundTaskIdentifier = .invalid
-        taskID = UIApplication.shared.beginBackgroundTask(withName: "SwashSaveOpenDocuments") {
-            if taskID != .invalid {
-                UIApplication.shared.endBackgroundTask(taskID)
-                taskID = .invalid
-            }
+    ///
+    /// Pass `immediately: false` (default) for transient `.inactive` transitions so brief system overlays
+    /// (Control Center, Notification Center) are debounced, and `immediately: true` on `.background`
+    /// to flush right away before iOS suspends the process.
+    static func saveOpenDocumentsOnBackground(immediately: Bool = false) {
+        cancelPendingBackgroundSave()
+        guard !immediately else {
+            performBackgroundSave()
+            return
         }
-        Task { @MainActor in
-            await saveOpenDocuments()
-            if taskID != .invalid {
-                UIApplication.shared.endBackgroundTask(taskID)
-                taskID = .invalid
-            }
+
+        pendingBackgroundSaveTask = Task { @MainActor in
+            try? await Task.sleep(for: backgroundSaveDebounceInterval)
+            guard !Task.isCancelled else { return }
+            pendingBackgroundSaveTask = nil
+            performBackgroundSave()
         }
+    }
+
+    private static func performBackgroundSave() {
+        if activeBackgroundSaveTask != nil {
+            needsFollowUpBackgroundSave = true
+            return
+        }
+
+        let initialUnsaved = unsavedOpenDocuments()
+        guard !initialUnsaved.isEmpty else { return }
+
+        needsFollowUpBackgroundSave = false
+        activeBackgroundTaskID = beginBackgroundTaskHandler("SwashSaveOpenDocuments") {
+            endActiveBackgroundTaskIfNeeded()
+        }
+
+        activeBackgroundSaveTask = Task { @MainActor in
+            var pendingDocs = initialUnsaved
+            while !pendingDocs.isEmpty {
+                needsFollowUpBackgroundSave = false
+                await saveDocumentsHandler(pendingDocs)
+                guard needsFollowUpBackgroundSave else { break }
+                pendingDocs = unsavedOpenDocuments()
+            }
+            activeBackgroundSaveTask = nil
+            needsFollowUpBackgroundSave = false
+            endActiveBackgroundTaskIfNeeded()
+        }
+    }
+
+    private static func endActiveBackgroundTaskIfNeeded() {
+        guard activeBackgroundTaskID != .invalid else { return }
+        let taskID = activeBackgroundTaskID
+        activeBackgroundTaskID = .invalid
+        endBackgroundTaskHandler(taskID)
     }
 
     /// Hands `url` to the browser as if the user had picked it. Files outside the app's own folder
