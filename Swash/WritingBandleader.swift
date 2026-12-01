@@ -804,7 +804,13 @@ nonisolated final class BandleaderSessionMemory: @unchecked Sendable {
         let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         return learnedVocabulary.contains(trimmed) || learnedVocabulary.contains(trimmed.lowercased())
+            || Self.isInPersonalDictionary(trimmed)
     }
+
+    /// Whether the person's own spelling dictionary has the word: Learn Spelling on the Mac
+    /// (`NSSpellChecker.hasLearnedWord`) or on iPhone and iPad (`UITextChecker.hasLearnedWord`).
+    /// Set by the app; the test runners leave it answering no (#317).
+    nonisolated(unsafe) static var isInPersonalDictionary: (String) -> Bool = { _ in false }
 
     var vocabulary: Set<String> {
         learnedVocabulary

@@ -1237,6 +1237,19 @@ class SwashNSTextView: NSTextView {
         coordinator.writingPartner.acceptMark(id: choice[0], candidate: choice[1], in: self, coordinator: coordinator)
     }
 
+    @objc private func learnMarkSpelling(_ sender: NSMenuItem) {
+        guard let coordinator = delegate as? SwashTextView.Coordinator, let id = sender.representedObject as? Int,
+              let mark = coordinator.writingPartner.marks.first(where: { $0.id == id }) else { return }
+        NSSpellChecker.shared.learnWord(mark.original)
+        coordinator.writingPartner.keep(markID: id, in: self, coordinator: coordinator)
+    }
+
+    @objc private func learnSuggestionSpelling(_ sender: NSMenuItem) {
+        guard let coordinator = delegate as? SwashTextView.Coordinator, let word = sender.representedObject as? String else { return }
+        NSSpellChecker.shared.learnWord(word)
+        _ = coordinator.writingPartner.dismissSuggestion(in: self, coordinator: coordinator)
+    }
+
     @objc private func keepMarkAsWritten(_ sender: NSMenuItem) {
         guard let coordinator = delegate as? SwashTextView.Coordinator, let id = sender.representedObject as? Int else { return }
         coordinator.writingPartner.keep(markID: id, in: self, coordinator: coordinator)
@@ -1281,6 +1294,13 @@ class SwashNSTextView: NSTextView {
             keep.target = self
             keep.representedObject = mark.id
             menu?.insertItem(.separator(), at: 0)
+            // A spelling mark: teach the person's dictionary, so the word is accepted everywhere (#317)
+            if mark.edit.rules.contains(.spelling), mark.markRange == nil, !mark.original.contains(" ") {
+                let learn = NSMenuItem(title: "Learn Spelling", action: #selector(learnMarkSpelling(_:)), keyEquivalent: "")
+                learn.target = self
+                learn.representedObject = mark.id
+                menu?.insertItem(learn, at: 0)
+            }
             menu?.insertItem(keep, at: 0)
             for (index, candidate) in mark.candidates.enumerated().reversed() {
                 let item = NSMenuItem(title: "Use “\(candidate)”", action: #selector(acceptMarkCandidate(_:)), keyEquivalent: "")
@@ -1299,6 +1319,12 @@ class SwashNSTextView: NSTextView {
             let dismiss = NSMenuItem(title: "Dismiss Suggestion", action: #selector(dismissSuggestion(_:)), keyEquivalent: "")
             dismiss.target = self
             menu?.insertItem(.separator(), at: 0)
+            if suggestion.edit.rules.contains(.spelling), !suggestion.edit.original.contains(" ") {
+                let learn = NSMenuItem(title: "Learn Spelling", action: #selector(learnSuggestionSpelling(_:)), keyEquivalent: "")
+                learn.target = self
+                learn.representedObject = suggestion.edit.original
+                menu?.insertItem(learn, at: 0)
+            }
             menu?.insertItem(dismiss, at: 0)
             menu?.insertItem(accept, at: 0)
         }
