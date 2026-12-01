@@ -1435,6 +1435,32 @@ struct InteractionRunner {
                  coordGhost.writingPartner.setBandleaderForTesting(nil)
              }
 
+             // Short-sentence pause punctuation (#263): only after Enter or moving caret off the line,
+             // and even when no bandleader provider is configured.
+             do {
+                 defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+                 let initial = "First paragraph.\n\n\n\nSecond paragraph."
+                 let boxShort = TextBox(initial)
+                 let tvShort = makeEditor(boxShort, styled: false)
+                 let coordShort = tvShort.delegate as! SwashTextView.Coordinator
+                 let detShort = WritingPauseDetector(pauseDelay: 0.05)
+                 coordShort.writingPartner.setPauseDetectorForTesting(detShort)
+                 let insertOffset = ("First paragraph.\n\n" as NSString).length
+                 tvShort.setSelectedRange(NSRange(location: insertOffset, length: 0))
+                 typeEach("Very true", into: tvShort)
+                 pump(0.15)
+                 log("writing-partner-short-sentence-waits-at-caret", "type 'Very true' and pause at line end",
+                     boxShort.text, expect: "First paragraph.\n\nVery true\n\nSecond paragraph.")
+                 caretAfter("Second paragraph.", in: tvShort)
+                 waitForPartner(tvShort)
+                 log("writing-partner-short-sentence-pause", "move caret off line",
+                     boxShort.text, expect: "First paragraph.\n\nVery true.\n\nSecond paragraph.")
+                 tvShort.undoManager?.undo()
+                 pump(0.1)
+                 log("writing-partner-short-sentence-undo", "⌘Z",
+                     boxShort.text, expect: "First paragraph.\n\nVery true\n\nSecond paragraph.")
+             }
+
              // Inline MCP Agent Presence & Bidirectional Cursor Remapping (#151)
              do {
                  defaults.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)

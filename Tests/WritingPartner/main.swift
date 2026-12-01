@@ -2236,6 +2236,95 @@ do {
     check(!WritingPartnerDefaults.announceMarks(UserDefaults(suiteName: "marks-tests-empty")!), "Announcing marks is off unless asked for")
 }
 
+// 16. Short-sentence pause punctuation (#263)
+do {
+    func pauseShort(_ text: String, caret: Int? = nil, flavor: MarkdownFlavor = .github) -> (automatic: [PartnerEdit], suggestions: [PartnerEdit]) {
+        let doc = MarkdownDocument.parse(text, flavor: flavor)
+        return PunctuateVoice.shortSentencePauseEdits(text: text, document: doc, flavor: flavor, caret: caret)
+    }
+    func appliedPause(_ text: String, caret: Int? = nil) -> String {
+        let result = pauseShort(text, caret: caret)
+        var ns = text as NSString
+        for edit in result.automatic.sorted(by: { $0.range.location > $1.range.location }) {
+            ns = ns.replacingCharacters(in: edit.range, with: edit.replacement) as NSString
+        }
+        return ns as String
+    }
+
+    // Typing tier still leaves < 4-word lines unpunctuated on Enter
+    check(type("First paragraph.\n\nVery true\n").text == "First paragraph.\n\nVery true\n",
+          "Typing tier leaves short sentence unpunctuated on Enter")
+    check(type("First paragraph.\n\nI agree\n").text == "First paragraph.\n\nI agree\n",
+          "Typing tier leaves 2-word verb sentence unpunctuated on Enter")
+
+    // High-confidence short sentences between punctuated paragraphs
+    check(appliedPause("First paragraph.\n\nVery true\n\nSecond paragraph.") == "First paragraph.\n\nVery true.\n\nSecond paragraph.",
+          "Pause tier adds full stop to 'Very true'")
+    check(appliedPause("First paragraph!\n\nI agree\n\nSecond paragraph?") == "First paragraph!\n\nI agree.\n\nSecond paragraph?",
+          "Pause tier adds full stop to 'I agree'")
+    check(appliedPause("First paragraph.\n\nIt works\n\nSecond paragraph.") == "First paragraph.\n\nIt works.\n\nSecond paragraph.",
+          "Pause tier adds full stop to 'It works'")
+    check(appliedPause("First paragraph.\n\nWe tried\n\nSecond paragraph.") == "First paragraph.\n\nWe tried.\n\nSecond paragraph.",
+          "Pause tier adds full stop to 'We tried'")
+    check(appliedPause("First paragraph.\n\nNot yet\n\nSecond paragraph.") == "First paragraph.\n\nNot yet.\n\nSecond paragraph.",
+          "Pause tier adds full stop to 'Not yet'")
+    check(appliedPause("First paragraph.\n\nMakes sense\n\nSecond paragraph.") == "First paragraph.\n\nMakes sense.\n\nSecond paragraph.",
+          "Pause tier adds full stop to 'Makes sense'")
+    check(appliedPause("First paragraph.\n\nIt's true\n\nSecond paragraph.") == "First paragraph.\n\nIt's true.\n\nSecond paragraph.",
+          "Pause tier adds full stop to 'It's true'")
+    check(appliedPause("First paragraph.\n\nWhy not\n\nSecond paragraph.") == "First paragraph.\n\nWhy not?\n\nSecond paragraph.",
+          "Pause tier adds question mark to 'Why not'")
+    check(appliedPause("First paragraph.\n\nDid it\n\nSecond paragraph.") == "First paragraph.\n\nDid it?\n\nSecond paragraph.",
+          "Pause tier adds question mark to 'Did it'")
+    check(appliedPause("First paragraph.\n\nHow so\n\nSecond paragraph.") == "First paragraph.\n\nHow so?\n\nSecond paragraph.",
+          "Pause tier adds question mark to 'How so'")
+
+    // Caret guard: resting on the candidate line does NOT punctuate; after Enter or moving off DOES
+    let restingDoc = "First paragraph.\n\nVery true\n\nSecond paragraph."
+    let lineEndCaret = ("First paragraph.\n\nVery true" as NSString).length
+    check(pauseShort(restingDoc, caret: lineEndCaret).automatic.isEmpty,
+          "Does not punctuate while caret rests at end of short line")
+    check(pauseShort(restingDoc, caret: lineEndCaret - 2).automatic.isEmpty,
+          "Does not punctuate while caret is inside short line")
+    check(appliedPause(restingDoc, caret: lineEndCaret + 1) == "First paragraph.\n\nVery true.\n\nSecond paragraph.",
+          "Punctuates once Enter or caret move leaves the short line")
+
+    // Excluded cases
+    check(pauseShort("First paragraph.\n\n## Very true\n\nSecond paragraph.").automatic.isEmpty, "Headings excluded")
+    check(pauseShort("First paragraph.\n\nNext steps\n\nSecond paragraph.").automatic.isEmpty, "Title lines excluded")
+    check(pauseShort("First paragraph.\n\nBackground\n\nSecond paragraph.").automatic.isEmpty, "Single-word title excluded")
+    check(pauseShort("First paragraph.\n\nHow it works\n\nSecond paragraph.").automatic.isEmpty, "Title 'How it works' excluded")
+    check(pauseShort("First paragraph.\n\n- Very true\n\nSecond paragraph.").automatic.isEmpty, "Bullet list items excluded")
+    check(pauseShort("First paragraph.\n\n1. I agree\n\nSecond paragraph.").automatic.isEmpty, "Ordered list items excluded")
+    check(pauseShort("First paragraph.\n\n- [ ] Not yet\n\nSecond paragraph.").automatic.isEmpty, "Task list items excluded")
+    check(pauseShort("First paragraph.\n\nHi Sam\n\nSecond paragraph.").automatic.isEmpty, "Greetings excluded")
+    check(pauseShort("First paragraph.\n\nThanks\n\nSecond paragraph.").automatic.isEmpty, "Thanks excluded")
+    check(pauseShort("First paragraph.\n\nBest regards\n\nSecond paragraph.").automatic.isEmpty, "Sign-offs excluded")
+    check(pauseShort("First paragraph.\n\nCheers\n\nSecond paragraph.").automatic.isEmpty, "Cheers excluded")
+    check(pauseShort("First paragraph.\n\nVery true\n\nSecond paragraph.", flavor: .slack).automatic.isEmpty, "Slack chat excluded")
+    check(pauseShort("Very true\n\nSecond paragraph.").automatic.isEmpty, "Top of document without preceding paragraph excluded")
+    check(pauseShort("First paragraph.\n\nVery true").automatic.isEmpty, "Bottom of document without following paragraph excluded")
+    check(pauseShort("First paragraph without stop\n\nVery true\n\nSecond paragraph.").automatic.isEmpty,
+          "Unpunctuated preceding paragraph excluded")
+    check(pauseShort("First paragraph.\n\nVery true\n\nSecond paragraph without stop").automatic.isEmpty,
+          "Unpunctuated following paragraph excluded")
+    check(pauseShort("First paragraph.\n\n```\nVery true\n```\n\nSecond paragraph.").automatic.isEmpty, "Code blocks excluded")
+    check(pauseShort("First paragraph.\n\n`Very true`\n\nSecond paragraph.").automatic.isEmpty, "Inline code excluded")
+    check(pauseShort("First paragraph.\n\n$x = 1$\n\nSecond paragraph.").automatic.isEmpty, "Math excluded")
+    check(pauseShort("First paragraph.\n\nhttps://example.com\n\nSecond paragraph.").automatic.isEmpty, "URLs excluded")
+
+    // Low-confidence Suggestions (single-word replies & bare verb phrases)
+    let agreed = pauseShort("First paragraph.\n\nAgreed\n\nSecond paragraph.")
+    check(agreed.automatic.isEmpty && agreed.suggestions.count == 1 && agreed.suggestions[0].replacement == "Agreed.",
+          "Single-word reply 'Agreed' goes to low-confidence Suggestions")
+    let checkResults = pauseShort("First paragraph.\n\nCheck results\n\nSecond paragraph.")
+    check(checkResults.automatic.isEmpty && checkResults.suggestions.count == 1 && checkResults.suggestions[0].replacement == "results.",
+          "Bare verb phrase 'Check results' goes to low-confidence Suggestions")
+    let titleCaseResults = pauseShort("First paragraph.\n\nCheck Results\n\nSecond paragraph.")
+    check(titleCaseResults.automatic.isEmpty && titleCaseResults.suggestions.isEmpty,
+          "Title-cased 'Check Results' is excluded as a title")
+}
+
 runFormattingTests()
 
 print("\(passes) passed, \(failures) failed")
