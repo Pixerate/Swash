@@ -11,14 +11,15 @@ import PixerateCoreUI
 import PixerateStore
 
 struct SettingsView: View {
-    private enum Tab: Hashable {
+    private enum Tab: String, Hashable {
         case general, appearance, writing, agents, account
         #if !APP_STORE
         case updates
         #endif
     }
 
-    @State private var selection: Tab = .general
+    /// The tab Settings shows, remembered so another window can open it on one (#314).
+    @AppStorage(WritingPartnerDefaults.settingsTabKey) private var selection: Tab = .general
 
     var body: some View {
         TabView(selection: $selection) {
@@ -374,7 +375,8 @@ private struct WritingPartnerSettingsView: View {
                 }
             }
 
-            WritingPartnerStyleSection(level: effectiveMode)
+            // The style alone: the same sample whatever the mode, so it plays with the partner Off (#314)
+            WritingPartnerStyleSection()
 
             Section {
                 LabeledContent("When you pause") {

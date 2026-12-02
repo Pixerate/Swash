@@ -269,6 +269,21 @@ nonisolated enum WritingPartnerDefaults {
     static let formattingActionName = "Formatting"
     /// How the partner's fixes look: the id of a Flair text treatment (#100).
     static let style = "writingPartnerStyle"
+    /// The tab the Mac's Settings window shows (`SettingsView.Tab`'s raw value), so the mode
+    /// introduction can open it on Writing (#314).
+    static let settingsTabKey = "settingsSelectedTab"
+    /// The modes whose introduction (#314) has been shown, comma-separated raw values.
+    static let introducedModes = "writingPartnerIntroducedModes"
+
+    static func hasIntroduced(_ mode: WritingPartnerMode, _ defaults: UserDefaults = .standard) -> Bool {
+        (defaults.string(forKey: introducedModes) ?? "").split(separator: ",").contains { $0 == mode.rawValue }
+    }
+
+    static func markIntroduced(_ mode: WritingPartnerMode, _ defaults: UserDefaults = .standard) {
+        guard !hasIntroduced(mode, defaults) else { return }
+        let known = (defaults.string(forKey: introducedModes) ?? "").split(separator: ",").map(String.init)
+        defaults.set((known + [mode.rawValue]).joined(separator: ","), forKey: introducedModes)
+    }
     /// The style when none is chosen: a ribbon curling away under what changed.
     static let defaultStyle = "ribbon-curl"
 

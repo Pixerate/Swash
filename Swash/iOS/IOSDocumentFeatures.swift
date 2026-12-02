@@ -1026,6 +1026,8 @@ final class IOSDocumentFeaturesModel {
     var showingPartnerEdits = false
     /// Swash Pro paywall sheet when choosing a Pro-gated partner mode (#268, #269).
     var showingProPaywall = false
+    /// A partner mode being introduced, the first time it's chosen from the Writing menu (#314).
+    var introducingPartnerMode: WritingPartnerMode?
     var info: InfoSnapshot?
     var outline = MarkdownOutline(text: "")
     var currentHeading: Int?
@@ -1300,6 +1302,8 @@ struct IOSDocumentFeatures: ViewModifier {
     @Bindable var model: IOSDocumentFeaturesModel
     let text: String
     let editor: IOSEditorController
+    @AppStorage(WritingPartnerDefaults.mode) private var storedPartnerMode: WritingPartnerMode = .copyedit
+    @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
         content
@@ -1330,6 +1334,19 @@ struct IOSDocumentFeatures: ViewModifier {
             if let makeSheet = WritingPartnerProBridge.shared.makePaywallSheet {
                 makeSheet()
             }
+        }
+        // What a partner mode does, once per mode (#314). A small sheet rather than a popover on
+        // the Writing menu, which can be in the toolbar's overflow menu (GOTCHAS #55).
+        .sheet(item: $model.introducingPartnerMode) { mode in
+            IOSWritingPartnerModeIntroduction(mode: mode) { model.introducingPartnerMode = nil }
+                .presentationDetents([.medium])
+        }
+        .onChange(of: storedPartnerMode) { _, mode in
+            guard scenePhase == .active, mode.isOn,
+                  WritingPartnerProBridge.shared.effectiveMode(for: mode) == mode,
+                  !WritingPartnerDefaults.hasIntroduced(mode) else { return }
+            WritingPartnerDefaults.markIntroduced(mode)
+            model.introducingPartnerMode = mode
         }
         .sheet(item: $model.info) { snapshot in
             IOSDocumentInfoView(title: "Document Info", document: snapshot.document, selection: snapshot.selection, headings: snapshot.headings)
