@@ -72,6 +72,63 @@ enum DocumentCreation {
     }
 }
 
+/// What Open Markdown Document asked for one document: its writing aids when it starts writing,
+/// and whether it opens for writing ("Open for Writing").
+nonisolated struct DocumentOpenRequest: Equatable, Sendable {
+    var aids = WritingAidsRequest()
+    var startWriting = false
+
+    var isEmpty: Bool { aids.isEmpty && !startWriting }
+}
+
+/// Open Markdown Document's options for a file it's about to open, held until the document screen
+/// makes the document's `DocumentActivityModel` (claimed once, like `DocumentCreation`, and expiring
+/// after `DocumentCreation.lifetime`). A document that's already open takes them straight away
+/// (`DocumentActivityModel.apply(_:)`).
+@MainActor
+enum DocumentOpenRequests {
+    private static var requests: [URL: (date: Date, request: DocumentOpenRequest)] = [:]
+
+    /// Gives `request` to the open document showing `url`, or holds it for the document screen
+    /// that opens it next. Returns whether an open document took it.
+    @discardableResult
+    static func deliver(_ request: DocumentOpenRequest, for url: URL) -> Bool {
+        guard !request.isEmpty else { return false }
+        if let model = DocumentActivityModel.model(at: url) {
+            model.apply(request)
+            return true
+        }
+        register(request, for: url)
+        return false
+    }
+
+    static func register(_ request: DocumentOpenRequest, for url: URL) {
+        pruneExpired()
+        requests[key(for: url)] = (DocumentCreation.now(), request)
+    }
+
+    /// The request for `url`, once: a later reopen of the same file opens it as usual.
+    static func claim(_ url: URL?) -> DocumentOpenRequest? {
+        pruneExpired()
+        guard let url else { return nil }
+        return requests.removeValue(forKey: key(for: url))?.request
+    }
+
+    static func clearForTesting() {
+        requests.removeAll()
+    }
+
+    private static func pruneExpired() {
+        let cutoff = DocumentCreation.now().addingTimeInterval(-DocumentCreation.lifetime)
+        requests = requests.filter { $0.value.date > cutoff }
+    }
+
+    /// The same file however the path was spelt (`/var` and `/private/var` on iOS).
+    nonisolated static func key(for url: URL) -> URL {
+        url.standardizedFileURL.resolvingSymlinksInPath()
+    }
+}
+
 #if os(macOS)
 extension NSTextView {
     /// Gives a document that just opened for writing the keyboard: makes this view its window's

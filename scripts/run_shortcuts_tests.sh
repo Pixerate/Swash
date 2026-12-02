@@ -18,6 +18,8 @@ swiftc $EXTRAS -O -target arm64-apple-macos14.0 -sdk "$SDK" \
   Swash/FolderAccessManager.swift \
   Swash/MarkdownParser.swift \
   Swash/SwashDocument.swift \
+  Swash/WritingAids.swift \
+  Swash/DocumentActivity.swift \
   Swash/DocumentCreation.swift \
   Swash/SwashAppIntents.swift \
   Tests/Shortcuts/main.swift -o "$OUT/runner"

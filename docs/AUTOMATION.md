@@ -26,7 +26,7 @@ Represents a Markdown file in Swash's `Documents` folder, iCloud Drive container
 | Intent | Action Title | `openAppWhenRun` | Parameters | Returns |
 | :--- | :--- | :--- | :--- | :--- |
 | `CreateDocumentIntent` | **Create Markdown Document** | `true` | `title: String`, `content: String` | `SwashDocumentEntity` (and opens it) |
-| `OpenDocumentIntent` | **Open Markdown Document** | `true` | `document: SwashDocumentEntity`, `focusMode: Bool?`, `typewriterScrolling: Bool?` | Opens document in Swash |
+| `OpenDocumentIntent` | **Open Markdown Document** | `true` | `document: SwashDocumentEntity`, `focusMode: Bool?`, `typewriterScrolling: Bool?`, `startWriting: Bool` (**Open for Writing**, default off) | Opens the document in Swash, for reading, or for writing with the editor focused when `startWriting` is on. `focusMode` and `typewriterScrolling` become that document's writing aids when it enters writing (or straight away if it's already open and being written); they don't change the starting point. |
 | `FindOrCreateDocumentIntent` | **Find or Create Markdown Document** | `false` | `pathOrTitle: String`, `initialContent: String`, `folder: IntentFile?` | `SwashDocumentEntity` |
 | `CreateDocumentFromTemplateIntent` | **Create Document from Template** | `false` | `template: SwashDocumentTemplate` (`.dailyJournal`, `.meetingNotes`, `.projectPlan`, `.custom`), `title: String`, `customTemplate: String`, `variables: String`, `folder: IntentFile?` | `SwashDocumentEntity` |
 | `GetDocumentContentsIntent` | **Get Document Contents** | `false` | `document: SwashDocumentEntity`, `format: SwashContentFormat` (`.markdown`, `.plainText`, `.html`, `.standaloneHTML`) | `String` |
@@ -41,9 +41,15 @@ Represents a Markdown file in Swash's `Documents` folder, iCloud Drive container
 | `GetWordCountIntent` | **Get Word & Character Count** | `false` | `text: String`, `document: SwashDocumentEntity?` | `String` (`"<words> words, <chars> characters, <lines> lines"`) |
 | `GetDocumentStatisticsIntent` | **Get Document Statistics** | `false` | `document: SwashDocumentEntity?`, `folder: IntentFile?`, `text: String` | `Int` (word count) |
 | `ConvertTextToMarkdownIntent` | **Convert Text to Markdown Format** | `false` | `text: String`, `style: MarkdownWrapperStyle` (`.codeBlock`, `.quoteBlock`, `.header`) | `String` |
-| `SetWritingModeIntent` | **Set Writing Mode** | `false` | `focusMode: Bool`, `focusUnit: SwashFocusUnitOption`, `typewriterScrolling: Bool` | Configures editor defaults |
-| `SwashFocusFilterIntent` | **Swash Writing Focus** (`SetFocusFilterIntent`) | `false` | `focusMode: Bool`, `focusUnit: SwashFocusUnitOption`, `typewriterScrolling: Bool` | System Focus Filter |
+| `SetWritingModeIntent` | **Set Writing Mode** | `false` | `focusMode: Bool`, `focusUnit: SwashFocusUnitOption`, `typewriterScrolling: Bool` | Sets what writing starts with (Settings › Writing) and applies it to open documents being written. Documents being read stay in reading and take it when they enter writing. |
+| `SwashFocusFilterIntent` | **Swash Writing Focus** (`SetFocusFilterIntent`) | `false` | `focusMode: Bool?`, `focusUnit: SwashFocusUnitOption?`, `typewriterScrolling: Bool?` | System Focus Filter: while the Focus is on, its aids override what writing starts with (in their own defaults keys, `focusFilter…`) and apply to documents being written; the person's own choice is left alone and returns when the Focus ends. |
 | `QuickNoteIntent` | **Quick Note** (macOS) | `true` | — | Opens Quick Note panel |
+
+### Writing aids
+
+Focus Mode and Typewriter Scrolling belong to each open document ([READING_AND_WRITING_PLAN.md](READING_AND_WRITING_PLAN.md), section 4). A document's aids are copied from the starting point (`WritingDefaults`: the `focusMode`, `focusUnit` and `typewriterScrolling` keys, Settings › Writing) when it enters writing; turning one on or off in a document changes that document and becomes the starting point for the next one. The intents above follow that: Set Writing Mode changes the starting point, Open Markdown Document's options apply to the one document, and the Focus filter overrides the starting point only while its Focus is on. Parameter names and `SwashFocusUnitOption` raw values are unchanged, so saved shortcuts keep working.
+
+**Focus filter ending.** The system calls the filter's `perform()` when its Focus starts, and calls it again with every parameter at its default value when the values it delivered no longer apply, which is when the Focus ends (WWDC22, "Meet Focus filters"). With the old non-optional parameters and defaults (`focusMode` on, `typewriterScrolling` off), that call looked the same as a filter left at its defaults and turned Focus Mode on. The parameters are now optional with no default, so the ending call has all three nil, and `SwashWritingAidsEngine.focusFilterAids` reads that as the Focus ending and clears the override. A filter saved before this change keeps the values it was saved with.
 
 ---
 

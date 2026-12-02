@@ -28,9 +28,6 @@ struct IOSContentView: View {
     @State private var activity: DocumentActivityModel
     @State private var showingSettings = false
     @State private var distractionFree = false
-    @AppStorage(WritingDefaults.focusMode) private var focusMode = false
-    @AppStorage(WritingDefaults.focusUnit) private var focusUnit: FocusUnit = .paragraph
-    @AppStorage(WritingDefaults.typewriterScrolling) private var typewriterScrolling = false
     @State private var partnerPaused = false
     /// Matches the find bar can't show in Formatted (in tables and images), or that Replace All
     /// skipped (#271).
@@ -57,19 +54,26 @@ struct IOSContentView: View {
     // otherwise make the memberwise initializer private.
     /// `startingIn` overrides what the document opens in (`DocumentActivityModel.opening(isNew:)`:
     /// reading, or writing with the keyboard up for a document with no file or no text, or one
-    /// `DocumentCreation` registered), for previews and tests.
-    init(document: Binding<SwashDocument>, fileURL: URL?, startingIn: DocumentActivity? = nil) {
+    /// `DocumentCreation` registered), for previews and tests. `writingDefaults` holds the writing
+    /// aids' starting point (`WritingDefaults`): a suite in previews and tests.
+    init(document: Binding<SwashDocument>, fileURL: URL?, startingIn: DocumentActivity? = nil,
+         writingDefaults: UserDefaults = .standard) {
         _document = document
         self.fileURL = fileURL
+        let model: DocumentActivityModel
         if let startingIn {
-            _activity = State(initialValue: DocumentActivityModel(startingIn: startingIn))
+            model = DocumentActivityModel(startingIn: startingIn, defaults: writingDefaults)
         } else {
-            // A file Swash just created (`DocumentCreation`) opens for writing even with text in it;
-            // claimed by the first `init`, whose model is the one `@State` keeps
+            // A file Swash just created (`DocumentCreation`) opens for writing even with text in it,
+            // and so does one a shortcut opened for writing (`DocumentOpenRequests`); claimed by the
+            // first `init`, whose model is the one `@State` keeps
             let isNew = DocumentCreation.claim(fileURL)
                 || DocumentActivityModel.isNewDocument(text: document.wrappedValue.text, fileURL: fileURL)
-            _activity = State(initialValue: DocumentActivityModel.opening(isNew: isNew))
+            model = DocumentActivityModel.opening(isNew: isNew, request: DocumentOpenRequests.claim(fileURL),
+                                                  defaults: writingDefaults)
         }
+        model.fileURL = fileURL
+        _activity = State(initialValue: model)
     }
 
     /// What the document screen shows around the editor.
@@ -177,6 +181,7 @@ struct IOSContentView: View {
         .focusedSceneValue(\.viewModeSelection, ViewModeSelection(current: viewMode,
                                                                    select: sceneActions.selectViewMode))
         .focusedSceneValue(\.documentActivity, activity.activity)
+        .focusedSceneValue(\.writingAids, WritingAidsControl(activity))
         .focusedSceneValue(\.showProPaywall, sceneActions.showProPaywall)
         .onChange(of: partnerPaused) { _, paused in
             editor.setPartnerPaused(paused)
@@ -384,20 +389,7 @@ struct IOSContentView: View {
     /// options (the Writing menu's, which is hidden with the bar).
     private var distractionFreeControl: some View {
         Menu {
-            Toggle("Focus Mode", systemImage: "viewfinder", isOn: Binding(
-                get: { focusMode },
-                set: { newValue in
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        focusMode = newValue
-                    }
-                }
-            ))
-            Picker("Focus On", selection: $focusUnit) {
-                ForEach(FocusUnit.allCases) { unit in
-                    Text(unit.title).tag(unit)
-                }
-            }
-            Toggle("Typewriter Scrolling", systemImage: "arrow.up.and.down.text.horizontal", isOn: $typewriterScrolling)
+            IOSWritingAidsMenuItems(aids: activity.aidsBinding)
             Divider()
             Button {
                 exitDistractionFree()
@@ -438,7 +430,7 @@ struct IOSContentView: View {
     private func styledEditor(topInset: CGFloat) -> some View {
         StyledTextView(text: $document.text, controller: editor, flavor: document.flavor, baseURL: fileURL,
                        formattingEnabled: !chrome.hidesInterface, topInset: topInset,
-                       writingOptions: typography.writingOptions(activity: activity.activity,
+                       writingOptions: typography.writingOptions(activity: activity.activity, aids: activity.aids,
                                                                  distractionFree: chrome.hidesInterface),
                        typography: typography.scaled,
                        showEmptyLineInsertAffordance: typography.showEmptyLineInsertAffordance,
@@ -484,7 +476,7 @@ struct IOSContentView: View {
         .overflowPriority(.high)
         IOSDocumentToolbar(model: features, text: document.text, source: { exportSource },
                            editor: editor, regularWidth: horizontalSizeClass == .regular,
-                           isWriting: activity.isWriting,
+                           isWriting: activity.isWriting, aids: activity.aidsBinding,
                            distractionFree: $distractionFree, partnerPaused: $partnerPaused)
         if horizontalSizeClass != .regular {
             // iPad shares from the title menu; on iPhone that menu is a tap further away
@@ -859,7 +851,22 @@ struct IOSDocumentChrome: Equatable {
         return suite
     }()
     NavigationStack {
-        IOSContentView(document: $document, fileURL: nil)
+        IOSContentView(document: $document, fileURL: nil, startingIn: .writing, writingDefaults: defaults)
+    }
+    .defaultAppStorage(defaults)
+}
+
+/// A document with its own writing aids: the starting point has none, and this document turned
+/// Typewriter on. The next document opened starts with Typewriter on too (plan section 4).
+#Preview("iOS Editor - Writing Aids per Document") {
+    @Previewable @State var document = SwashSampleDocument.standard
+    let defaults: UserDefaults = {
+        let suite = UserDefaults(suiteName: "writing-aids-per-document-preview")!
+        WritingDefaults.choose(WritingAids(focusMode: false, focusUnit: .sentence, typewriter: true), in: suite)
+        return suite
+    }()
+    NavigationStack {
+        IOSContentView(document: $document, fileURL: nil, startingIn: .writing, writingDefaults: defaults)
     }
     .defaultAppStorage(defaults)
 }
@@ -886,7 +893,7 @@ struct IOSDocumentChrome: Equatable {
         return suite
     }()
     NavigationStack {
-        IOSContentView(document: $document, fileURL: nil, startingIn: .reading)
+        IOSContentView(document: $document, fileURL: nil, startingIn: .reading, writingDefaults: defaults)
     }
     .defaultAppStorage(defaults)
 }

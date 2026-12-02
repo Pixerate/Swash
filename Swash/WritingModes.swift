@@ -4,7 +4,8 @@
 //
 //  Focus mode (dims all but the current paragraph or sentence), typewriter scrolling (keeps the
 //  caret line centred) and distraction-free writing (full screen, no toolbar, a readable column).
-//  Focus and typewriter are app-wide settings in the View menu; distraction-free is per window.
+//  Focus and typewriter belong to each document (`WritingAids`, `DocumentActivityModel.aids`), seeded
+//  from the last choice; distraction-free is per window.
 //  All three are writing aids: they apply only while a document is being written
 //  (docs/READING_AND_WRITING.md, principle 5).
 //
@@ -89,14 +90,6 @@ struct IOSWritingPartnerCommands: Commands {
 import AppKit
 #endif
 
-enum FocusUnit: String, CaseIterable, Identifiable {
-    case paragraph
-    case sentence
-
-    var id: String { rawValue }
-    var title: String { self == .paragraph ? "Paragraph" : "Sentence" }
-}
-
 /// What the editor applies on top of the document's styling.
 struct WritingOptions: Equatable {
     var focus: FocusUnit? = nil
@@ -120,13 +113,6 @@ extension WritingOptions {
         self.init(focus: isWriting ? focus : nil, typewriter: isWriting && typewriter,
                   readableColumn: readableColumn, columnWidth: columnWidth)
     }
-}
-
-/// Defaults keys only; nonisolated so intents can read them off the main actor.
-nonisolated enum WritingDefaults {
-    static let focusMode = "focusMode"
-    static let focusUnit = "focusUnit"
-    static let typewriterScrolling = "typewriterScrolling"
 }
 
 /// App settings keys for user-configurable preferences.
@@ -174,6 +160,40 @@ extension FocusedValues {
     }
 }
 
+/// The focused document's writing aids, for the Writing menu and its shortcuts. It carries the
+/// model, not a closure: a closure published as a focused value looks new on every pass and loops
+/// the scene (GOTCHAS #116, #142), while this changes only with the aids or the document.
+struct WritingAidsControl {
+    let aids: WritingAids
+    let model: DocumentActivityModel
+
+    @MainActor init(_ model: DocumentActivityModel) {
+        self.aids = model.aids
+        self.model = model
+    }
+
+    /// Changes the document's aids and remembers the change as the starting point.
+    @MainActor func change(_ aids: WritingAids) { model.changeAids(aids) }
+}
+
+struct WritingAidsControlKey: FocusedValueKey {
+    typealias Value = WritingAidsControl
+}
+
+extension FocusedValues {
+    var writingAids: WritingAidsControl? {
+        get { self[WritingAidsControlKey.self] }
+        set { self[WritingAidsControlKey.self] = newValue }
+    }
+}
+
+extension DocumentActivityModel {
+    /// A binding to this document's aids: setting it is `changeAids(_:)`, which remembers the change.
+    var aidsBinding: Binding<WritingAids> {
+        Binding(get: { self.aids }, set: { self.changeAids($0) })
+    }
+}
+
 extension FocusedValues {
     var documentActivity: DocumentActivity? {
         get { self[DocumentActivityKey.self] }
@@ -184,7 +204,7 @@ extension FocusedValues {
 /// What the Writing menu (View › Focus Mode, Typewriter Scrolling, Distraction-Free Writing) offers
 /// for the focused document. While it's being read the items are disabled, still showing the state
 /// writing will start with (READING_AND_WRITING_PLAN.md, section 2). With no document focused, Focus
-/// and Typewriter stay available: they set what writing starts with.
+/// and Typewriter stay available: they set what writing starts with (plan section 4).
 struct WritingMenuState: Equatable {
     let aidsEnabled: Bool
     let distractionFreeEnabled: Bool
@@ -195,27 +215,46 @@ struct WritingMenuState: Equatable {
     }
 }
 
-/// View › Focus Mode, Typewriter Scrolling and Distraction-Free Writing.
+/// View › Focus Mode, Typewriter Scrolling and Distraction-Free Writing. Focus and Typewriter change
+/// the focused document's aids (and remember the change as the starting point); with no document
+/// focused, they change the starting point alone.
 struct WritingModeCommands: Commands {
     @AppStorage(WritingDefaults.focusMode) private var focusMode = false
     @AppStorage(WritingDefaults.focusUnit) private var focusUnit: FocusUnit = .paragraph
     @AppStorage(WritingDefaults.typewriterScrolling) private var typewriterScrolling = false
     @FocusedValue(\.distractionFreeToggle) private var distractionFree
     @FocusedValue(\.documentActivity) private var activity
+    @FocusedValue(\.writingAids) private var documentAids
+
+    /// The focused document's aids, or the starting point with no document focused.
+    private var aids: Binding<WritingAids> {
+        if let documentAids {
+            return Binding(get: { documentAids.aids }, set: { documentAids.change($0) })
+        }
+        return Binding(
+            get: { WritingAids(focusMode: focusMode, focusUnit: focusUnit, typewriter: typewriterScrolling) },
+            set: { aids in
+                focusMode = aids.focusMode
+                focusUnit = aids.focusUnit
+                typewriterScrolling = aids.typewriter
+            }
+        )
+    }
 
     var body: some Commands {
         let state = WritingMenuState(activity: activity, hasDistractionFreeToggle: distractionFree != nil)
+        let aids = self.aids
         CommandGroup(before: .toolbar) {
-            Toggle("Focus Mode", isOn: $focusMode)
+            Toggle("Focus Mode", isOn: aids.focusMode)
                 .keyboardShortcut("d", modifiers: [.command, .shift])
                 .disabled(!state.aidsEnabled)
-            Picker("Focus On", selection: $focusUnit) {
+            Picker("Focus On", selection: aids.focusUnit) {
                 ForEach(FocusUnit.allCases) { unit in
                     Text(unit.title).tag(unit)
                 }
             }
             .disabled(!state.aidsEnabled)
-            Toggle("Typewriter Scrolling", isOn: $typewriterScrolling)
+            Toggle("Typewriter Scrolling", isOn: aids.typewriter)
                 .keyboardShortcut("t", modifiers: [.command, .control])
                 .disabled(!state.aidsEnabled)
             Button(distractionFree?.isOn == true ? "Exit Distraction-Free Writing" : "Distraction-Free Writing") {
