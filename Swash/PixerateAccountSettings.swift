@@ -282,9 +282,25 @@ struct PixerateAccountSections: View {
     }
 }
 
-/// What the Swash Pro sheet lists: Ghostwrite's capabilities, then the rest, said as what Swash Pro
-/// adds beyond Apple Intelligence where the device has it.
+/// What the Swash Pro sheet lists: Copyedit's capabilities where Apple Intelligence can't provide
+/// it, Ghostwrite's, then the rest, said as what Swash Pro adds beyond Apple Intelligence where the
+/// device has it.
 enum SwashProBenefits {
+    static let copyedit = [
+        "Fixes spelling, capitals and punctuation as you type",
+        "Catches wrong words and grammar in each sentence when you pause",
+        "Formats Markdown lists, quotes and headings as you write"
+    ]
+
+    /// Copyedit doesn't need Swash Pro where Apple Intelligence is on.
+    static var copyeditFooter: String {
+        #if os(macOS)
+        "Copyedit is also free on Macs with Apple Intelligence turned on in System Settings."
+        #else
+        "Copyedit is also free on devices with Apple Intelligence turned on in Settings."
+        #endif
+    }
+
     static let ghostwrite = [
         "Rewrites rough notes as finished prose when you pause",
         "Fills out shorthand, names and punctuation in your own style",
@@ -292,9 +308,9 @@ enum SwashProBenefits {
     ]
 
     static func more(onDevice: Bool) -> [String] {
-        var lines = [
-            onDevice ? "Grammar and style suggestions beyond spelling and wrong words"
-                     : "Grammar and style suggestions when you pause",
+        // Without Apple Intelligence the Copyedit section already covers grammar on a pause
+        var lines = onDevice ? ["Grammar and style suggestions beyond spelling and wrong words"] : []
+        lines += [
             onDevice ? "Structure the device can't suggest: titles, quotes, callouts and math"
                      : "Paragraph structure: lists, headings, titles, quotes, callouts and math",
             onDevice ? "Remembers your vocabulary and house style across devices, not just one paragraph"
@@ -310,26 +326,27 @@ enum SwashProBenefits {
     }
 }
 
-/// Ghostwrite's sample, played in the chosen partner style.
-struct SwashProGhostwriteDemo: View {
+/// A mode's sample, played in the chosen partner style.
+struct SwashProModeDemo: View {
+    var mode: WritingPartnerMode = .ghostwrite
     @AppStorage(WritingPartnerDefaults.style) private var style = WritingPartnerDefaults.defaultStyle
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(WritingPartnerMode.ghostwrite.summary)
+            Text(mode.summary)
                 .fixedSize(horizontal: false, vertical: true)
             #if os(macOS)
-            WritingPartnerStylePreview(style: style, level: .ghostwrite)
+            WritingPartnerStylePreview(style: style, level: mode)
                 .frame(height: 64)
                 .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
             #else
-            IOSWritingPartnerStylePreview(style: style, level: .ghostwrite)
+            IOSWritingPartnerStylePreview(style: style, level: mode)
                 .frame(height: 56)
                 .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
             #endif
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(WritingPartnerPreviewScript.script(for: .ghostwrite).accessibilityLabel)
+        .accessibilityLabel(WritingPartnerPreviewScript.script(for: mode).accessibilityLabel)
     }
 }
 
@@ -360,9 +377,26 @@ struct SwashProPaywallSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                // Ghostwrite first, playing its sample: it's what Swash Pro is mostly for
+                // Without Apple Intelligence, Copyedit comes with Swash Pro too, and it's likely
+                // what was just chosen
+                if !hasAppleIntelligence {
+                    Section {
+                        SwashProModeDemo(mode: .copyedit)
+                        ForEach(SwashProBenefits.copyedit, id: \.self) { line in
+                            Label(line, systemImage: "checkmark")
+                        }
+                    } header: {
+                        Text("Copyedit")
+                    } footer: {
+                        Text(SwashProBenefits.copyeditFooter)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+
+                // Ghostwrite, playing its sample: it's what Swash Pro is mostly for
                 Section {
-                    SwashProGhostwriteDemo()
+                    SwashProModeDemo(mode: .ghostwrite)
                     ForEach(SwashProBenefits.ghostwrite, id: \.self) { line in
                         Label(line, systemImage: "checkmark")
                     }
@@ -379,6 +413,8 @@ struct SwashProPaywallSheet: View {
                 } footer: {
                     if hasAppleIntelligence {
                         Text("Without Swash Pro, Copyedit uses Apple Intelligence on this device when you pause.")
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
 
