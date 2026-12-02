@@ -78,7 +78,7 @@ final class MarkdownCharacterBarTests: XCTestCase {
     }
 
     func testSourceModeOrderingInKeyboardBar() {
-        let textView = MarkdownEditingTextView(usingTextLayoutManager: false)
+        let textView = MarkdownEditingTextView.makeTextKit1()
         XCTAssertTrue(textView.isSourceMode)
 
         textView.installFormattingBar(enabled: true)
@@ -132,7 +132,7 @@ final class MarkdownCharacterBarTests: XCTestCase {
     }
 
     func testTypingCharactersAndUndoInSourceMode() {
-        let textView = MarkdownEditingTextView(usingTextLayoutManager: false)
+        let textView = MarkdownEditingTextView.makeTextKit1()
         textView.installFormattingBar(enabled: true)
 
         let buttons = textView.makeCharacterButtons()
@@ -163,7 +163,7 @@ final class MarkdownCharacterBarTests: XCTestCase {
     }
 
     func testAutoPairingBracketsAndParenthesesAtCaret() throws {
-        let textView = MarkdownEditingTextView(usingTextLayoutManager: false)
+        let textView = MarkdownEditingTextView.makeTextKit1()
         textView.installFormattingBar(enabled: true)
         let buttons = textView.makeCharacterButtons()
 
@@ -186,7 +186,7 @@ final class MarkdownCharacterBarTests: XCTestCase {
     }
 
     func testAutoPairingBracketsAndParenthesesWrappingSelection() throws {
-        let textView = MarkdownEditingTextView(usingTextLayoutManager: false)
+        let textView = MarkdownEditingTextView.makeTextKit1()
         textView.installFormattingBar(enabled: true)
         textView.text = "hello world"
         textView.selectedRange = NSRange(location: 0, length: 5)
@@ -212,7 +212,7 @@ final class MarkdownCharacterBarTests: XCTestCase {
     }
 
     func testClosingBracketsAndVariantsDoNotPair() throws {
-        let textView = MarkdownEditingTextView(usingTextLayoutManager: false)
+        let textView = MarkdownEditingTextView.makeTextKit1()
         textView.installFormattingBar(enabled: true)
         let buttons = textView.makeCharacterButtons()
 
@@ -233,7 +233,7 @@ final class MarkdownCharacterBarTests: XCTestCase {
     }
 
     func testLongPressVariantInsertion() {
-        let textView = MarkdownEditingTextView(usingTextLayoutManager: false)
+        let textView = MarkdownEditingTextView.makeTextKit1()
         textView.installFormattingBar(enabled: true)
 
         let buttons = textView.makeCharacterButtons()

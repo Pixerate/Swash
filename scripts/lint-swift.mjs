@@ -149,6 +149,11 @@ const PREVIEW_RULES = [
     regex: /(\bBinding)?\.constant\s*\(/,
     message: 'Use @Previewable with @State / @Bindable instead of .constant(...).',
   },
+  {
+    id: 'no_text_view_factory_for_markdown_editors',
+    regex: /\b(MarkdownEditingTextView|StyledUITextView)\s*\(\s*usingTextLayoutManager\b/,
+    message: 'init(usingTextLayoutManager:) skips Swift stored-property defaults; use MarkdownEditingTextView.makeTextKit1() (GOTCHAS #146).',
+  },
 ];
 
 const PREVIEW_ARGUMENTS_RE = /#Preview\s*\((?:[^)]*\b)?arguments\s*:/;

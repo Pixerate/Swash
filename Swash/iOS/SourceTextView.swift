@@ -31,7 +31,7 @@ struct SourceTextView: UIViewRepresentable {
             retainer.reattached(textView)
             return textView
         }
-        let textView = MarkdownEditingTextView(usingTextLayoutManager: false)
+        let textView = MarkdownEditingTextView.makeTextKit1()
         retainer.keep(textView, key: nil)
         textView.delegate = context.coordinator
         textView.text = text
