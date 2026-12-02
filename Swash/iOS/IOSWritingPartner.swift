@@ -745,7 +745,7 @@ struct PartnerIntroductionCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(WritingPartnerCopy.introduction, systemImage: "pencil.and.scribble")
+            Label(WritingPartnerCopy.introduction, image: WritingPartnerMode.copyedit.symbolName)
                 .font(.headline)
             Text(privacy)
                 .font(.footnote)

@@ -20,6 +20,7 @@ import PixerateMarkdown
 final class WritingPartnerTests: XCTestCase {
     private var harnesses: [EditorHarness] = []
     private var savedDefaults: [String: Any?] = [:]
+    private var savedCopyeditAvailable = WritingBandleaderFactory.isCopyeditAvailable
     private let keys = [WritingPartnerDefaults.mode, WritingPartnerDefaults.spelling, WritingPartnerDefaults.stats,
                         WritingPartnerDefaults.introShown, WritingPartnerDefaults.undoReminderShown]
 
@@ -33,11 +34,16 @@ final class WritingPartnerTests: XCTestCase {
         defaults.removeObject(forKey: WritingPartnerDefaults.stats)
         WritingPartnerDefaults.setIntroShown(true, defaults)
         WritingPartnerDefaults.setUndoReminderShown(true, defaults)
+        // The app switches Copyedit off without Apple Intelligence or Swash Pro, which would make
+        // these tests depend on the Mac running the simulator
+        savedCopyeditAvailable = WritingBandleaderFactory.isCopyeditAvailable
+        WritingBandleaderFactory.isCopyeditAvailable = { true }
     }
 
     override func tearDown() async throws {
         for harness in harnesses { harness.tearDown() }
         harnesses.removeAll()
+        WritingBandleaderFactory.isCopyeditAvailable = savedCopyeditAvailable
         let defaults = UserDefaults.standard
         for (key, value) in savedDefaults {
             if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }

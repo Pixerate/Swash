@@ -191,14 +191,10 @@ struct DocumentMenuCommands: Commands {
                             }
                         }
                     )) {
-                        if mode == .ghostwrite && !proBridge.isSubscribed {
-                            Label("Ghostwrite (Swash Pro)", systemImage: "lock")
-                        } else {
-                            Text(mode.title)
-                        }
+                        Text(mode.title)
+                            .badge(proBridge.needsPro(mode) ? Text("Swash Pro") : nil)
                     }
                     .keyboardShortcut(KeyEquivalent(mode.shortcutDigit), modifiers: [.command, .option, .control])
-                    .help(mode.summary)
                     .disabled(!partnerMenuEnabled)
                 }
                 if storedPartnerMode == .ghostwrite && !proBridge.isSubscribed && proBridge.hasLoadedEntitlements {
@@ -302,9 +298,12 @@ struct DocumentMenuCommands: Commands {
             Button(showOutline?.wrappedValue == true ? "Hide Outline" : "Show Outline") { showOutline?.wrappedValue.toggle() }
                 .keyboardShortcut("s", modifiers: [.command, .control])
                 .disabled(showOutline == nil)
-            Button(showPixie?.wrappedValue == true ? "Hide Pixie" : "Show Pixie") { showPixie?.wrappedValue.toggle() }
-                .keyboardShortcut("i", modifiers: [.command, .option])
-                .disabled(showPixie == nil)
+            // Only in builds that have Pixie (the open-source build's SwashPixie is a stub)
+            if ContentView.pixieInspector != nil {
+                Button(showPixie?.wrappedValue == true ? "Hide Pixie" : "Show Pixie") { showPixie?.wrappedValue.toggle() }
+                    .keyboardShortcut("i", modifiers: [.command, .option])
+                    .disabled(showPixie == nil)
+            }
             Picker("Statistic", selection: $statistic) {
                 ForEach(StatusStatistic.allCases) { item in
                     Text(item.menuTitle).tag(item)

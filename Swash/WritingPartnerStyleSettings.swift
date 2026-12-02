@@ -51,6 +51,34 @@ struct WritingPartnerStylePreview: NSViewRepresentable {
     }
 }
 
+/// A writing partner mode's name, what it does and its sample played in the chosen style: the
+/// toolbar switch's tooltip, and the top of the mode's introduction.
+struct WritingPartnerModeCard: View {
+    let mode: WritingPartnerMode
+    var isPaused = false
+    /// Why the partner can't do more here, such as Copyedit needing Apple Intelligence or Swash Pro.
+    var note: String? = nil
+    @AppStorage(WritingPartnerDefaults.style) private var style = WritingPartnerDefaults.defaultStyle
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(mode.title, image: isPaused ? WritingPartnerMode.pausedSymbolName : mode.symbolName)
+                .font(.headline)
+            Text(isPaused ? "Paused for this document. \(mode.summary)" : mode.summary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let note {
+                Text(note)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            WritingPartnerStylePreview(style: style, level: mode)
+                .frame(height: 64)
+                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityLabel(WritingPartnerPreviewScript.script(for: mode).accessibilityLabel)
+        }
+    }
+}
+
 /// What a writing partner mode does, the first time someone chooses it from the toolbar or the
 /// Edit menu (#314): a popover on the toolbar's mode switch, shown once per mode, that doesn't
 /// stop the writing.
@@ -62,14 +90,7 @@ struct WritingPartnerModeIntroduction: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(mode.title, systemImage: mode.symbolName)
-                .font(.headline)
-            Text(mode.summary)
-                .fixedSize(horizontal: false, vertical: true)
-            WritingPartnerStylePreview(style: style, level: mode)
-                .frame(height: 64)
-                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
-                .accessibilityLabel(WritingPartnerPreviewScript.script(for: mode).accessibilityLabel)
+            WritingPartnerModeCard(mode: mode)
             Text("Every fix is its own undo. Undo one with ⌘Z and the partner learns to make it less often.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -94,6 +115,24 @@ struct WritingPartnerModeIntroduction: View {
         .padding(16)
         .frame(width: 320)
     }
+}
+
+#Preview("Mode card - Ghostwrite") {
+    WritingPartnerModeCard(mode: .ghostwrite)
+        .padding(14)
+        .frame(width: 300)
+}
+
+#Preview("Mode card - Off, no Apple Intelligence") {
+    WritingPartnerModeCard(mode: .off, note: WritingPartnerMode.copyeditUnavailableReason)
+        .padding(14)
+        .frame(width: 300)
+}
+
+#Preview("Mode card - Copyedit, paused") {
+    WritingPartnerModeCard(mode: .copyedit, isPaused: true)
+        .padding(14)
+        .frame(width: 300)
 }
 
 #Preview("Mode introduction - Copyedit") {

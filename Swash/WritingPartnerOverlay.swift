@@ -958,14 +958,22 @@ final class SuggestionPromptView: NSView {
 /// introduction (#112, playing one sample fix).
 final class WritingPartnerStylePreviewView: NSView {
 
-    /// The script, in ms: the cursor arrives, selects the word, types the new one a letter at a
-    /// time, the fix lands and stays, then (when `loops` is true) it starts again.
+    /// The script, in ms: the line starts empty and the writer types the sample a letter at a
+    /// time, then the partner's cursor arrives, selects the word, types the new one, the fix lands
+    /// and stays, then (when `loops` is true) it starts again.
+    private static let writeMs: Double = 45
+    private static let writePause: Double = 500
     private static let selectAt: Double = 700
     private static let typeMs: Double = 70
     private static let hold: Double = 2600
 
+    /// How long the writer takes to type the sample before the partner steps in.
+    private var writingDurationMs: Double {
+        Self.writeMs * Double(script.original.count) + Self.writePause
+    }
+
     var sampleFixDurationMs: Double {
-        Self.selectAt + WritingPartnerOverlay.selectMs + Self.typeMs * Double(script.right.count + 1)
+        writingDurationMs + Self.selectAt + WritingPartnerOverlay.selectMs + Self.typeMs * Double(script.right.count + 1)
     }
 
     var style = WritingPartnerDefaults.defaultStyle {
@@ -994,6 +1002,8 @@ final class WritingPartnerStylePreviewView: NSView {
 
     private let renderer = FlairTextTreatmentRenderer()
     private let label = CATextLayer()
+    /// The writer's own caret while the sample is typed in.
+    private let writerCaret = CALayer()
     private var look: WritingPartnerOverlay.Look?
     private var start = WritingPartnerStylePreviewView.now
     private var timer: Timer?
@@ -1013,6 +1023,8 @@ final class WritingPartnerStylePreviewView: NSView {
         layer?.addSublayer(renderer.behindLayer)
         layer?.addSublayer(label)
         layer?.addSublayer(renderer.aboveLayer)
+        writerCaret.actions = ["position": NSNull(), "bounds": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull()]
+        layer?.addSublayer(writerCaret)
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
         setAccessibilityLabel(script.accessibilityLabel)
@@ -1064,16 +1076,25 @@ final class WritingPartnerStylePreviewView: NSView {
         let line = { (word: String) in NSRect(x: wordX, y: origin.y, width: self.width(word), height: lineHeight) }
         let caret = { (x: CGFloat) in FlairTreatmentCaret(x: Double(x), y: Double(origin.y), height: Double(lineHeight)) }
 
-        let typeEnd = sampleFixDurationMs
+        let typeEnd = sampleFixDurationMs - writingDurationMs
         var time = elapsedOverrideMs ?? (Self.now - start)
-        if loops && time > typeEnd + Self.hold {
+        if loops && time > sampleFixDurationMs + Self.hold {
             start = Self.now
             time = 0
         }
 
+        // First the writer types the sample into an empty line, with an ordinary caret
+        var written: String?
+        if script.plays && time < writingDurationMs {
+            written = String(script.original.prefix(min(script.original.count, Int(time / Self.writeMs))))
+        }
+        time -= script.plays ? writingDurationMs : 0
+
         var plans: [FlairTextTreatmentPlan] = []
         var shown = script.wrong
-        if !script.plays {
+        if written != nil {
+            // The partner hasn't stepped in yet
+        } else if !script.plays {
             // Off: the sentence as typed, and no partner
         } else if time < Self.selectAt {
             plans.append(look.plan(.caret, at: time, over: FlairTreatmentTarget(caret: caret(wordX + width(script.wrong)))))
@@ -1102,10 +1123,15 @@ final class WritingPartnerStylePreviewView: NSView {
             }
         }
 
-        let fullString = script.before + shown + script.after
+        let fullString = written ?? (script.before + shown + script.after)
         currentSampleText = fullString
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        writerCaret.isHidden = written == nil
+        if let written {
+            writerCaret.backgroundColor = ink.cgColor
+            writerCaret.frame = NSRect(x: origin.x + width(written), y: origin.y, width: 1.5, height: lineHeight)
+        }
         label.contentsScale = window?.backingScaleFactor ?? 2
         label.foregroundColor = ink.cgColor
         label.string = fullString
@@ -1170,7 +1196,9 @@ final class PartnerIntroductionView: NSView {
         setAccessibilityRole(.group)
         setAccessibilityIdentifier("WritingPartnerIntroductionView")
 
-        iconView.image = NSImage(systemSymbolName: "character.cursor.ibeam", accessibilityDescription: "Writing partner")
+        iconView.image = NSImage(named: WritingPartnerMode.copyedit.symbolName)
+            ?? NSImage(systemSymbolName: "character.cursor.ibeam", accessibilityDescription: nil)
+        iconView.image?.accessibilityDescription = "Writing partner"
         iconView.imageScaling = .scaleProportionallyDown
         iconView.contentTintColor = WritingPartnerOverlay.tint
         addSubview(iconView)

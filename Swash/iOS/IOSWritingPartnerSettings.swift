@@ -24,7 +24,9 @@ struct IOSWritingPartnerSettings: View {
     private let activeVoice = WritingPartnerActiveVoice.shared
 
     private var activeStoredMode: WritingPartnerMode { previewStoredMode ?? mode }
-    private var effectiveMode: WritingPartnerMode { activeStoredMode.effective(isSubscribed: access.isSubscribed) }
+    private var effectiveMode: WritingPartnerMode {
+        activeStoredMode.effective(isSubscribed: access.isSubscribed, canCopyedit: WritingBandleaderFactory.isCopyeditAvailable())
+    }
     private var hasLapsedGhostwrite: Bool { activeStoredMode.hasLapsedGhostwrite(isSubscribed: access.isSubscribed) }
 
     private var provider: WritingPartnerProvider { WritingPartnerDefaults.provider() }
@@ -35,13 +37,6 @@ struct IOSWritingPartnerSettings: View {
 
     private var learnedRules: [PunctuationRule] {
         PunctuationRule.allCases.filter { $0 != .spelling && ($0 != .curlyQuotes || curlyQuotes) && voice.rules.contains($0) && stats.hasUsed($0) }
-    }
-
-    private var pauseTier: String {
-        if access.isSubscribed, let until = access.pausedUntil, until > .now {
-            return "Paused until \(until.formatted(date: .omitted, time: .shortened))"
-        }
-        return WritingPartnerProvider.pauseSummary(isSubscribed: access.isSubscribed, provider: provider, device: "this device")
     }
 
     // The same five sections as the Mac's Settings › Writing (#229)
@@ -60,7 +55,11 @@ struct IOSWritingPartnerSettings: View {
                     if hasLapsedGhostwrite {
                         Text("Ghostwrite comes back with Swash Pro.")
                     }
-                    Text(effectiveMode.isOn ? "\(effectiveMode.summary) Each fix is its own undo step. Writing Partner Edits in the Writing menu shows what it changed, to revert one edit or a whole layer." : "The writing partner is off. Turn it on from the Writing menu while writing.")
+                    if activeStoredMode.isOn && !effectiveMode.isOn {
+                        Text(WritingPartnerMode.copyeditUnavailableReason)
+                    } else {
+                        Text(effectiveMode.isOn ? "\(effectiveMode.summary) Each fix is its own undo step. Writing Partner Edits in the Writing menu shows what it changed, to revert one edit or a whole layer." : "The writing partner is off. Turn it on from the Writing menu while writing.")
+                    }
                     if let voiceNote = WritingPartnerVoice.settingsNote(for: flavor) {
                         Text(voiceNote)
                     }
@@ -71,7 +70,6 @@ struct IOSWritingPartnerSettings: View {
             IOSWritingPartnerStyleSection(level: .copyedit)
 
             Section {
-                LabeledContent("When you pause", value: pauseTier)
                 if let languageReason {
                     LabeledContent("Language", value: languageReason)
                 }

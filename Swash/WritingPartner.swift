@@ -71,8 +71,20 @@ nonisolated enum WritingPartnerMode: String, CaseIterable, Identifiable, Sendabl
 
     /// The mode the partner actually runs in (#268): Ghostwrite requires Swash Pro, so when Pro
     /// has lapsed or has not loaded yet, it runs as Copyedit without overwriting the saved choice.
-    func effective(isSubscribed: Bool) -> WritingPartnerMode {
-        self == .ghostwrite && !isSubscribed ? .copyedit : self
+    /// Copyedit itself needs Swash Pro or Apple Intelligence (`canCopyedit`): without either the
+    /// partner is off, and the saved choice comes back when one of them does.
+    func effective(isSubscribed: Bool, canCopyedit: Bool = true) -> WritingPartnerMode {
+        guard self != .off, canCopyedit || isSubscribed else { return .off }
+        return self == .ghostwrite && !isSubscribed ? .copyedit : self
+    }
+
+    /// Why Copyedit can't be chosen here: neither Swash Pro nor Apple Intelligence.
+    static var copyeditUnavailableReason: String {
+        #if os(macOS)
+        "Copyedit needs Apple Intelligence or Swash Pro. Turn on Apple Intelligence in System Settings, or get Swash Pro."
+        #else
+        "Copyedit needs Apple Intelligence or Swash Pro. Turn on Apple Intelligence in Settings, or get Swash Pro."
+        #endif
     }
 
     /// True when the person chose Ghostwrite, but Swash Pro is not currently active (#268).
@@ -80,17 +92,19 @@ nonisolated enum WritingPartnerMode: String, CaseIterable, Identifiable, Sendabl
         self == .ghostwrite && !isSubscribed
     }
 
-    /// SF Symbol representing this mode in menus and toolbars.
+    /// The custom symbol (in the asset catalog) for this mode in menus and toolbars: the Swash
+    /// mark with Apple's modifiers, a slash, a checkmark or a sparkle
+    /// (`scripts/make_partner_symbols.swift`). Use with `Image(_:)` / `Label(_:image:)`.
     var symbolName: String {
         switch self {
-        case .off: return "pencil.slash"
-        case .copyedit: return "character.cursor.ibeam"
-        case .ghostwrite: return "pencil.and.scribble"
+        case .off: return "SwashPartnerOff"
+        case .copyedit: return "SwashPartnerCopyedit"
+        case .ghostwrite: return "SwashPartnerGhostwrite"
         }
     }
 
-    /// SF Symbol shown in the toolbar when the writing partner is paused for a document.
-    static let pausedSymbolName = "pause.circle"
+    /// The custom symbol shown in the toolbar when the writing partner is paused for a document.
+    static let pausedSymbolName = "SwashPartnerPaused"
 
     /// Digit used with `⌃⌥⌘` to switch to this mode from menus and hardware keyboards.
     var shortcutDigit: Character {
@@ -100,9 +114,6 @@ nonisolated enum WritingPartnerMode: String, CaseIterable, Identifiable, Sendabl
         case .ghostwrite: return "2"
         }
     }
-
-    /// Whether selecting this mode requires Swash Pro (#268).
-    var requiresPro: Bool { self == .ghostwrite }
 
     /// What the bandleader is asked to do on a pause (#229, Pixerate/schemas#87).
     var engagementMode: JazzTextEngagementMode? {
@@ -151,7 +162,22 @@ final class WritingPartnerProBridge {
     /// Returns the effective mode for `stored`, falling back to `.copyedit` when Ghostwrite is
     /// stored without an active Swash Pro subscription.
     func effectiveMode(for stored: WritingPartnerMode) -> WritingPartnerMode {
-        (stored == .ghostwrite && !isSubscribed) ? .copyedit : stored
+        stored.effective(isSubscribed: isSubscribed, canCopyedit: canCopyedit)
+    }
+
+    /// Whether Copyedit can run: with Swash Pro, or with Apple Intelligence on this device.
+    var canCopyedit: Bool {
+        isSubscribed || WritingBandleaderFactory.isCopyeditAvailable()
+    }
+
+    /// Whether choosing `mode` needs Swash Pro here: Ghostwrite always does, and Copyedit does
+    /// without Apple Intelligence. Menus badge it, and choosing it opens the Swash Pro sheet.
+    func needsPro(_ mode: WritingPartnerMode) -> Bool {
+        switch mode {
+        case .off: return false
+        case .copyedit: return !canCopyedit
+        case .ghostwrite: return !isSubscribed
+        }
     }
 
     /// Attempts to select `newMode` in `defaults`. If `newMode == .ghostwrite` and `!isSubscribed`,
@@ -162,7 +188,7 @@ final class WritingPartnerProBridge {
         defaults: UserDefaults = .standard,
         onPaywall: () -> Void
     ) -> Bool {
-        if newMode.requiresPro && !isSubscribed {
+        if needsPro(newMode) {
             onPaywall()
             return false
         }
@@ -472,7 +498,8 @@ nonisolated enum WritingPartnerDefaults {
     /// upgrade setting takes precedence. Without Swash Pro, a stored `.ghostwrite` resolves to
     /// `.copyedit` without modifying `defaults` (#268).
     static func mode(_ defaults: UserDefaults = .standard) -> WritingPartnerMode {
-        storedMode(defaults).effective(isSubscribed: WritingBandleaderFactory.isPixerateAvailable())
+        storedMode(defaults).effective(isSubscribed: WritingBandleaderFactory.isPixerateAvailable(),
+                                       canCopyedit: WritingBandleaderFactory.isCopyeditAvailable())
     }
 
     /// Effective mode for runtime behaviour (#268): `.ghostwrite` runs as `.copyedit` without
@@ -482,7 +509,7 @@ nonisolated enum WritingPartnerDefaults {
         _ defaults: UserDefaults = .standard,
         hasPro: Bool = WritingBandleaderFactory.isPixerateAvailable()
     ) -> WritingPartnerMode {
-        storedMode(defaults).effective(isSubscribed: hasPro)
+        storedMode(defaults).effective(isSubscribed: hasPro, canCopyedit: WritingBandleaderFactory.isCopyeditAvailable())
     }
 
     /// Who answers when the person pauses (#101). Not a choice: Pixerate when signed in (signing in

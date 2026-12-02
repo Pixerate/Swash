@@ -320,12 +320,9 @@ do {
     check(WritingPartnerVoice.summary(for: .slack) == "Chat (Slack mrkdwn)", "Slack voice summary")
     check(WritingPartnerVoice.summary(for: .github) == "Punctuate (GitHub Markdown)", "GitHub voice summary")
     check(WritingPartnerVoice.chat.rules == [.pronounI, .contraction, .spelling], "Chat voice rules")
-    // Settings › Writing (#321): a note only where the voice differs, and the pause tier in plain words
+    // Settings › Writing (#321): a note only where the voice differs
     check(WritingPartnerVoice.settingsNote(for: .github) == nil, "no voice note for GitHub")
     check(WritingPartnerVoice.settingsNote(for: .slack)?.contains("lighter touch") == true, "voice note for Slack")
-    check(WritingPartnerProvider.pauseSummary(isSubscribed: true, provider: .none, device: "this Mac") == "Grammar and style suggestions, from Swash Pro", "pause tier: Pro")
-    check(WritingPartnerProvider.pauseSummary(isSubscribed: false, provider: .onDevice, device: "this Mac") == "Grammar suggestions, on this Mac", "pause tier: on device")
-    check(WritingPartnerProvider.pauseSummary(isSubscribed: false, provider: .none, device: "this Mac").hasPrefix("Nothing extra"), "pause tier: none")
     // Learned rules list only what the partner has used (#313)
     var learned = WritingPartnerStats()
     check(!learned.hasUsed(.pronounI), "a new voice has used no rules")
@@ -2489,6 +2486,12 @@ do {
     check(WritingPartnerMode.copyedit.effective(isSubscribed: false) == .copyedit, "Copyedit stays Copyedit without Pro")
     check(WritingPartnerMode.copyedit.effective(isSubscribed: true) == .copyedit, "Copyedit stays Copyedit with Pro")
     check(WritingPartnerMode.ghostwrite.effective(isSubscribed: false) == .copyedit, "Ghostwrite acts as Copyedit without Pro")
+    // Copyedit needs Swash Pro or Apple Intelligence: without either the partner is off
+    check(WritingPartnerMode.copyedit.effective(isSubscribed: false, canCopyedit: false) == .off, "Copyedit is off without Pro or Apple Intelligence")
+    check(WritingPartnerMode.ghostwrite.effective(isSubscribed: false, canCopyedit: false) == .off, "Lapsed Ghostwrite is off without Apple Intelligence")
+    check(WritingPartnerMode.copyedit.effective(isSubscribed: true, canCopyedit: false) == .copyedit, "Copyedit runs with Pro alone")
+    check(WritingPartnerMode.ghostwrite.effective(isSubscribed: true, canCopyedit: false) == .ghostwrite, "Ghostwrite runs with Pro alone")
+    check(WritingPartnerMode.copyedit.effective(isSubscribed: false, canCopyedit: true) == .copyedit, "Copyedit runs with Apple Intelligence alone")
     check(WritingPartnerMode.ghostwrite.effective(isSubscribed: true) == .ghostwrite, "Ghostwrite stays Ghostwrite with Pro")
     check(!WritingPartnerMode.copyedit.hasLapsedGhostwrite(isSubscribed: false), "Copyedit is not lapsed Ghostwrite")
     check(WritingPartnerMode.ghostwrite.hasLapsedGhostwrite(isSubscribed: false), "Ghostwrite without Pro is lapsed")
@@ -2788,6 +2791,20 @@ do {
           "Selecting Ghostwrite with Pro succeeds without opening paywall")
     check(WritingPartnerDefaults.storedMode(suite) == .ghostwrite,
           "Selecting Ghostwrite with Pro writes ghostwrite to UserDefaults")
+
+    // Without Apple Intelligence, Copyedit needs Swash Pro too: badged, and choosing it opens the sheet
+    let savedCopyedit = WritingBandleaderFactory.isCopyeditAvailable
+    WritingBandleaderFactory.isCopyeditAvailable = { false }
+    check(freeBridge.needsPro(.copyedit) && freeBridge.needsPro(.ghostwrite) && !freeBridge.needsPro(.off),
+          "Without Apple Intelligence or Pro, Copyedit and Ghostwrite need Pro")
+    check(!proBridge.needsPro(.copyedit), "Copyedit doesn't need Pro with Pro")
+    suite.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
+    let switchedCopyedit = freeBridge.selectMode(.copyedit, defaults: suite) { paywallOpened += 1 }
+    check(!switchedCopyedit && paywallOpened == 2 && WritingPartnerDefaults.storedMode(suite) == .off,
+          "Choosing Copyedit without Apple Intelligence or Pro opens the paywall and keeps Off")
+    WritingBandleaderFactory.isCopyeditAvailable = { true }
+    check(!freeBridge.needsPro(.copyedit), "With Apple Intelligence, Copyedit doesn't need Pro")
+    WritingBandleaderFactory.isCopyeditAvailable = savedCopyedit
 }
 
 print("\(passes) passed, \(failures) failed")

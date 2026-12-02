@@ -37,6 +37,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         WritingBandleaderFactory.installPixerateBandleader()
         WritingBandleaderFactory.installOnDeviceBandleader()
+        // A mode highlighted in a menu plays its demo beside the menu
+        WritingPartnerMenuPreview.install()
         WritingBandleaderFactory.presentPaywall = { onUnlocked in
             MainActor.assumeIsolated {
                 SwashProPaywallPresenter.present(onUnlocked: onUnlocked)

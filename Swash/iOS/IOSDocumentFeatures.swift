@@ -1221,11 +1221,7 @@ struct IOSWritingMenuContent: View {
                         proBridge.selectMode(mode, onPaywall: onShowPaywall)
                     }
                 )) {
-                    if mode == .ghostwrite && !proBridge.isSubscribed {
-                        Label("Ghostwrite — Swash Pro", systemImage: "lock")
-                    } else {
-                        Label(mode.title, systemImage: mode.symbolName)
-                    }
+                    WritingPartnerModeMenuLabel(mode: mode, needsPro: proBridge.needsPro(mode))
                 }
             }
             if activeStoredMode == .ghostwrite && !proBridge.isSubscribed && proBridge.hasLoadedEntitlements {
@@ -1237,11 +1233,13 @@ struct IOSWritingMenuContent: View {
                 Text("Writing Partner")
                 Text(effectiveMode.title)
             } icon: {
-                Image(systemName: effectiveMode.symbolName)
+                Image(effectiveMode.symbolName, label: Text(effectiveMode.title))
             }
         }
         if let partnerPaused, effectiveMode != .off {
-            Toggle("Pause Writing Partner", systemImage: "pause.circle", isOn: partnerPaused)
+            Toggle(isOn: partnerPaused) {
+                Label("Pause Writing Partner", image: WritingPartnerMode.pausedSymbolName)
+            }
         }
         Button("Writing Partner Edits", systemImage: "square.3.layers.3d", action: onShowPartnerEdits)
         Divider()
