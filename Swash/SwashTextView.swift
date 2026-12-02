@@ -70,6 +70,18 @@ final class BlockMenuTarget: NSObject {
     @objc func select() { action() }
 }
 
+/// What the Edit menu's writing partner items can act on in the focused document (#318).
+struct PartnerMenuState: Equatable {
+    /// A suggestion the partner is offering (Accept and Dismiss Suggestion).
+    var hasSuggestion = false
+    /// Marks of what it isn't sure about (Review What to Check, Next and Previous to Check).
+    var markCount = 0
+    /// The active mark has another candidate (Show Other Choice).
+    var hasOtherChoice = false
+    /// Edits it made this session (Writing Partner Edits…).
+    var editCount = 0
+}
+
 final class SwashEditorController {
     weak var textView: NSTextView?
     weak var coordinator: SwashTextView.Coordinator?
@@ -386,7 +398,7 @@ final class SwashEditorController {
             hasSuggestion: !partner.suggestions.isEmpty,
             markCount: partner.marks.count,
             hasOtherChoice: (activeMark?.candidates.count ?? 0) > 1,
-            editCount: partner.layers.edits.count
+            editCount: partnerLayerEditCount
         )
     }
 
