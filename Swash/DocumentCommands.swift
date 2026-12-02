@@ -191,15 +191,16 @@ struct DocumentMenuCommands: Commands {
                             }
                         }
                     )) {
-                        if mode == .ghostwrite && !proBridge.isSubscribed {
-                            Label("Ghostwrite (Swash Pro)", systemImage: "lock")
-                        } else {
-                            Text(mode.title)
-                        }
+                        Text(mode.title)
+                            .badge(mode == .ghostwrite && !proBridge.isSubscribed ? Text("Swash Pro") : nil)
                     }
                     .keyboardShortcut(KeyEquivalent(mode.shortcutDigit), modifiers: [.command, .option, .control])
                     .help(mode.summary)
-                    .disabled(!partnerMenuEnabled)
+                    .disabled(!partnerMenuEnabled || (mode == .copyedit && !proBridge.canCopyedit))
+                }
+                if !proBridge.canCopyedit && proBridge.hasLoadedEntitlements {
+                    Text(WritingPartnerMode.copyeditUnavailableNote)
+                        .foregroundStyle(.secondary)
                 }
                 if storedPartnerMode == .ghostwrite && !proBridge.isSubscribed && proBridge.hasLoadedEntitlements {
                     Text("Ghostwrite comes back with Swash Pro")

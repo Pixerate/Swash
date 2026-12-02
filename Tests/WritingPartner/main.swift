@@ -2486,6 +2486,12 @@ do {
     check(WritingPartnerMode.copyedit.effective(isSubscribed: false) == .copyedit, "Copyedit stays Copyedit without Pro")
     check(WritingPartnerMode.copyedit.effective(isSubscribed: true) == .copyedit, "Copyedit stays Copyedit with Pro")
     check(WritingPartnerMode.ghostwrite.effective(isSubscribed: false) == .copyedit, "Ghostwrite acts as Copyedit without Pro")
+    // Copyedit needs Swash Pro or Apple Intelligence: without either the partner is off
+    check(WritingPartnerMode.copyedit.effective(isSubscribed: false, canCopyedit: false) == .off, "Copyedit is off without Pro or Apple Intelligence")
+    check(WritingPartnerMode.ghostwrite.effective(isSubscribed: false, canCopyedit: false) == .off, "Lapsed Ghostwrite is off without Apple Intelligence")
+    check(WritingPartnerMode.copyedit.effective(isSubscribed: true, canCopyedit: false) == .copyedit, "Copyedit runs with Pro alone")
+    check(WritingPartnerMode.ghostwrite.effective(isSubscribed: true, canCopyedit: false) == .ghostwrite, "Ghostwrite runs with Pro alone")
+    check(WritingPartnerMode.copyedit.effective(isSubscribed: false, canCopyedit: true) == .copyedit, "Copyedit runs with Apple Intelligence alone")
     check(WritingPartnerMode.ghostwrite.effective(isSubscribed: true) == .ghostwrite, "Ghostwrite stays Ghostwrite with Pro")
     check(!WritingPartnerMode.copyedit.hasLapsedGhostwrite(isSubscribed: false), "Copyedit is not lapsed Ghostwrite")
     check(WritingPartnerMode.ghostwrite.hasLapsedGhostwrite(isSubscribed: false), "Ghostwrite without Pro is lapsed")

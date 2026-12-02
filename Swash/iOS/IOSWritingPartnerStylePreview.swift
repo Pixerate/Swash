@@ -52,7 +52,7 @@ struct IOSWritingPartnerModeIntroduction: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Label(mode.title, systemImage: mode.symbolName)
+                Label(mode.title, image: mode.symbolName)
                     .font(.headline)
                 Text(mode.summary)
                 IOSWritingPartnerStylePreview(style: style, level: mode)
@@ -85,7 +85,7 @@ struct IOSWritingPartnerModeIntroduction: View {
     IOSWritingPartnerModeIntroduction(mode: .ghostwrite)
 }
 
-private struct IOSWritingPartnerStylePreview: UIViewRepresentable {
+struct IOSWritingPartnerStylePreview: UIViewRepresentable {
     let style: String
     let level: WritingPartnerMode
 
@@ -99,6 +99,9 @@ private struct IOSWritingPartnerStylePreview: UIViewRepresentable {
 
 /// A sample sentence the partner's cursor changes in the chosen style, as the chosen level would.
 final class IOSWritingPartnerStylePreviewView: UIView {
+    /// The line starts empty and the writer types the sample before the partner steps in.
+    private static let writeMs: Double = 45
+    private static let writePause: Double = 500
     private static let selectAt: Double = 700
     private static let selectMs: Double = 180
     private static let typeMs: Double = 70
@@ -119,10 +122,16 @@ final class IOSWritingPartnerStylePreviewView: UIView {
     private var script = WritingPartnerPreviewScript.script(for: .copyedit)
     private let renderer = FlairTextTreatmentRenderer()
     private let label = CATextLayer()
+    /// The writer's own caret while the sample is typed in.
+    private let writerCaret = CALayer()
     private var stages: FlairJSON?
     private var start = CACurrentMediaTime() * 1000
     private var link: CADisplayLink?
     private let font = UIFont.preferredFont(forTextStyle: .body)
+
+    private var writingDuration: Double {
+        Self.writeMs * Double(script.original.count) + Self.writePause
+    }
 
     private var typeEnd: Double {
         Self.selectAt + Self.selectMs + Self.typeMs * Double(script.right.count + 1)
@@ -137,6 +146,8 @@ final class IOSWritingPartnerStylePreviewView: UIView {
         layer.addSublayer(renderer.behindLayer)
         layer.addSublayer(label)
         layer.addSublayer(renderer.aboveLayer)
+        writerCaret.actions = ["position": NSNull(), "bounds": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull()]
+        layer.addSublayer(writerCaret)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _: UITraitCollection) in
             self.stages = nil
             self.draw()
@@ -204,14 +215,23 @@ final class IOSWritingPartnerStylePreviewView: UIView {
         let caret = { (x: CGFloat) in FlairTreatmentCaret(x: Double(x), y: Double(origin.y), height: Double(lineHeight)) }
 
         var time = CACurrentMediaTime() * 1000 - start
-        if time > typeEnd + Self.hold {
+        if time > writingDuration + typeEnd + Self.hold {
             start = CACurrentMediaTime() * 1000
             time = 0
         }
 
+        // First the writer types the sample into an empty line, with an ordinary caret
+        var written: String?
+        if script.plays && time < writingDuration {
+            written = String(script.original.prefix(min(script.original.count, Int(time / Self.writeMs))))
+        }
+        time -= script.plays ? writingDuration : 0
+
         var plans: [FlairTextTreatmentPlan] = []
         var shown = script.wrong
-        if !script.plays {
+        if written != nil {
+            // The partner hasn't stepped in yet
+        } else if !script.plays {
             // Off: the sentence as typed, and no partner
         } else if time < Self.selectAt {
             plans.append(plan(.caret, time, FlairTreatmentTarget(caret: caret(wordX + width(script.wrong)))))
@@ -239,7 +259,12 @@ final class IOSWritingPartnerStylePreviewView: UIView {
         CATransaction.setDisableActions(true)
         label.contentsScale = window?.screen.scale ?? 2
         label.foregroundColor = ink.cgColor
-        label.string = script.before + shown + script.after
+        label.string = written ?? (script.before + shown + script.after)
+        writerCaret.isHidden = written == nil
+        if let written {
+            writerCaret.backgroundColor = ink.cgColor
+            writerCaret.frame = CGRect(x: origin.x + width(written), y: origin.y, width: 2, height: lineHeight)
+        }
         label.frame = CGRect(x: origin.x, y: origin.y, width: max(120, bounds.width - origin.x * 2), height: lineHeight + 2)
         CATransaction.commit()
         renderer.contentsScale = label.contentsScale

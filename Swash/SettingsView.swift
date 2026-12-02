@@ -306,7 +306,12 @@ private struct WritingPartnerSettingsView: View {
     }
 
     private var effectiveMode: WritingPartnerMode {
-        activeStoredMode.effective(isSubscribed: access.isSubscribed)
+        activeStoredMode.effective(isSubscribed: access.isSubscribed, canCopyedit: WritingBandleaderFactory.isCopyeditAvailable())
+    }
+
+    /// Why the partner is off though it's chosen: neither Swash Pro nor Apple Intelligence.
+    private var isUnavailable: Bool {
+        activeStoredMode.isOn && !effectiveMode.isOn
     }
 
     private var hasLapsedGhostwrite: Bool {
@@ -367,8 +372,13 @@ private struct WritingPartnerSettingsView: View {
                     Text("Ghostwrite comes back with Swash Pro.")
                         .settingsFooterStyle()
                 }
-                Text(effectiveMode.isOn ? "\(effectiveMode.summary) Every fix is its own undo step. Edit › Writing Partner › Writing Partner Edits… shows what it changed this session, to revert one edit or a whole layer." : "The writing partner is off. Turn it on from Edit › Writing Partner.")
-                    .settingsFooterStyle()
+                if isUnavailable {
+                    Text(WritingPartnerMode.copyeditUnavailableReason)
+                        .settingsFooterStyle()
+                } else {
+                    Text(effectiveMode.isOn ? "\(effectiveMode.summary) Every fix is its own undo step. Edit › Writing Partner › Writing Partner Edits… shows what it changed this session, to revert one edit or a whole layer." : "The writing partner is off. Turn it on from Edit › Writing Partner.")
+                        .settingsFooterStyle()
+                }
                 if let voiceNote = WritingPartnerVoice.settingsNote(for: flavor) {
                     Text(voiceNote)
                         .settingsFooterStyle()

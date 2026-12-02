@@ -591,5 +591,6 @@ extension WritingBandleaderFactory {
     static func installOnDeviceBandleader() {
         makeOnDeviceBandleader = { OnDeviceWritingBandleader() }
         isOnDeviceAvailable = { MainActor.assumeIsolated { OnDeviceBandleaderAvailability.isAvailable } }
+        isCopyeditAvailable = { isPixerateAvailable() || isOnDeviceAvailable() }
     }
 }

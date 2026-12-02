@@ -902,6 +902,10 @@ enum WritingBandleaderFactory {
     /// Whether the on-device tier can answer: Apple Intelligence available (macOS 26 and later). Set
     /// by the app (`installOnDeviceBandleader`).
     nonisolated(unsafe) static var isOnDeviceAvailable: () -> Bool = { false }
+    /// Whether Copyedit can run at all: with Swash Pro or Apple Intelligence. Set by the app
+    /// (`installOnDeviceBandleader`); true where it isn't (Quick Look, the test runners), so their
+    /// rules still play.
+    nonisolated(unsafe) static var isCopyeditAvailable: () -> Bool = { true }
     static var makeOnDeviceBandleader: () -> any WritingBandleader = {
         NoneWritingBandleader()
     }

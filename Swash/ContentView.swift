@@ -2242,6 +2242,9 @@ struct WritingPartnerToolbarMenu: View {
     var onPauseToggle: () -> Void
     var onShowEdits: () -> Void
     var onShowPaywall: () -> Void
+    /// The tooltip: the current mode's card with its sample playing, after a moment's hover.
+    @State private var showsModeCard = false
+    @State private var hoverDelay: Task<Void, Never>?
 
     private var activeStoredMode: WritingPartnerMode { previewMode ?? storedMode }
     private var effectiveMode: WritingPartnerMode { proBridge.effectiveMode(for: activeStoredMode) }
@@ -2263,13 +2266,14 @@ struct WritingPartnerToolbarMenu: View {
                         proBridge.selectMode(mode, onPaywall: onShowPaywall)
                     }
                 )) {
-                    if mode == .ghostwrite && !proBridge.isSubscribed {
-                        Label("Ghostwrite (Swash Pro)", systemImage: "lock")
-                    } else {
-                        Label(mode.title, systemImage: mode.symbolName)
-                    }
+                    WritingPartnerModeMenuLabel(mode: mode, needsPro: mode == .ghostwrite && !proBridge.isSubscribed)
                 }
                 .help(mode.summary)
+                .disabled(mode == .copyedit && !proBridge.canCopyedit)
+            }
+            if !proBridge.canCopyedit && proBridge.hasLoadedEntitlements {
+                Text(WritingPartnerMode.copyeditUnavailableNote)
+                    .foregroundStyle(.secondary)
             }
             if activeStoredMode == .ghostwrite && !proBridge.isSubscribed && proBridge.hasLoadedEntitlements {
                 Text("Ghostwrite comes back with Swash Pro")
@@ -2282,10 +2286,38 @@ struct WritingPartnerToolbarMenu: View {
             Divider()
             Button("Writing Partner Edits…", action: onShowEdits)
         } label: {
-            Label("Writing Partner", systemImage: symbolName)
+            Label {
+                Text("Writing Partner")
+            } icon: {
+                // Labelled, or VoiceOver reads the asset's name
+                Image(symbolName, label: Text("Writing Partner"))
+            }
         }
         .disabled(!isEnabled)
-        .help("Writing Partner: \(accessibilityValue)")
+        // A tooltip with the mode's sample playing, in place of a plain one
+        .onHover { inside in
+            hoverDelay?.cancel()
+            guard inside, isEnabled else {
+                showsModeCard = false
+                return
+            }
+            hoverDelay = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(700))
+                guard !Task.isCancelled else { return }
+                showsModeCard = true
+            }
+        }
+        // Opening the menu ends the tooltip, even when the pointer is still over the switch
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
+            hoverDelay?.cancel()
+            showsModeCard = false
+        }
+        .popover(isPresented: $showsModeCard, arrowEdge: .bottom) {
+            WritingPartnerModeCard(mode: effectiveMode, isPaused: effectiveMode != .off && isPaused,
+                                   note: proBridge.canCopyedit ? nil : WritingPartnerMode.copyeditUnavailableReason)
+                .padding(14)
+                .frame(width: 300)
+        }
         .accessibilityLabel("Writing Partner")
         .accessibilityValue(accessibilityValue)
     }

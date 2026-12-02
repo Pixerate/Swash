@@ -39,7 +39,7 @@ struct IOSSettingsView: View {
                         IOSWritingPartnerSettings(access: access)
                     } label: {
                         LabeledContent("Writing Partner",
-                                       value: writingPartnerMode.effective(isSubscribed: access.isSubscribed).title)
+                                       value: writingPartnerMode.effective(isSubscribed: access.isSubscribed, canCopyedit: WritingBandleaderFactory.isCopyeditAvailable()).title)
                     }
                 }
                 IOSTypographySettingsSections()

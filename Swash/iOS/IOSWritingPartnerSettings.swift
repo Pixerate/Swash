@@ -24,7 +24,9 @@ struct IOSWritingPartnerSettings: View {
     private let activeVoice = WritingPartnerActiveVoice.shared
 
     private var activeStoredMode: WritingPartnerMode { previewStoredMode ?? mode }
-    private var effectiveMode: WritingPartnerMode { activeStoredMode.effective(isSubscribed: access.isSubscribed) }
+    private var effectiveMode: WritingPartnerMode {
+        activeStoredMode.effective(isSubscribed: access.isSubscribed, canCopyedit: WritingBandleaderFactory.isCopyeditAvailable())
+    }
     private var hasLapsedGhostwrite: Bool { activeStoredMode.hasLapsedGhostwrite(isSubscribed: access.isSubscribed) }
 
     private var provider: WritingPartnerProvider { WritingPartnerDefaults.provider() }
@@ -53,7 +55,11 @@ struct IOSWritingPartnerSettings: View {
                     if hasLapsedGhostwrite {
                         Text("Ghostwrite comes back with Swash Pro.")
                     }
-                    Text(effectiveMode.isOn ? "\(effectiveMode.summary) Each fix is its own undo step. Writing Partner Edits in the Writing menu shows what it changed, to revert one edit or a whole layer." : "The writing partner is off. Turn it on from the Writing menu while writing.")
+                    if activeStoredMode.isOn && !effectiveMode.isOn {
+                        Text(WritingPartnerMode.copyeditUnavailableReason)
+                    } else {
+                        Text(effectiveMode.isOn ? "\(effectiveMode.summary) Each fix is its own undo step. Writing Partner Edits in the Writing menu shows what it changed, to revert one edit or a whole layer." : "The writing partner is off. Turn it on from the Writing menu while writing.")
+                    }
                     if let voiceNote = WritingPartnerVoice.settingsNote(for: flavor) {
                         Text(voiceNote)
                     }

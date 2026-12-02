@@ -10,6 +10,28 @@
 //
 
 import SwiftUI
+
+/// A writing partner mode in a menu or picker: its symbol and title, with a "Swash Pro" badge when
+/// choosing it needs Swash Pro (Ghostwrite without it).
+struct WritingPartnerModeMenuLabel: View {
+    let mode: WritingPartnerMode
+    var needsPro = false
+
+    var body: some View {
+        Label(mode.title, image: mode.symbolName)
+            .badge(needsPro ? Text("Swash Pro") : nil)
+    }
+}
+
+#Preview("Mode labels", traits: .sizeThatFitsLayout) {
+    VStack(alignment: .leading, spacing: 8) {
+        ForEach(WritingPartnerMode.allCases) { mode in
+            WritingPartnerModeMenuLabel(mode: mode, needsPro: mode == .ghostwrite)
+        }
+    }
+    .padding()
+}
+
 #if os(iOS)
 /// Opens the Swash Pro paywall from an iPadOS hardware-keyboard menu command (GOTCHAS #142).
 struct ProPaywallAction {
@@ -52,14 +74,14 @@ struct IOSWritingPartnerCommands: Commands {
                             }
                         }
                     )) {
-                        if mode == .ghostwrite && !proBridge.isSubscribed {
-                            Label("Ghostwrite — Swash Pro", systemImage: "lock")
-                        } else {
-                            Label(mode.title, systemImage: mode.symbolName)
-                        }
+                        WritingPartnerModeMenuLabel(mode: mode, needsPro: mode == .ghostwrite && !proBridge.isSubscribed)
                     }
                     .keyboardShortcut(KeyEquivalent(mode.shortcutDigit), modifiers: [.command, .option, .control])
-                    .disabled(!isEnabled)
+                    .disabled(!isEnabled || (mode == .copyedit && !proBridge.canCopyedit))
+                }
+                if !proBridge.canCopyedit && proBridge.hasLoadedEntitlements {
+                    Text(WritingPartnerMode.copyeditUnavailableNote)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
