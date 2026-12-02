@@ -282,6 +282,74 @@ struct PixerateAccountSections: View {
     }
 }
 
+/// What the Swash Pro sheet lists: Copyedit's capabilities where Apple Intelligence can't provide
+/// it, Ghostwrite's, then the rest, said as what Swash Pro adds beyond Apple Intelligence where the
+/// device has it.
+enum SwashProBenefits {
+    static let copyedit = [
+        "Fixes spelling, capitals and punctuation as you type",
+        "Catches wrong words and grammar in each sentence when you pause",
+        "Formats Markdown lists, quotes and headings as you write"
+    ]
+
+    /// Copyedit doesn't need Swash Pro where Apple Intelligence is on.
+    static var copyeditFooter: String {
+        #if os(macOS)
+        "Copyedit is also free on Macs with Apple Intelligence turned on in System Settings."
+        #else
+        "Copyedit is also free on devices with Apple Intelligence turned on in Settings."
+        #endif
+    }
+
+    static let ghostwrite = [
+        "Rewrites rough notes as finished prose when you pause",
+        "Fills out shorthand, names and punctuation in your own style",
+        "Every rewrite is its own undo step, and the partner learns from what you undo"
+    ]
+
+    static func more(onDevice: Bool) -> [String] {
+        // Without Apple Intelligence the Copyedit section already covers grammar on a pause
+        var lines = onDevice ? ["Grammar and style suggestions beyond spelling and wrong words"] : []
+        lines += [
+            onDevice ? "Structure the device can't suggest: titles, quotes, callouts and math"
+                     : "Paragraph structure: lists, headings, titles, quotes, callouts and math",
+            onDevice ? "Remembers your vocabulary and house style across devices, not just one paragraph"
+                     : "Personal vocabulary and house style across devices"
+        ]
+        #if os(macOS)
+        lines.append("Quick Note tidy-up on pause or save")
+        #else
+        lines.append("Quick Note tidy-up on pause or save, on the Mac")
+        #endif
+        if onDevice { lines.append("Falls back to Apple Intelligence when you're offline") }
+        return lines
+    }
+}
+
+/// A mode's sample, played in the chosen partner style.
+struct SwashProModeDemo: View {
+    var mode: WritingPartnerMode = .ghostwrite
+    @AppStorage(WritingPartnerDefaults.style) private var style = WritingPartnerDefaults.defaultStyle
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(mode.summary)
+                .fixedSize(horizontal: false, vertical: true)
+            #if os(macOS)
+            WritingPartnerStylePreview(style: style, level: mode)
+                .frame(height: 64)
+                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
+            #else
+            IOSWritingPartnerStylePreview(style: style, level: mode)
+                .frame(height: 56)
+                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
+            #endif
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(WritingPartnerPreviewScript.script(for: mode).accessibilityLabel)
+    }
+}
+
 /// Standalone Swash Pro paywall sheet presented when a Pro-only feature (such as Ghostwrite) is
 /// chosen without an active subscription (#268).
 struct SwashProPaywallSheet: View {
@@ -294,6 +362,9 @@ struct SwashProPaywallSheet: View {
 
     private var activeStore: PixerateStore { access.store }
     private var account: PixerateAccountClient { access.account }
+    /// Whether Copyedit's on-device tier (Apple Intelligence) can run here, so the sheet says what
+    /// Swash Pro adds beyond it.
+    var hasAppleIntelligence: Bool = WritingBandleaderFactory.isOnDeviceAvailable()
 
     private func close() {
         if let onDismiss {
@@ -306,17 +377,56 @@ struct SwashProPaywallSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                // Without Apple Intelligence, Copyedit comes with Swash Pro too, and it's likely
+                // what was just chosen
+                if !hasAppleIntelligence {
+                    Section {
+                        SwashProModeDemo(mode: .copyedit)
+                        ForEach(SwashProBenefits.copyedit, id: \.self) { line in
+                            Label(line, systemImage: "checkmark")
+                        }
+                    } header: {
+                        Text("Copyedit")
+                    } footer: {
+                        Text(SwashProBenefits.copyeditFooter)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+
+                // Ghostwrite, playing its sample: it's what Swash Pro is mostly for
+                Section {
+                    SwashProModeDemo(mode: .ghostwrite)
+                    ForEach(SwashProBenefits.ghostwrite, id: \.self) { line in
+                        Label(line, systemImage: "checkmark")
+                    }
+                } header: {
+                    Text("Ghostwrite")
+                }
+
+                Section {
+                    ForEach(SwashProBenefits.more(onDevice: hasAppleIntelligence), id: \.self) { line in
+                        Label(line, systemImage: "checkmark")
+                    }
+                } header: {
+                    Text(hasAppleIntelligence ? "Beyond Apple Intelligence" : "Also with Swash Pro")
+                } footer: {
+                    if hasAppleIntelligence {
+                        Text("Without Swash Pro, Copyedit uses Apple Intelligence on this device when you pause.")
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+
                 Section {
                     PixerateProPaywall(
                         store: activeStore,
                         title: "Swash Pro",
-                        features: PixerateAccountSections.proFeatures(),
+                        features: [],
                         termsURL: PixerateAccess.termsURL,
                         privacyURL: PixerateAccess.privacyURL,
                         directMessage: "Sign in to use Pixerate Pro or a complimentary subscription."
                     )
-                } header: {
-                    Text("Swash Pro")
                 }
 
                 if !account.isAuthenticated {
@@ -567,3 +677,11 @@ private struct AccountSectionsPreview: View {
     .preferredColorScheme(.dark)
 }
 #endif
+
+#Preview("Swash Pro sheet, with Apple Intelligence") {
+    SwashProPaywallSheet(access: .preview(distribution: .appStore), hasAppleIntelligence: true)
+}
+
+#Preview("Swash Pro sheet, without Apple Intelligence") {
+    SwashProPaywallSheet(access: .preview(distribution: .appStore), hasAppleIntelligence: false)
+}

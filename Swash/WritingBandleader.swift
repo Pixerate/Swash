@@ -888,14 +888,6 @@ nonisolated enum WritingPartnerProvider: String, CaseIterable, Identifiable, Sen
         case .pixerate: return "Pixerate"
         }
     }
-
-    /// What Settings › Writing says happens when you pause (#321): what you get, not who does it.
-    /// `device` is "this Mac" or "this device".
-    static func pauseSummary(isSubscribed: Bool, provider: WritingPartnerProvider, device: String) -> String {
-        if isSubscribed { return "Grammar and style suggestions, from Swash Pro" }
-        if provider == .onDevice { return "Grammar suggestions, on \(device)" }
-        return "Nothing extra. Fixes while you type still work."
-    }
 }
 
 @MainActor
@@ -910,6 +902,13 @@ enum WritingBandleaderFactory {
     /// Whether the on-device tier can answer: Apple Intelligence available (macOS 26 and later). Set
     /// by the app (`installOnDeviceBandleader`).
     nonisolated(unsafe) static var isOnDeviceAvailable: () -> Bool = { false }
+    /// Whether Copyedit can run at all: with Swash Pro or Apple Intelligence. Set by the app
+    /// (`installOnDeviceBandleader`); true where it isn't (Quick Look, the test runners), so their
+    /// rules still play.
+    nonisolated(unsafe) static var isCopyeditAvailable: () -> Bool = { true }
+    /// Posted on the main thread when Apple Intelligence becomes available or stops being available
+    /// while the app runs, so open editors switch the partner on or off without a relaunch.
+    nonisolated static let availabilityDidChange = Notification.Name("SwashWritingBandleaderAvailabilityDidChange")
     static var makeOnDeviceBandleader: () -> any WritingBandleader = {
         NoneWritingBandleader()
     }

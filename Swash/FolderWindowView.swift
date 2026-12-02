@@ -114,8 +114,10 @@ private struct FolderBrowserView: View {
         .focusedSceneValue(\.outlineVisibility, Binding(
             get: { mode == .outline && columnVisibility != .detailOnly },
             set: { shown in
-                mode = shown ? .outline : .files
-                if shown { columnVisibility = .all }
+                withAnimation {
+                    mode = shown ? .outline : .files
+                    if shown { columnVisibility = .all }
+                }
             }
         ))
         .onChange(of: workspace.selectedFile) { _, file in
@@ -194,7 +196,7 @@ private struct FolderBrowserView: View {
     private var isSidebarShown: Binding<Bool> {
         Binding(
             get: { columnVisibility != .detailOnly },
-            set: { columnVisibility = $0 ? .all : .detailOnly }
+            set: { shown in withAnimation { columnVisibility = shown ? .all : .detailOnly } }
         )
     }
 

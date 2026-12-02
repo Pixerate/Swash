@@ -118,7 +118,9 @@ struct ContentView: View {
     nonisolated(unsafe) static var pixieInspector: (@MainActor (AgentDocumentSession, String, @escaping () -> Void) -> AnyView)?
     @State private var focusedActions = FocusedActions()
     @State private var dismissedFolderBanner: URL? = nil
-    @AppStorage("showOutline") private var showOutline = false
+    /// Per window, so each document keeps its own outline open or closed (and it's restored with
+    /// the window).
+    @SceneStorage("showOutline") private var showOutline = false
     @State private var ownOutline = DocumentOutlineState()
     private var outlineState: DocumentOutlineState { hostedOutline ?? ownOutline }
     @State private var conflictCount = 0
@@ -293,7 +295,7 @@ struct ContentView: View {
         .toolbar(id: "mainToolbar") {
             if hostedOutline == nil {
                 ToolbarItem(id: "outline", placement: .navigation) {
-                    Toggle(isOn: $showOutline) {
+                    Toggle(isOn: $showOutline.animation()) {
                         Label("Outline", systemImage: "sidebar.left")
                     }
                     .help(showOutline ? "Hide the heading outline" : "Show the heading outline")
@@ -445,7 +447,7 @@ struct ContentView: View {
         .focusedSceneValue(\.documentCommandHandler, actions.documentCommand)
         .focusedSceneValue(\.insertImageAction, isEditable ? InsertImageAction { handleDocumentCommand(.insertImage) } : nil)
         .focusedSceneValue(\.documentFileURL, effectiveBaseURL)
-        .focusedSceneValue(\.outlineVisibility, hostedOutline == nil ? $showOutline : nil)
+        .focusedSceneValue(\.outlineVisibility, hostedOutline == nil ? $showOutline.animation() : nil)
         .focusedSceneValue(\.pixieVisibility, Self.pixieInspector == nil ? nil : $showPixie)
         .focusedSceneValue(\.viewModeSelection, ViewModeSelection(current: viewMode, select: actions.selectViewMode))
         .focusedSceneValue(\.markdownFlavorSelection, isEditable ? MarkdownFlavorSelection(current: document.flavor, select: actions.selectFlavor) : nil)
@@ -930,14 +932,18 @@ struct ContentView: View {
     private var statusView: some View {
         HStack {
             HStack(spacing: 8) {
-                Text(viewMode.rawValue)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.secondary)
-                
-                Text("•")
-                    .font(.system(size: 11))
-                    .foregroundColor(.secondary.opacity(0.5))
-                
+                // Formatted is the usual way to see a document, so only Source is named: its
+                // switch isn't in the default toolbar
+                if viewMode == .edit {
+                    Text(viewMode.rawValue)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.secondary)
+
+                    Text("•")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary.opacity(0.5))
+                }
+
                 Text(document.flavor.displayName)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(.secondary)
@@ -2253,6 +2259,9 @@ struct WritingPartnerToolbarMenu: View {
     var onPauseToggle: () -> Void
     var onShowEdits: () -> Void
     var onShowPaywall: () -> Void
+    /// The tooltip: the current mode's card with its sample playing, after a moment's hover.
+    @State private var showsModeCard = false
+    @State private var hoverDelay: Task<Void, Never>?
 
     private var activeStoredMode: WritingPartnerMode { previewMode ?? storedMode }
     private var effectiveMode: WritingPartnerMode { proBridge.effectiveMode(for: activeStoredMode) }
@@ -2274,13 +2283,8 @@ struct WritingPartnerToolbarMenu: View {
                         proBridge.selectMode(mode, onPaywall: onShowPaywall)
                     }
                 )) {
-                    if mode == .ghostwrite && !proBridge.isSubscribed {
-                        Label("Ghostwrite (Swash Pro)", systemImage: "lock")
-                    } else {
-                        Label(mode.title, systemImage: mode.symbolName)
-                    }
+                    WritingPartnerModeMenuLabel(mode: mode, needsPro: proBridge.needsPro(mode))
                 }
-                .help(mode.summary)
             }
             if activeStoredMode == .ghostwrite && !proBridge.isSubscribed && proBridge.hasLoadedEntitlements {
                 Text("Ghostwrite comes back with Swash Pro")
@@ -2293,10 +2297,38 @@ struct WritingPartnerToolbarMenu: View {
             Divider()
             Button("Writing Partner Edits…", action: onShowEdits)
         } label: {
-            Label("Writing Partner", systemImage: symbolName)
+            Label {
+                Text("Writing Partner")
+            } icon: {
+                // Labelled, or VoiceOver reads the asset's name
+                Image(symbolName, label: Text("Writing Partner"))
+            }
         }
         .disabled(!isEnabled)
-        .help("Writing Partner: \(accessibilityValue)")
+        // A tooltip with the mode's sample playing, in place of a plain one
+        .onHover { inside in
+            hoverDelay?.cancel()
+            guard inside, isEnabled else {
+                showsModeCard = false
+                return
+            }
+            hoverDelay = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(700))
+                guard !Task.isCancelled else { return }
+                showsModeCard = true
+            }
+        }
+        // Opening the menu ends the tooltip, even when the pointer is still over the switch
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
+            hoverDelay?.cancel()
+            showsModeCard = false
+        }
+        .popover(isPresented: $showsModeCard, arrowEdge: .bottom) {
+            WritingPartnerModeCard(mode: effectiveMode, isPaused: effectiveMode != .off && isPaused,
+                                   note: proBridge.canCopyedit ? nil : WritingPartnerMode.copyeditUnavailableReason)
+                .padding(14)
+                .frame(width: 300)
+        }
         .accessibilityLabel("Writing Partner")
         .accessibilityValue(accessibilityValue)
     }
