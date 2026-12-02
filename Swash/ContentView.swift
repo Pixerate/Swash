@@ -109,7 +109,9 @@ struct ContentView: View {
     nonisolated(unsafe) static var pixieInspector: (@MainActor (AgentDocumentSession, String, @escaping () -> Void) -> AnyView)?
     @State private var focusedActions = FocusedActions()
     @State private var dismissedFolderBanner: URL? = nil
-    @AppStorage("showOutline") private var showOutline = false
+    /// Per window, so each document keeps its own outline open or closed (and it's restored with
+    /// the window).
+    @SceneStorage("showOutline") private var showOutline = false
     @State private var ownOutline = DocumentOutlineState()
     private var outlineState: DocumentOutlineState { hostedOutline ?? ownOutline }
     @State private var conflictCount = 0
@@ -280,7 +282,7 @@ struct ContentView: View {
         .toolbar(id: "mainToolbar") {
             if hostedOutline == nil {
                 ToolbarItem(id: "outline", placement: .navigation) {
-                    Toggle(isOn: $showOutline) {
+                    Toggle(isOn: $showOutline.animation()) {
                         Label("Outline", systemImage: "sidebar.left")
                     }
                     .help(showOutline ? "Hide the heading outline" : "Show the heading outline")
@@ -431,7 +433,7 @@ struct ContentView: View {
         .focusedSceneValue(\.documentCommandHandler, actions.documentCommand)
         .focusedSceneValue(\.insertImageAction, isEditable ? InsertImageAction { handleDocumentCommand(.insertImage) } : nil)
         .focusedSceneValue(\.documentFileURL, effectiveBaseURL)
-        .focusedSceneValue(\.outlineVisibility, hostedOutline == nil ? $showOutline : nil)
+        .focusedSceneValue(\.outlineVisibility, hostedOutline == nil ? $showOutline.animation() : nil)
         .focusedSceneValue(\.pixieVisibility, Self.pixieInspector == nil ? nil : $showPixie)
         .focusedSceneValue(\.viewModeSelection, ViewModeSelection(current: viewMode, select: actions.selectViewMode))
         .focusedSceneValue(\.markdownFlavorSelection, isEditable ? MarkdownFlavorSelection(current: document.flavor, select: actions.selectFlavor) : nil)
@@ -913,14 +915,18 @@ struct ContentView: View {
     private var statusView: some View {
         HStack {
             HStack(spacing: 8) {
-                Text(viewMode.rawValue)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.secondary)
-                
-                Text("•")
-                    .font(.system(size: 11))
-                    .foregroundColor(.secondary.opacity(0.5))
-                
+                // Formatted is the usual way to see a document, so only Source is named: its
+                // switch isn't in the default toolbar
+                if viewMode == .edit {
+                    Text(viewMode.rawValue)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.secondary)
+
+                    Text("•")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary.opacity(0.5))
+                }
+
                 Text(document.flavor.displayName)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(.secondary)

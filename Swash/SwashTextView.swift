@@ -1439,7 +1439,17 @@ class SwashNSTextView: NSTextView {
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
             self?.handleWindowUpdated()
+            self?.focusIfWindowHasNoFocus()
         }
+    }
+
+    /// A document that opens in writing (a new one) is ready to type into, with its caret showing:
+    /// the editor takes focus when nothing else in the window has it.
+    private func focusIfWindowHasNoFocus() {
+        guard isEditable, let window else { return }
+        let responder = window.firstResponder
+        guard responder == nil || responder === window else { return }
+        window.makeFirstResponder(self)
     }
     
     deinit {
