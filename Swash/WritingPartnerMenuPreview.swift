@@ -73,6 +73,17 @@ enum WritingPartnerMenuPreview {
         menu.delegate = proxy
     }
 
+    /// Shows `mode`'s card under `anchor` (a screen rect), for the toolbar switch's tooltip. The
+    /// panel lets clicks through, so clicking the switch opens its menu straight away (a popover
+    /// would take that click to close itself).
+    static func showCard(_ mode: WritingPartnerMode, isPaused: Bool, note: String?, below anchor: NSRect) {
+        panel.show(PreviewContent(mode: mode, isPaused: isPaused, note: note), below: anchor)
+    }
+
+    static func hideCard() {
+        panel.orderOut(nil)
+    }
+
     fileprivate static func highlight(_ item: NSMenuItem?, in menu: NSMenu) {
         guard let mode = mode(for: item), let menuWindow = window(showing: menu) else {
             panel.orderOut(nil)
@@ -117,7 +128,7 @@ private final class MenuDelegateProxy: NSObject, NSMenuDelegate {
 @MainActor
 private final class PreviewPanel: NSPanel {
     private let hosting = NSHostingView(rootView: PreviewContent(mode: .copyedit))
-    private var mode: WritingPartnerMode?
+    private var content: PreviewContent?
 
     init() {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
@@ -138,11 +149,7 @@ private final class PreviewPanel: NSPanel {
 
     /// Shows `mode`'s card beside `menuFrame`, level with the pointer, on whichever side has room.
     func show(_ mode: WritingPartnerMode, beside menuFrame: NSRect, at pointer: NSPoint) {
-        if mode != self.mode {
-            self.mode = mode
-            // A new view, so its demo starts from the empty line
-            hosting.rootView = PreviewContent(mode: mode)
-        }
+        setContent(PreviewContent(mode: mode))
         let size = hosting.fittingSize
         let screen = (NSScreen.screens.first { $0.frame.intersects(menuFrame) } ?? NSScreen.main)?.visibleFrame ?? menuFrame
         let gap: CGFloat = 6
@@ -154,18 +161,67 @@ private final class PreviewPanel: NSPanel {
         setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
         orderFront(nil)
     }
+
+    /// Shows `content` centred under `anchor`, or above it when there's no room below.
+    func show(_ content: PreviewContent, below anchor: NSRect) {
+        setContent(content)
+        let size = hosting.fittingSize
+        let screen = (NSScreen.screens.first { $0.frame.intersects(anchor) } ?? NSScreen.main)?.visibleFrame ?? anchor
+        let gap: CGFloat = 6
+        var x = anchor.midX - size.width / 2
+        x = min(max(x, screen.minX), screen.maxX - size.width)
+        var y = anchor.minY - gap - size.height
+        if y < screen.minY { y = anchor.maxY + gap }
+        setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
+        orderFront(nil)
+    }
+
+    private func setContent(_ new: PreviewContent) {
+        guard new != content || !isVisible else { return }
+        content = new
+        // A new view, so its demo starts from the empty line
+        hosting.rootView = new
+    }
 }
 
-private struct PreviewContent: View {
+private struct PreviewContent: View, Equatable {
     let mode: WritingPartnerMode
+    var isPaused = false
+    var note: String? = nil
 
     var body: some View {
-        WritingPartnerModeCard(mode: mode)
+        WritingPartnerModeCard(mode: mode, isPaused: isPaused, note: note)
             .padding(14)
             .frame(width: 300)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.separator.opacity(0.5)))
             .padding(1)
+    }
+}
+
+/// Where a SwiftUI view is on screen, for placing a panel next to it.
+@MainActor
+final class ScreenAnchor {
+    fileprivate weak var view: NSView?
+
+    var screenFrame: NSRect? {
+        guard let view, let window = view.window else { return nil }
+        return window.convertToScreen(view.convert(view.bounds, to: nil))
+    }
+}
+
+/// Put behind a view (`.background`) to fill in its `ScreenAnchor`.
+struct ScreenAnchorView: NSViewRepresentable {
+    let anchor: ScreenAnchor
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        anchor.view = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        anchor.view = nsView
     }
 }
 

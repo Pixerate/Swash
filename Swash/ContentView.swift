@@ -2256,6 +2256,7 @@ struct WritingPartnerToolbarMenu: View {
     /// The tooltip: the current mode's card with its sample playing, after a moment's hover.
     @State private var showsModeCard = false
     @State private var hoverDelay: Task<Void, Never>?
+    @State private var cardAnchor = ScreenAnchor()
 
     private var activeStoredMode: WritingPartnerMode { previewMode ?? storedMode }
     private var effectiveMode: WritingPartnerMode { proBridge.effectiveMode(for: activeStoredMode) }
@@ -2300,6 +2301,7 @@ struct WritingPartnerToolbarMenu: View {
         }
         .disabled(!isEnabled)
         // A tooltip with the mode's sample playing, in place of a plain one
+        .background(ScreenAnchorView(anchor: cardAnchor))
         .onHover { inside in
             hoverDelay?.cancel()
             guard inside, isEnabled else {
@@ -2317,12 +2319,18 @@ struct WritingPartnerToolbarMenu: View {
             hoverDelay?.cancel()
             showsModeCard = false
         }
-        .popover(isPresented: $showsModeCard, arrowEdge: .bottom) {
-            WritingPartnerModeCard(mode: effectiveMode, isPaused: effectiveMode != .off && isPaused,
-                                   note: proBridge.canCopyedit ? nil : WritingPartnerMode.copyeditUnavailableReason)
-                .padding(14)
-                .frame(width: 300)
+        // In a click-through panel, not a popover: a popover takes the click meant for the menu
+        .onChange(of: showsModeCard) { _, shows in
+            if shows, let frame = cardAnchor.screenFrame {
+                WritingPartnerMenuPreview.showCard(
+                    effectiveMode, isPaused: effectiveMode != .off && isPaused,
+                    note: proBridge.canCopyedit ? nil : WritingPartnerMode.copyeditUnavailableReason,
+                    below: frame)
+            } else {
+                WritingPartnerMenuPreview.hideCard()
+            }
         }
+        .onDisappear { if showsModeCard { WritingPartnerMenuPreview.hideCard() } }
         .accessibilityLabel("Writing Partner")
         .accessibilityValue(accessibilityValue)
     }
