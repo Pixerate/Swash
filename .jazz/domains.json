@@ -17,6 +17,7 @@
         "Swash/DocumentOutlineView.swift",
         "Swash/ViewMode.swift",
         "Swash/WritingModes.swift",
+        "Swash/WritingAids.swift",
         "Swash/DocumentActivity.swift",
         "Swash/DocumentCreation.swift",
         "Swash/MarkdownFlavor.swift",

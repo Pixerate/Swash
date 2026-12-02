@@ -8,6 +8,6 @@ OUT="build/new_document_seed"; mkdir -p "$OUT"
 SDK="$(xcrun --show-sdk-path --sdk macosx)"
 swiftc -O -DDEBUG -target arm64-apple-macos14.0 -sdk "$SDK" \
   $PIXERATE_MARKDOWN \
-  Swash/DocumentOpening.swift Swash/DocumentActivity.swift Swash/DocumentCreation.swift \
+  Swash/DocumentOpening.swift Swash/DocumentActivity.swift Swash/WritingAids.swift Swash/DocumentCreation.swift \
   Tests/NewDocumentSeed/main.swift -o "$OUT/runner"
 "$OUT/runner"

@@ -72,6 +72,9 @@ struct ContentView: View {
     /// What the document opens in; nil for the app's default (`DocumentActivityModel.openingActivity(isNew:)`:
     /// reading, or writing for an untitled or empty document). Previews and tests set it.
     var startingIn: DocumentActivity? = nil
+    /// Where the writing aids' starting point is read and remembered (`WritingDefaults`); a suite in
+    /// previews and tests.
+    var writingDefaults: UserDefaults = .standard
     /// Set by `FolderWorkspace` when an open file was deleted externally and recreated on disk.
     var recreatedFileURL: URL? = nil
     var onDismissRecreatedFile: (() -> Void)? = nil
@@ -96,9 +99,14 @@ struct ContentView: View {
     /// shows, and for a document that becomes read-only (READING_AND_WRITING.md).
     @State private var activities = DocumentActivityStore()
     private var activity: DocumentActivityModel {
-        activities.model(for: documentID, canWrite: isEditable, startingIn: startingIn,
+        let model = activities.model(for: documentID, canWrite: isEditable, startingIn: startingIn,
                          isNew: DocumentCreation.claim(documentID ?? fileURL)
-                            || DocumentActivityModel.isNewDocument(text: document.text, fileURL: fileURL ?? documentID))
+                            || DocumentActivityModel.isNewDocument(text: document.text, fileURL: fileURL ?? documentID),
+                         request: DocumentOpenRequests.claim(documentID ?? fileURL),
+                         defaults: writingDefaults)
+        // So a shortcut can find the open document (not observed, so this changes no view state)
+        if model.fileURL == nil { model.fileURL = documentID ?? fileURL ?? windowDocumentURL }
+        return model
     }
     /// The document's agent tools, shared by MCP agents (`AgentToolsHookup`) and Pixie.
     @State private var agentSession = AgentDocumentSession()
@@ -123,9 +131,6 @@ struct ContentView: View {
     @State private var showConflictSheet = false
     @State private var saveFailure: SaveFailure? = nil
 
-    @AppStorage(WritingDefaults.focusMode) private var focusMode = false
-    @AppStorage(WritingDefaults.focusUnit) private var focusUnit: FocusUnit = .paragraph
-    @AppStorage(WritingDefaults.typewriterScrolling) private var typewriterScrolling = false
     /// Full screen without the toolbar, outline or status bar, with the text in a readable column.
     @State private var distractionFree = false
     @State private var enteredFullScreenForWriting = false
@@ -151,10 +156,10 @@ struct ContentView: View {
                          lineWidth: typographyLineWidth, theme: typographyTheme)
     }
 
-    /// Focus dimming and typewriter scrolling only while the document is being written.
+    /// This document's Focus dimming and typewriter scrolling, only while it's being written.
     private var writingOptions: WritingOptions {
-        WritingOptions(activity: activity.activity, focus: focusMode ? focusUnit : nil,
-                       typewriter: typewriterScrolling,
+        WritingOptions(activity: activity.activity, focus: activity.aids.focus,
+                       typewriter: activity.aids.typewriter,
                        readableColumn: distractionFree || typographyLineWidth == .readable,
                        columnWidth: typography.readableColumnWidth)
     }
@@ -357,8 +362,8 @@ struct ContentView: View {
             }
 
             DocumentCustomizableToolbarContent(
-                focusMode: $focusMode,
-                typewriterScrolling: $typewriterScrolling,
+                focusMode: activity.aidsBinding.focusMode,
+                typewriterScrolling: activity.aidsBinding.typewriter,
                 isEditable: isEditable,
                 canEdit: canWriteInToolbar,
                 distractionFree: distractionFree,
@@ -447,6 +452,7 @@ struct ContentView: View {
         .focusedSceneValue(\.viewModeSelection, ViewModeSelection(current: viewMode, select: actions.selectViewMode))
         .focusedSceneValue(\.markdownFlavorSelection, isEditable ? MarkdownFlavorSelection(current: document.flavor, select: actions.selectFlavor) : nil)
         .focusedSceneValue(\.documentActivity, activity.activity)
+        .focusedSceneValue(\.writingAids, WritingAidsControl(activity))
     }
 
     /// Mode changes, insights, the folder banner and first appearance.
@@ -2467,8 +2473,30 @@ private struct WritingPartnerModeIntroductionModifier: ViewModifier {
         suite.set(true, forKey: WritingDefaults.typewriterScrolling)
         return suite
     }()
-    ContentView(document: $document, startingIn: .reading)
+    ContentView(document: $document, startingIn: .reading, writingDefaults: defaults)
         .defaultAppStorage(defaults)
+}
+
+/// Two documents, each with its own writing aids (plan section 4): the first started writing with
+/// Focus and Typewriter, the second without. ⇧⌘D or ⌃⌘T in one leaves the other as it is.
+#Preview("macOS Editor - Writing Aids per Document") {
+    @Previewable @State var first = SwashSampleDocument.standard
+    @Previewable @State var second = SwashSampleDocument.standard
+    let withAids: UserDefaults = {
+        let suite = UserDefaults(suiteName: "writing-aids-preview-on")!
+        WritingDefaults.choose(WritingAids(focusMode: true, typewriter: true), in: suite)
+        return suite
+    }()
+    let without: UserDefaults = {
+        let suite = UserDefaults(suiteName: "writing-aids-preview-off")!
+        WritingDefaults.choose(WritingAids(), in: suite)
+        return suite
+    }()
+    HStack(spacing: 0) {
+        ContentView(document: $first, startingIn: .writing, writingDefaults: withAids)
+        Divider()
+        ContentView(document: $second, startingIn: .writing, writingDefaults: without)
+    }
 }
 
 /// A locked file or a version being browsed: it stays in reading (`DocumentActivityModel.canWrite`).

@@ -93,7 +93,8 @@ final class FocusModeToolbarTests: XCTestCase {
     func testFocusModeKeepsTheNavigationBar() throws {
         testDefaults.set(true, forKey: WritingDefaults.focusMode)
         let host = UIHostingController(rootView: NavigationStack {
-            IOSContentView(document: .constant(SwashSampleDocument.standard), fileURL: nil)
+            IOSContentView(document: .constant(SwashSampleDocument.standard), fileURL: nil,
+                           startingIn: .writing, writingDefaults: testDefaults)
         }
         .defaultAppStorage(testDefaults))
 
