@@ -10,6 +10,11 @@
 //
 
 import Foundation
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 import PixerateAccount
 import PixerateStore
 
@@ -121,5 +126,13 @@ extension WritingBandleaderFactory {
     static func installPixerateBandleader() {
         makePixerateBandleader = { PixerateWritingBandleader() }
         isPixerateAvailable = { MainActor.assumeIsolated { PixerateAccess.shared.isSubscribed } }
+        // Words the person taught their spelling dictionary are never flagged or changed (#317)
+        BandleaderSessionMemory.isInPersonalDictionary = { word in
+            #if os(macOS)
+            NSSpellChecker.shared.hasLearnedWord(word)
+            #else
+            UITextChecker.hasLearnedWord(word)
+            #endif
+        }
     }
 }

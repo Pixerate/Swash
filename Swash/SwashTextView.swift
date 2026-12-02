@@ -70,6 +70,18 @@ final class BlockMenuTarget: NSObject {
     @objc func select() { action() }
 }
 
+/// What the Edit menu's writing partner items can act on in the focused document (#318).
+struct PartnerMenuState: Equatable {
+    /// A suggestion the partner is offering (Accept and Dismiss Suggestion).
+    var hasSuggestion = false
+    /// Marks of what it isn't sure about (Review What to Check, Next and Previous to Check).
+    var markCount = 0
+    /// The active mark has another candidate (Show Other Choice).
+    var hasOtherChoice = false
+    /// Edits it made this session (Writing Partner Edits…).
+    var editCount = 0
+}
+
 final class SwashEditorController {
     weak var textView: NSTextView?
     weak var coordinator: SwashTextView.Coordinator?
@@ -349,9 +361,45 @@ final class SwashEditorController {
     private(set) var partnerMarkCount = 0
 
     func partnerMarksDidChange(_ count: Int) {
+        partnerMenuStateMayHaveChanged()
         guard count != partnerMarkCount else { return }
         partnerMarkCount = count
         onPartnerMarksChange?(count)
+    }
+
+    // MARK: Edit menu state (#318)
+
+    /// Called with what the Edit menu's writing partner items can act on, so each is disabled
+    /// when choosing it would do nothing. SwiftUI's menu items don't ask the text view's
+    /// `validateUserInterfaceItem`, so the state is published as a focused value instead.
+    var onPartnerMenuStateChange: ((PartnerMenuState) -> Void)?
+    private(set) var partnerMenuState = PartnerMenuState()
+    private var isPartnerMenuStateRefreshQueued = false
+
+    /// Recomputes the menu state on the next turn of the run loop: the partner changes its state
+    /// in the middle of edits and view updates, and several changes come together.
+    func partnerMenuStateMayHaveChanged() {
+        guard !isPartnerMenuStateRefreshQueued else { return }
+        isPartnerMenuStateRefreshQueued = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.isPartnerMenuStateRefreshQueued = false
+            let state = self.currentPartnerMenuState()
+            guard state != self.partnerMenuState else { return }
+            self.partnerMenuState = state
+            self.onPartnerMenuStateChange?(state)
+        }
+    }
+
+    private func currentPartnerMenuState() -> PartnerMenuState {
+        guard let partner = coordinator?.writingPartner else { return PartnerMenuState() }
+        let activeMark = partner.activeMarkID.flatMap { id in partner.marks.first { $0.id == id } }
+        return PartnerMenuState(
+            hasSuggestion: !partner.suggestions.isEmpty,
+            markCount: partner.marks.count,
+            hasOtherChoice: (activeMark?.candidates.count ?? 0) > 1,
+            editCount: partnerLayerEditCount
+        )
     }
 
     // MARK: Edit layers (#229)
@@ -361,6 +409,7 @@ final class SwashEditorController {
     private(set) var partnerLayerEditCount = 0
 
     func partnerLayersDidChange(_ count: Int) {
+        partnerMenuStateMayHaveChanged()
         guard count != partnerLayerEditCount else { return }
         partnerLayerEditCount = count
         onPartnerLayersChange?(count)
@@ -1200,6 +1249,19 @@ class SwashNSTextView: NSTextView {
         coordinator.writingPartner.acceptMark(id: choice[0], candidate: choice[1], in: self, coordinator: coordinator)
     }
 
+    @objc private func learnMarkSpelling(_ sender: NSMenuItem) {
+        guard let coordinator = delegate as? SwashTextView.Coordinator, let id = sender.representedObject as? Int,
+              let mark = coordinator.writingPartner.marks.first(where: { $0.id == id }) else { return }
+        NSSpellChecker.shared.learnWord(mark.original)
+        coordinator.writingPartner.keep(markID: id, in: self, coordinator: coordinator)
+    }
+
+    @objc private func learnSuggestionSpelling(_ sender: NSMenuItem) {
+        guard let coordinator = delegate as? SwashTextView.Coordinator, let word = sender.representedObject as? String else { return }
+        NSSpellChecker.shared.learnWord(word)
+        _ = coordinator.writingPartner.dismissSuggestion(in: self, coordinator: coordinator)
+    }
+
     @objc private func keepMarkAsWritten(_ sender: NSMenuItem) {
         guard let coordinator = delegate as? SwashTextView.Coordinator, let id = sender.representedObject as? Int else { return }
         coordinator.writingPartner.keep(markID: id, in: self, coordinator: coordinator)
@@ -1244,6 +1306,13 @@ class SwashNSTextView: NSTextView {
             keep.target = self
             keep.representedObject = mark.id
             menu?.insertItem(.separator(), at: 0)
+            // A spelling mark: teach the person's dictionary, so the word is accepted everywhere (#317)
+            if mark.edit.rules.contains(.spelling), mark.markRange == nil, !mark.original.contains(" ") {
+                let learn = NSMenuItem(title: "Learn Spelling", action: #selector(learnMarkSpelling(_:)), keyEquivalent: "")
+                learn.target = self
+                learn.representedObject = mark.id
+                menu?.insertItem(learn, at: 0)
+            }
             menu?.insertItem(keep, at: 0)
             for (index, candidate) in mark.candidates.enumerated().reversed() {
                 let item = NSMenuItem(title: "Use “\(candidate)”", action: #selector(acceptMarkCandidate(_:)), keyEquivalent: "")
@@ -1262,6 +1331,12 @@ class SwashNSTextView: NSTextView {
             let dismiss = NSMenuItem(title: "Dismiss Suggestion", action: #selector(dismissSuggestion(_:)), keyEquivalent: "")
             dismiss.target = self
             menu?.insertItem(.separator(), at: 0)
+            if suggestion.edit.rules.contains(.spelling), !suggestion.edit.original.contains(" ") {
+                let learn = NSMenuItem(title: "Learn Spelling", action: #selector(learnSuggestionSpelling(_:)), keyEquivalent: "")
+                learn.target = self
+                learn.representedObject = suggestion.edit.original
+                menu?.insertItem(learn, at: 0)
+            }
             menu?.insertItem(dismiss, at: 0)
             menu?.insertItem(accept, at: 0)
         }
@@ -1759,6 +1834,7 @@ struct SwashTextView: NSViewRepresentable {
         context.coordinator.writingPartner.onPauseChange = onPartnerPauseChange
         context.coordinator.writingPartner.onRequestProPaywall = onRequestProPaywall
         context.coordinator.writingPartner.onMarksChange = { [weak controller] count in controller?.partnerMarksDidChange(count) }
+        context.coordinator.writingPartner.onMenuStateChange = { [weak controller] in controller?.partnerMenuStateMayHaveChanged() }
         context.coordinator.writingPartner.onLayersChange = { [weak controller, weak partner = context.coordinator.writingPartner] in
             controller?.partnerLayersDidChange(partner?.layers.edits.count ?? 0)
         }

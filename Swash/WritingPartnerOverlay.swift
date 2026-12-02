@@ -27,8 +27,18 @@ import PixerateCore
 import QuartzCore
 
 final class WritingPartnerOverlay: NSView {
-    /// The partner's colour: its cursor and selection, distinct from the person's.
-    static let tint = NSColor.systemPurple
+    /// The partner's colour: its cursor, selection and marks, distinct from the person's. The
+    /// Swash accent (docs/BRAND.md), stronger under Increase Contrast (#316). Created once: an
+    /// unnamed dynamic colour isn't equal to another one (GOTCHAS #61).
+    static let tint = NSColor(name: "SwashPartnerTint") { appearance in
+        let dark = appearance.bestMatch(from: [.darkAqua, .aqua, .accessibilityHighContrastDarkAqua, .accessibilityHighContrastAqua])
+        switch dark {
+        case .accessibilityHighContrastDarkAqua: return NSColor(srgbRed: 0xF7 / 255, green: 0xA8 / 255, blue: 1, alpha: 1)
+        case .accessibilityHighContrastAqua: return NSColor(srgbRed: 0x9A / 255, green: 0, blue: 0xAB / 255, alpha: 1)
+        case .darkAqua: return NSColor(srgbRed: 0xEE / 255, green: 0x6B / 255, blue: 1, alpha: 1)
+        default: return NSColor(srgbRed: 0xC8 / 255, green: 0, blue: 0xDE / 255, alpha: 1)
+        }
+    }
 
     static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
@@ -357,7 +367,7 @@ final class WritingPartnerOverlay: NSView {
                 ?? FlairTextTreatments.treatment(id: WritingPartnerDefaults.defaultStyle)
                 ?? FlairTextTreatments.all.first else { return nil }
         let values = treatment.values(values: [
-            "color": .string(colorHex.flatMap { FlairRGBA(hex: $0) != nil ? $0 : nil } ?? rgba(tint)?.hex ?? "#AF52DE"),
+            "color": .string(colorHex.flatMap { FlairRGBA(hex: $0) != nil ? $0 : nil } ?? rgba(tint)?.hex ?? "#C800DE"),
             "darkTheme": .bool(dark),
             "nameTag": .bool(nameTag),
         ])
@@ -505,10 +515,12 @@ final class WritingPartnerOverlay: NSView {
             path.move(to: CGPoint(x: rect.minX, y: y))
             path.addLine(to: CGPoint(x: rect.maxX, y: y))
             line.path = path
-            line.strokeColor = Self.tint.withAlphaComponent(0.55).cgColor
-            line.lineWidth = 1.5
-            line.lineDashPattern = [1.5, 2.5]
-            line.lineCap = .round
+            // Small square "pixels" (the brand's motif), not round dots: it can't be mistaken for
+            // the system's spelling squiggle (#316). Strong enough for 3:1 against the page.
+            line.strokeColor = Self.tint.withAlphaComponent(0.8).cgColor
+            line.lineWidth = 2
+            line.lineDashPattern = [2, 2]
+            line.lineCap = .butt
             line.fillColor = nil
             root.addSublayer(line)
             markLayers.append(line)

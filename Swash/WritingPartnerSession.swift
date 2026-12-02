@@ -164,7 +164,7 @@ final class WritingPartnerTarget: AgentTextTarget {
 /// coordinator isn't on the main actor); everything that touches the director runs on the main actor.
 final class WritingPartnerSession {
     /// Who the partner is, for its cursor.
-    static let agent = AgentCaretInfo(id: "writing-partner", name: "Writing partner", color: "#AF52DE")
+    static let agent = AgentCaretInfo(id: "writing-partner", name: "Writing partner", color: "#C800DE")
     /// How long the partner's cursor takes to select a word before typing over it.
     static let selectMs: Double = 180
 
@@ -216,7 +216,12 @@ final class WritingPartnerSession {
     static let suggestionReach = 40
 
     /// Active suggestions, in document order.
-    private(set) var suggestions: [Suggestion] = []
+    private(set) var suggestions: [Suggestion] = [] {
+        didSet { if suggestions.isEmpty != oldValue.isEmpty { onMenuStateChange?() } }
+    }
+    /// Called when what the Edit menu's writing partner items can act on may have changed (#318):
+    /// suggestions appear or go, or the active mark changes.
+    var onMenuStateChange: (() -> Void)?
     /// Most recent VoiceOver announcement for a suggestion.
     private(set) var lastAnnouncement: String?
     /// Whether the first-run introduction note is currently visible (#112).
@@ -235,7 +240,9 @@ final class WritingPartnerSession {
     /// Words and phrases the person kept as written: not marked again in this document.
     private var keptMarks: Set<String> = []
     /// The mark whose candidate is shown in place (review, or the caret in it), and which candidate.
-    private(set) var activeMarkID: Int?
+    private(set) var activeMarkID: Int? {
+        didSet { if activeMarkID != oldValue { onMenuStateChange?() } }
+    }
     private var activeCandidate = 0
     /// Whether the person is stepping through the marks.
     private(set) var isReviewing = false
@@ -335,7 +342,11 @@ final class WritingPartnerSession {
 
     private func handleDefaultsDidChange() {
         let effective = effectiveMode
-        guard effective != lastEffectiveMode else { return }
+        guard effective != lastEffectiveMode else {
+            // Suggestions switched on or off in Settings: the system's underlines follow (#315)
+            currentHost?.setSystemTextAssistsSuppressed(effective != .off && !isPaused && !hasActiveIntroduction)
+            return
+        }
         lastEffectiveMode = effective
         modeDidChange(in: currentHost)
     }
@@ -1711,6 +1722,9 @@ final class WritingPartnerSession {
     func prewarmBandleaderIfNeeded(in host: (any WritingPartnerHost)? = nil) {
         guard let host = host ?? currentHost, host.partnerCanEdit else { return }
         currentHost = host
+        // A document opening or coming to the front for writing: only one set of hints from the
+        // start, not the system's underlines until the first keystroke (#315)
+        host.setSystemTextAssistsSuppressed(effectiveMode != .off && !isPaused && !hasActiveIntroduction)
         guard effectiveMode != .off, !isPaused, !hasActiveIntroduction else { return }
 
         let factoryOverride = MainActor.assumeIsolated { WritingBandleaderFactory.overrideBandleader }
