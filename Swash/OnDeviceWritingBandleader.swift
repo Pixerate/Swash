@@ -9,6 +9,12 @@
 //
 
 import Foundation
+import Observation
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 #if canImport(FoundationModels)
 import FoundationModels
@@ -267,6 +273,14 @@ final class OnDeviceBandleaderAvailability: Sendable {
 
     static var isAvailable: Bool {
         currentStatus == .available
+    }
+
+    /// Turned on, but the model is still downloading or preparing.
+    static var isPreparing: Bool {
+        if #available(macOS 26.0, iOS 26.0, *) {
+            return SystemLanguageModel.default.availability == .unavailable(.modelNotReady)
+        }
+        return false
     }
 
     static var statusMessage: String? {
@@ -562,6 +576,10 @@ nonisolated final class OnDeviceBandleaderAvailability: Sendable {
         false
     }
 
+    static var isPreparing: Bool {
+        false
+    }
+
     static var statusMessage: String? {
         "Requires macOS 26 or later with Apple Intelligence."
     }
@@ -590,7 +608,83 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
 extension WritingBandleaderFactory {
     static func installOnDeviceBandleader() {
         makeOnDeviceBandleader = { OnDeviceWritingBandleader() }
-        isOnDeviceAvailable = { MainActor.assumeIsolated { OnDeviceBandleaderAvailability.isAvailable } }
+        isOnDeviceAvailable = {
+            MainActor.assumeIsolated {
+                // Read live, and through the monitor so SwiftUI redraws when it changes
+                _ = AppleIntelligenceMonitor.shared.isAvailable
+                return OnDeviceBandleaderAvailability.isAvailable
+            }
+        }
         isCopyeditAvailable = { isPixerateAvailable() || isOnDeviceAvailable() }
+        AppleIntelligenceMonitor.shared.start()
+    }
+}
+
+/// Notices Apple Intelligence being turned on or off in System Settings while the app runs. The
+/// system's own observation doesn't fire reliably for that, so it also checks when the app comes
+/// back to the front, and every few seconds while the model is still downloading or preparing.
+@MainActor
+@Observable
+final class AppleIntelligenceMonitor {
+    static let shared = AppleIntelligenceMonitor()
+
+    private(set) var isAvailable = OnDeviceBandleaderAvailability.isAvailable
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var pollTask: Task<Void, Never>?
+
+    func start() {
+        guard !started else { return }
+        started = true
+        #if os(macOS)
+        let activation = NSApplication.didBecomeActiveNotification
+        #else
+        let activation = UIApplication.didBecomeActiveNotification
+        #endif
+        NotificationCenter.default.addObserver(forName: activation, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { AppleIntelligenceMonitor.shared.refresh() }
+        }
+        observeSystemModel()
+        updatePolling()
+    }
+
+    /// Checks again, and tells the editors if the answer changed.
+    func refresh() {
+        let now = OnDeviceBandleaderAvailability.isAvailable
+        updatePolling()
+        guard now != isAvailable else { return }
+        isAvailable = now
+        NotificationCenter.default.post(name: WritingBandleaderFactory.availabilityDidChange, object: nil)
+    }
+
+    private func observeSystemModel() {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, iOS 26.0, *) {
+            withObservationTracking {
+                _ = SystemLanguageModel.default.availability
+            } onChange: {
+                Task { @MainActor in
+                    AppleIntelligenceMonitor.shared.refresh()
+                    AppleIntelligenceMonitor.shared.observeSystemModel()
+                }
+            }
+        }
+        #endif
+    }
+
+    /// Polls only while the model is downloading or preparing; turning Apple Intelligence on or
+    /// off happens in Settings, and coming back to the app checks again.
+    private func updatePolling() {
+        if !OnDeviceBandleaderAvailability.isPreparing {
+            pollTask?.cancel()
+            pollTask = nil
+        } else if pollTask == nil {
+            pollTask = Task { @MainActor in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(5))
+                    guard !Task.isCancelled else { return }
+                    AppleIntelligenceMonitor.shared.refresh()
+                }
+            }
+        }
     }
 }

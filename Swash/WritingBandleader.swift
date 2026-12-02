@@ -906,6 +906,9 @@ enum WritingBandleaderFactory {
     /// (`installOnDeviceBandleader`); true where it isn't (Quick Look, the test runners), so their
     /// rules still play.
     nonisolated(unsafe) static var isCopyeditAvailable: () -> Bool = { true }
+    /// Posted on the main thread when Apple Intelligence becomes available or stops being available
+    /// while the app runs, so open editors switch the partner on or off without a relaunch.
+    nonisolated static let availabilityDidChange = Notification.Name("SwashWritingBandleaderAvailabilityDidChange")
     static var makeOnDeviceBandleader: () -> any WritingBandleader = {
         NoneWritingBandleader()
     }

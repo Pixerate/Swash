@@ -315,6 +315,7 @@ final class WritingPartnerSession {
 
     var partner: any WritingPartner
     private nonisolated(unsafe) var defaultsObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var availabilityObserver: NSObjectProtocol?
     private var lastEffectiveMode: WritingPartnerMode
 
     init(partner: any WritingPartner = PunctuateVoice(), defaults: UserDefaults = .standard) {
@@ -332,12 +333,21 @@ final class WritingPartnerSession {
                 DispatchQueue.main.async { [weak self] in self?.handleDefaultsDidChange() }
             }
         }
+        // Apple Intelligence turned on or off in Settings switches Copyedit with it
+        self.availabilityObserver = NotificationCenter.default.addObserver(
+            forName: WritingBandleaderFactory.availabilityDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.handleDefaultsDidChange() }
+        }
     }
 
     /// Nonisolated: an isolated deinit crashes on the iOS Simulator (GOTCHAS #103).
     nonisolated deinit {
         if let undoObserver { NotificationCenter.default.removeObserver(undoObserver) }
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
+        if let availabilityObserver { NotificationCenter.default.removeObserver(availabilityObserver) }
     }
 
     private func handleDefaultsDidChange() {
