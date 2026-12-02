@@ -18,6 +18,7 @@
         "Swash/ViewMode.swift",
         "Swash/WritingModes.swift",
         "Swash/DocumentActivity.swift",
+        "Swash/DocumentCreation.swift",
         "Swash/MarkdownFlavor.swift",
         "Swash/SlackMarkdown.swift",
         "Swash/ContentView.swift",

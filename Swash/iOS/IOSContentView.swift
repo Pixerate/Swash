@@ -55,13 +55,21 @@ struct IOSContentView: View {
 
     // Explicit, because `typography` is a private stored property, which would
     // otherwise make the memberwise initializer private.
-    /// `startingIn` overrides what the document opens in (`DocumentActivityModel.openingActivity(isNew:)`:
-    /// reading, or writing for a document with no file or no text), for previews and tests.
+    /// `startingIn` overrides what the document opens in (`DocumentActivityModel.opening(isNew:)`:
+    /// reading, or writing with the keyboard up for a document with no file or no text, or one
+    /// `DocumentCreation` registered), for previews and tests.
     init(document: Binding<SwashDocument>, fileURL: URL?, startingIn: DocumentActivity? = nil) {
         _document = document
         self.fileURL = fileURL
-        let isNew = DocumentActivityModel.isNewDocument(text: document.wrappedValue.text, fileURL: fileURL)
-        _activity = State(initialValue: DocumentActivityModel(startingIn: startingIn ?? DocumentActivityModel.openingActivity(isNew: isNew)))
+        if let startingIn {
+            _activity = State(initialValue: DocumentActivityModel(startingIn: startingIn))
+        } else {
+            // A file Swash just created (`DocumentCreation`) opens for writing even with text in it;
+            // claimed by the first `init`, whose model is the one `@State` keeps
+            let isNew = DocumentCreation.claim(fileURL)
+                || DocumentActivityModel.isNewDocument(text: document.wrappedValue.text, fileURL: fileURL)
+            _activity = State(initialValue: DocumentActivityModel.opening(isNew: isNew))
+        }
     }
 
     /// What the document screen shows around the editor.
@@ -204,6 +212,7 @@ struct IOSContentView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
+                editor.takeOpeningFocusIfNeeded()
                 WritingPartnerActiveVoice.shared.documentFlavor = document.flavor
                 editor.prewarmWritingPartner()
                 refreshConflicts()
@@ -827,6 +836,15 @@ struct IOSDocumentChrome: Equatable {
 
 #Preview("iOS Editor") {
     @Previewable @State var document = SwashSampleDocument.standard
+    NavigationStack {
+        IOSContentView(document: $document, fileURL: nil)
+    }
+}
+
+/// A new document opens for writing with the editor focused, so the keyboard comes up (with a
+/// hardware keyboard, just the caret), READING_AND_WRITING_PLAN.md section 1.3.
+#Preview("iOS Editor - New Document") {
+    @Previewable @State var document = SwashDocument(text: "")
     NavigationStack {
         IOSContentView(document: $document, fileURL: nil)
     }

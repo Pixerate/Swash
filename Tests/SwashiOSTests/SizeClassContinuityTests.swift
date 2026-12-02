@@ -58,7 +58,7 @@ final class SizeClassContinuityTests: XCTestCase {
     }
 
     /// The document screen at compact width, with a long document. Without a file it's a new
-    /// document, which opens for writing; `existing` gives it one, so it opens for reading as
+    /// document, which opens for writing (with the keyboard put away again here); `existing` gives it one, so it opens for reading as
     /// existing documents do (READING_AND_WRITING_PLAN.md PR 6).
     private func hostDocument(startingIn activity: DocumentActivity? = nil, existing: Bool = false) throws -> (UIHostingController<AnyView>, MarkdownEditingTextView) {
         var text = "# Fold Test\n\n"
@@ -84,6 +84,16 @@ final class SizeClassContinuityTests: XCTestCase {
         window.isHidden = false
         pump(1)
         let editor = try XCTUnwrap(EditorHarness.find(MarkdownEditingTextView.self, in: host.view), "no editor in the document screen")
+        // A new document takes the keyboard as it opens (READING_AND_WRITING_PLAN.md PR 7); these
+        // tests start with it down, as if the person had dismissed it, and raise it when they need it
+        wait(until: { editor.controller?.activity?.wantsOpeningFocus != true }, timeout: 3)
+        XCTAssertFalse(editor.controller?.activity?.wantsOpeningFocus ?? false, "the new document never took focus")
+        if editor.isFirstResponder {
+            // After the moment in which a new editor keeps the focus it took (`keepOpeningFocus`)
+            pump(1.2)
+            _ = editor.resignFirstResponder()
+            pump()
+        }
         return (host, editor)
     }
 

@@ -119,6 +119,27 @@ final class SwashEditorController {
         (textView as? SwashNSTextView)?.placeCaretInViewIfNeeded()
         return true
     }
+    /// Gives a document that just opened for writing the keyboard (READING_AND_WRITING_PLAN.md
+    /// section 1.3): once the editor is in its window, it becomes first responder with the caret at
+    /// the end of the text. `waitingForText` holds off until a seeded note's text has reached the
+    /// text view (SwiftUI hands it over on its next update). Does nothing unless the document's
+    /// model `wantsOpeningFocus`, which it clears, so it happens once per document.
+    @MainActor func takeOpeningFocusIfNeeded(waitingForText: Bool, attempts: Int = 20) {
+        guard let activity, activity.wantsOpeningFocus, activity.isWriting else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let activity = self.activity, activity.wantsOpeningFocus, activity.isWriting else { return }
+            if let textView = self.textView, textView.window != nil,
+               !waitingForText || !textView.string.isEmpty,
+               textView.takeFocusAsNewDocument() {
+                activity.openingFocusTaken()
+            } else if attempts > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                    self?.takeOpeningFocusIfNeeded(waitingForText: waitingForText, attempts: attempts - 1)
+                }
+            }
+        }
+    }
+
     /// Called when the find bar's search has matches it can't show (inside tables and images in
     /// Formatted) or Replace All skipped some; nil when there's nothing to say (#271).
     var onFindHintChange: ((EditorFindHint?) -> Void)?

@@ -138,7 +138,7 @@ enum DocumentSaveRecovery {
         return targetURL
         #elseif os(iOS)
         do {
-            let url = try DocumentOpener.createDocument(title: baseName, text: text)
+            let url = try DocumentOpener.createDocument(title: baseName, text: text, opensForWriting: false)
             saveRecoveryLogger.info("Wrote emergency rescue copy to Documents: \(url.lastPathComponent, privacy: .public)")
             return url
         } catch {
