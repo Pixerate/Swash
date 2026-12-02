@@ -398,7 +398,7 @@ struct SwashProPaywallSheet: View {
                             Label(line, systemImage: "checkmark")
                         }
                     } header: {
-                        Text("Copyedit")
+                        Label(WritingPartnerMode.copyedit.title, image: WritingPartnerMode.copyedit.symbolName)
                     } footer: {
                         if let footer = SwashProBenefits.copyeditFooter(onDeviceBlocker) {
                             Text(footer)
@@ -415,7 +415,7 @@ struct SwashProPaywallSheet: View {
                         Label(line, systemImage: "checkmark")
                     }
                 } header: {
-                    Text("Ghostwrite")
+                    Label(WritingPartnerMode.ghostwrite.title, image: WritingPartnerMode.ghostwrite.symbolName)
                 }
 
                 Section {
