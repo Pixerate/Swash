@@ -71,8 +71,13 @@ class GlassAccessoryBar: UIView {
                 scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor),
                 scroll.topAnchor.constraint(equalTo: container.topAnchor),
                 scroll.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-                // Hug the items when they fit, as the system bars do; scroll when they don't
-                scroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: 16).withPriority(.defaultHigh),
+                // Hug the items when they fit, as the system bars do; scroll when they don't. Below
+                // the buttons' compression resistance (750): at the same priority Auto Layout could
+                // squeeze the last button to zero width instead, and on a phone too narrow for the
+                // items it alternated between the two solutions in one layout pass that never
+                // finished (GOTCHAS #145)
+                scroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: 16)
+                    .withPriority(UILayoutPriority(UILayoutPriority.defaultHigh.rawValue - 1)),
             ]
         }
 
