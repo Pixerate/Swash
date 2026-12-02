@@ -101,8 +101,12 @@ private struct FolderBrowserView: View {
         }
         .onAppear { workspace.open() }
         .onDisappear { workspace.close() }
+        .focusedSceneValue(\.folderActions, FolderActions(
+            newFile: { workspace.createFile(in: newFileFolder) },
+            searchInFolder: searchInFolder
+        ))
         .focusedSceneValue(\.outlineVisibility, Binding(
-            get: { mode == .outline },
+            get: { mode == .outline && columnVisibility != .detailOnly },
             set: { shown in
                 mode = shown ? .outline : .files
                 if shown { columnVisibility = .all }
@@ -268,26 +272,40 @@ private struct FolderBrowserView: View {
         }
         .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 420)
         .safeAreaInset(edge: .top, spacing: 0) { sidebarHeader }
-        .toolbar {
-            ToolbarItem {
-                Button {
-                    mode = .search
-                    queryFocused = true
-                } label: {
-                    Label("Search in Folder", systemImage: "magnifyingglass")
-                }
-                .help("Search the text of every note in this folder (⇧⌘F)")
-                .keyboardShortcut("f", modifiers: [.command, .shift])
+        // New File lives at the bottom of the sidebar, not in the window toolbar (#325): items
+        // the sidebar adds to the shared "mainToolbar" come and go as it shows and hides, the
+        // pattern behind the AppKit toolbar exceptions in GOTCHAS #59 (#323).
+        .safeAreaInset(edge: .bottom, spacing: 0) { sidebarFooter }
+    }
+
+    /// The folder new files go in: the selected file's folder, or the folder itself.
+    private var newFileFolder: URL {
+        workspace.selectedFile?.deletingLastPathComponent() ?? workspace.folderURL
+    }
+
+    private var sidebarFooter: some View {
+        HStack(spacing: 0) {
+            Button {
+                workspace.createFile(in: newFileFolder)
+            } label: {
+                Image(systemName: "plus")
+                    .frame(width: 24, height: 20)
+                    .contentShape(Rectangle())
             }
-            ToolbarItem {
-                Button {
-                    workspace.createFile()
-                } label: {
-                    Label("New File", systemImage: "square.and.pencil")
-                }
-                .help("Create a Markdown file in this folder")
-            }
+            .buttonStyle(.borderless)
+            .help("New File (⌥⌘N)")
+            .accessibilityLabel("New File")
+            Spacer()
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    private func searchInFolder() {
+        mode = .search
+        columnVisibility = .all
+        queryFocused = true
     }
 
     private var sidebarHeader: some View {
@@ -343,7 +361,7 @@ private struct FolderBrowserView: View {
             FolderTreeRows(nodes: nodes, expanded: $expanded, showsAll: isFiltering, actions: rowActions)
         }
         .contextMenu {
-            Button("New File") { workspace.createFile() }
+            Button("New File") { workspace.createFile(in: newFileFolder) }
         }
         .overlay {
             if workspace.isLoading {
@@ -583,6 +601,7 @@ private struct SaveFailureAlertModifier: ViewModifier {
 /// File › Open Folder…
 struct OpenFolderCommands: Commands {
     @Environment(\.openWindow) private var openWindow
+    @FocusedValue(\.folderActions) private var folderActions
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
@@ -590,7 +609,29 @@ struct OpenFolderCommands: Commands {
                 FolderWindowView.chooseFolder(openWindow: openWindow)
             }
             .keyboardShortcut("o", modifiers: [.command, .shift])
+            // In a folder window: a Markdown file beside the selected one (#325)
+            Button("New File in Folder") { folderActions?.newFile() }
+                .keyboardShortcut("n", modifiers: [.command, .option])
+                .disabled(folderActions == nil)
         }
+    }
+}
+
+/// What a folder window offers the menus: File › New File in Folder and Edit › Find › Search in
+/// Folder (#325).
+struct FolderActions {
+    let newFile: () -> Void
+    let searchInFolder: () -> Void
+}
+
+struct FolderActionsKey: FocusedValueKey {
+    typealias Value = FolderActions
+}
+
+extension FocusedValues {
+    var folderActions: FolderActions? {
+        get { self[FolderActionsKey.self] }
+        set { self[FolderActionsKey.self] = newValue }
     }
 }
 
