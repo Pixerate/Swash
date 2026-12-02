@@ -350,7 +350,9 @@ final class DocumentOpenerTests: XCTestCase {
         XCTAssertEqual(doc.saveCallCount, callsBefore)
         XCTAssertEqual(beginBackgroundTaskCount, 0)
 
-        try await waitUntil { self.endBackgroundTaskCount == 1 }
+        // A longer wait than the default: on a loaded CI runner the debounced save can take more
+        // than 2 s to finish. The assertions below still check it ran exactly once.
+        try await waitUntil(timeout: .seconds(10)) { self.endBackgroundTaskCount == 1 }
         XCTAssertEqual(beginBackgroundTaskCount, 1)
         XCTAssertEqual(endBackgroundTaskCount, 1)
         XCTAssertEqual(doc.saveCallCount, callsBefore + 1)
