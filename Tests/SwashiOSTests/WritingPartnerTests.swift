@@ -565,13 +565,17 @@ final class WritingPartnerTests: XCTestCase {
         // Pause-tier proper noun marks using injected tagger (works deterministically on Simulator).
         // With no pause provider the local proper-capitals pass runs synchronously; with Apple
         // Intelligence available on the runner it would wait on an on-device request instead.
-        let savedAvailability = (WritingBandleaderFactory.isPixerateAvailable, WritingBandleaderFactory.isOnDeviceAvailable)
+        // Copyedit itself stays available (the app would switch it off with neither provider).
+        let savedAvailability = (WritingBandleaderFactory.isPixerateAvailable, WritingBandleaderFactory.isOnDeviceAvailable,
+                                 WritingBandleaderFactory.isCopyeditAvailable)
         defer {
             WritingBandleaderFactory.isPixerateAvailable = savedAvailability.0
             WritingBandleaderFactory.isOnDeviceAvailable = savedAvailability.1
+            WritingBandleaderFactory.isCopyeditAvailable = savedAvailability.2
         }
         WritingBandleaderFactory.isPixerateAvailable = { false }
         WritingBandleaderFactory.isOnDeviceAvailable = { false }
+        WritingBandleaderFactory.isCopyeditAvailable = { true }
         let pauseHarness = try editor("I visited paris yesterday.")
         let host = try XCTUnwrap(pauseHarness.coordinator.partnerHost)
         pauseHarness.coordinator.writingPartner.properCapitalsNameTaggerForTesting = { text in

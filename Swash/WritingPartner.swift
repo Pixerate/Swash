@@ -78,9 +78,6 @@ nonisolated enum WritingPartnerMode: String, CaseIterable, Identifiable, Sendabl
         return self == .ghostwrite && !isSubscribed ? .copyedit : self
     }
 
-    /// The same, short enough for a menu.
-    static let copyeditUnavailableNote = "Copyedit needs Apple Intelligence or Swash Pro"
-
     /// Why Copyedit can't be chosen here: neither Swash Pro nor Apple Intelligence.
     static var copyeditUnavailableReason: String {
         #if os(macOS)
@@ -117,9 +114,6 @@ nonisolated enum WritingPartnerMode: String, CaseIterable, Identifiable, Sendabl
         case .ghostwrite: return "2"
         }
     }
-
-    /// Whether selecting this mode requires Swash Pro (#268).
-    var requiresPro: Bool { self == .ghostwrite }
 
     /// What the bandleader is asked to do on a pause (#229, Pixerate/schemas#87).
     var engagementMode: JazzTextEngagementMode? {
@@ -176,6 +170,16 @@ final class WritingPartnerProBridge {
         isSubscribed || WritingBandleaderFactory.isCopyeditAvailable()
     }
 
+    /// Whether choosing `mode` needs Swash Pro here: Ghostwrite always does, and Copyedit does
+    /// without Apple Intelligence. Menus badge it, and choosing it opens the Swash Pro sheet.
+    func needsPro(_ mode: WritingPartnerMode) -> Bool {
+        switch mode {
+        case .off: return false
+        case .copyedit: return !canCopyedit
+        case .ghostwrite: return !isSubscribed
+        }
+    }
+
     /// Attempts to select `newMode` in `defaults`. If `newMode == .ghostwrite` and `!isSubscribed`,
     /// leaves `defaults` untouched, invokes `onPaywall()`, and returns `false`.
     @discardableResult
@@ -184,7 +188,7 @@ final class WritingPartnerProBridge {
         defaults: UserDefaults = .standard,
         onPaywall: () -> Void
     ) -> Bool {
-        if newMode.requiresPro && !isSubscribed {
+        if needsPro(newMode) {
             onPaywall()
             return false
         }

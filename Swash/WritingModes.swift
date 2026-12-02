@@ -74,14 +74,10 @@ struct IOSWritingPartnerCommands: Commands {
                             }
                         }
                     )) {
-                        WritingPartnerModeMenuLabel(mode: mode, needsPro: mode == .ghostwrite && !proBridge.isSubscribed)
+                        WritingPartnerModeMenuLabel(mode: mode, needsPro: proBridge.needsPro(mode))
                     }
                     .keyboardShortcut(KeyEquivalent(mode.shortcutDigit), modifiers: [.command, .option, .control])
-                    .disabled(!isEnabled || (mode == .copyedit && !proBridge.canCopyedit))
-                }
-                if !proBridge.canCopyedit && proBridge.hasLoadedEntitlements {
-                    Text(WritingPartnerMode.copyeditUnavailableNote)
-                        .foregroundStyle(.secondary)
+                    .disabled(!isEnabled)
                 }
             }
         }

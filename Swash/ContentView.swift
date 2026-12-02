@@ -2266,14 +2266,8 @@ struct WritingPartnerToolbarMenu: View {
                         proBridge.selectMode(mode, onPaywall: onShowPaywall)
                     }
                 )) {
-                    WritingPartnerModeMenuLabel(mode: mode, needsPro: mode == .ghostwrite && !proBridge.isSubscribed)
+                    WritingPartnerModeMenuLabel(mode: mode, needsPro: proBridge.needsPro(mode))
                 }
-                .help(mode.summary)
-                .disabled(mode == .copyedit && !proBridge.canCopyedit)
-            }
-            if !proBridge.canCopyedit && proBridge.hasLoadedEntitlements {
-                Text(WritingPartnerMode.copyeditUnavailableNote)
-                    .foregroundStyle(.secondary)
             }
             if activeStoredMode == .ghostwrite && !proBridge.isSubscribed && proBridge.hasLoadedEntitlements {
                 Text("Ghostwrite comes back with Swash Pro")

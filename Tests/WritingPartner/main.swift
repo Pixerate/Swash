@@ -2791,6 +2791,20 @@ do {
           "Selecting Ghostwrite with Pro succeeds without opening paywall")
     check(WritingPartnerDefaults.storedMode(suite) == .ghostwrite,
           "Selecting Ghostwrite with Pro writes ghostwrite to UserDefaults")
+
+    // Without Apple Intelligence, Copyedit needs Swash Pro too: badged, and choosing it opens the sheet
+    let savedCopyedit = WritingBandleaderFactory.isCopyeditAvailable
+    WritingBandleaderFactory.isCopyeditAvailable = { false }
+    check(freeBridge.needsPro(.copyedit) && freeBridge.needsPro(.ghostwrite) && !freeBridge.needsPro(.off),
+          "Without Apple Intelligence or Pro, Copyedit and Ghostwrite need Pro")
+    check(!proBridge.needsPro(.copyedit), "Copyedit doesn't need Pro with Pro")
+    suite.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
+    let switchedCopyedit = freeBridge.selectMode(.copyedit, defaults: suite) { paywallOpened += 1 }
+    check(!switchedCopyedit && paywallOpened == 2 && WritingPartnerDefaults.storedMode(suite) == .off,
+          "Choosing Copyedit without Apple Intelligence or Pro opens the paywall and keeps Off")
+    WritingBandleaderFactory.isCopyeditAvailable = { true }
+    check(!freeBridge.needsPro(.copyedit), "With Apple Intelligence, Copyedit doesn't need Pro")
+    WritingBandleaderFactory.isCopyeditAvailable = savedCopyedit
 }
 
 print("\(passes) passed, \(failures) failed")
