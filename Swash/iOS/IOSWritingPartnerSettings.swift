@@ -37,13 +37,6 @@ struct IOSWritingPartnerSettings: View {
         PunctuationRule.allCases.filter { $0 != .spelling && ($0 != .curlyQuotes || curlyQuotes) && voice.rules.contains($0) && stats.hasUsed($0) }
     }
 
-    private var pauseTier: String {
-        if access.isSubscribed, let until = access.pausedUntil, until > .now {
-            return "Paused until \(until.formatted(date: .omitted, time: .shortened))"
-        }
-        return WritingPartnerProvider.pauseSummary(isSubscribed: access.isSubscribed, provider: provider, device: "this device")
-    }
-
     // The same five sections as the Mac's Settings › Writing (#229)
     var body: some View {
         Form {
@@ -71,7 +64,6 @@ struct IOSWritingPartnerSettings: View {
             IOSWritingPartnerStyleSection(level: .copyedit)
 
             Section {
-                LabeledContent("When you pause", value: pauseTier)
                 if let languageReason {
                     LabeledContent("Language", value: languageReason)
                 }

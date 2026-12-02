@@ -888,14 +888,6 @@ nonisolated enum WritingPartnerProvider: String, CaseIterable, Identifiable, Sen
         case .pixerate: return "Pixerate"
         }
     }
-
-    /// What Settings › Writing says happens when you pause (#321): what you get, not who does it.
-    /// `device` is "this Mac" or "this device".
-    static func pauseSummary(isSubscribed: Bool, provider: WritingPartnerProvider, device: String) -> String {
-        if isSubscribed { return "Grammar and style suggestions, from Swash Pro" }
-        if provider == .onDevice { return "Grammar suggestions, on \(device)" }
-        return "Nothing extra. Fixes while you type still work."
-    }
 }
 
 @MainActor

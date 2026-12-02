@@ -379,15 +379,6 @@ private struct WritingPartnerSettingsView: View {
             WritingPartnerStyleSection()
 
             Section {
-                LabeledContent("When you pause") {
-                    if access.isSubscribed, let until = access.pausedUntil, until > .now {
-                        Text("Paused until \(until, style: .time)").foregroundStyle(.secondary)
-                    } else {
-                        Text(WritingPartnerProvider.pauseSummary(isSubscribed: access.isSubscribed, provider: provider, device: "this Mac"))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .disabled(effectiveMode == .off)
                 if let languageReason = unsupportedLanguageReason {
                     LabeledContent("Language") {
                         Text(languageReason)
