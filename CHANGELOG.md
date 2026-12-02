@@ -1,5 +1,23 @@
 # swash
 
+## 1.63.0
+
+### Minor Changes
+
+- 0473c73: Copyedit now needs Apple Intelligence or Swash Pro. Without either, the writing partner is off, and Copyedit carries a "Swash Pro" badge in the menus, like Ghostwrite: choosing it opens the Swash Pro sheet. The toolbar switch's tooltip and Settings › Writing say why. The saved choice comes back once Apple Intelligence is turned on or Swash Pro is active.
+- 7a3a2e5: New documents open ready to type. On iPhone and iPad, a new document now brings up the keyboard (with a hardware keyboard, just the caret). This covers notes made by Create Document, `swash://new`, the Create Note shortcut and the share extension, and empty files too. On the Mac, a new window, a seeded note (Quick Capture, Services, `swash://new`, Import), a folder window's new file and an empty file open with the caret in the text, at the end of any seeded text. A note Swash has just created opens for writing even when it already has text in it. Existing documents and restored windows still open for reading.
+- 27016e4: On the Mac, highlighting a writing partner mode in a menu (the toolbar switch or Edit › Writing Partner) plays that mode's demo in a card beside the menu, in place of a plain tooltip.
+- 0473c73: The writing partner's modes have their own symbols: a pen nib for Off, the Swash mark for Copyedit, a ghost for Ghostwrite, and the mark with pause bars when paused. Ghostwrite now shows a "Swash Pro" badge in the menus instead of "(Swash Pro)" in its name.
+- 0473c73: On the Mac, hovering over the writing partner switch in the toolbar shows the current mode with its demo playing, in place of a plain tooltip. The demo now starts on an empty line and types the sentence before the partner corrects it, here, in Settings and in each mode's introduction, on the Mac, iPhone and iPad.
+- 0473c73: The Swash Pro sheet now opens with a Ghostwrite section that plays its demo and lists what it does. Below that it lists Swash Pro's other benefits, worded as what Swash Pro adds beyond Apple Intelligence where the device has Apple Intelligence.
+
+### Patch Changes
+
+- f168cd6: Turning Apple Intelligence on or off in Settings now switches Copyedit on or off straight away, without relaunching Swash. The app checks again when it comes back to the front, and keeps checking while the model downloads.
+- 80e3dd8: Without Apple Intelligence, the Swash Pro sheet now leads with a Copyedit section that plays its demo, lists what it does, and notes that Copyedit is also free with Apple Intelligence turned on.
+- d9913db: View › Show Pixie no longer appears in builds that don't include Pixie. Settings › Writing no longer has the "When you pause" row, on the Mac or on iPhone and iPad.
+- 1ba24a5: Mac windows: the outline and folder sidebars now slide open and closed instead of snapping. Each document window now remembers whether its own outline is shown, so opening it in one document no longer opens it in every window. The status bar no longer says "Formatted"; it still says "Source" when you're looking at the Markdown.
+
 ## 1.62.5
 
 ### Patch Changes
