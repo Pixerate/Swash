@@ -111,6 +111,9 @@ final class IOSEditorController {
                 EditorViewRetainer<MarkdownEditingTextView>.restoreFocus(of: textView)
             }
         }
+        if activity?.wantsOpeningFocus == true {
+            DispatchQueue.main.async { [weak self] in self?.takeOpeningFocusIfNeeded() }
+        }
         if isNewEditor, let find = pendingFind {
             pendingFind = nil
             // Once the editor is in its window: the find bar attaches to it there
@@ -139,6 +142,74 @@ final class IOSEditorController {
 
     func focus() {
         textView?.becomeFirstResponder()
+    }
+
+    /// Gives a document that just opened for writing the keyboard (READING_AND_WRITING_PLAN.md
+    /// section 1.3), once the editor is in a window whose scene is in the foreground and active:
+    /// called when the text view moves into a window, when the editor attaches and when the scene
+    /// becomes active. Only the scene showing this document's editor takes focus, so another iPad
+    /// window keeps its own. With a hardware keyboard only the caret shows. The caret goes to the
+    /// end of any text the new document already has (a shared note). Once per document: the model's
+    /// `wantsOpeningFocus` is cleared, so folding an iPhone Duo doesn't take the keyboard again.
+    func takeOpeningFocusIfNeeded(retries: Int = 10) {
+        guard let activity, activity.wantsOpeningFocus, activity.isWriting,
+              let textView, let scene = textView.window?.windowScene else { return }
+        guard scene.activationState == .foregroundActive else {
+            waitForActivation(of: scene)
+            return
+        }
+        if !textView.isFirstResponder {
+            if textView.selectedRange == NSRange(location: 0, length: 0) {
+                textView.selectedRange = NSRange(location: textView.textStorage.length, length: 0)
+            }
+            guard textView.becomeFirstResponder() else {
+                // Refused while SwiftUI is still putting the screen together (the window not yet
+                // key, say): try again shortly
+                if retries > 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                        self?.takeOpeningFocusIfNeeded(retries: retries - 1)
+                    }
+                }
+                return
+            }
+        }
+        activity.openingFocusTaken()
+        keepOpeningFocus(of: textView, checks: 4)
+    }
+
+    /// For a moment after taking opening focus, takes it back if the editor lost it while nothing
+    /// else in the window has it: the keyboard process reports a document that just closed giving up
+    /// the keyboard (opening a new note over another being written) a moment late, and UIKit then
+    /// resigns the new editor too. Something else focused (a field the person tapped) is left alone.
+    private func keepOpeningFocus(of textView: MarkdownEditingTextView, checks: Int) {
+        guard checks > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self, weak textView] in
+            guard let self, let textView, self.textView === textView, self.isWriting,
+                  let window = textView.window, window.windowScene?.activationState == .foregroundActive else { return }
+            if !textView.isFirstResponder, window.firstResponderView == nil {
+                textView.becomeFirstResponder()
+            }
+            self.keepOpeningFocus(of: textView, checks: checks - 1)
+        }
+    }
+
+    /// Waiting for the scene showing the editor to come to the foreground, to take opening focus
+    /// then. UIKit's notification rather than SwiftUI's `scenePhase`, which a hosted screen
+    /// outside `DocumentGroup` (the tests') doesn't always see change.
+    private nonisolated(unsafe) var sceneActivationObserver: NSObjectProtocol?
+
+    private func waitForActivation(of scene: UIScene) {
+        guard sceneActivationObserver == nil else { return }
+        sceneActivationObserver = NotificationCenter.default.addObserver(
+            forName: UIScene.didActivateNotification, object: scene, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let observer = self.sceneActivationObserver { NotificationCenter.default.removeObserver(observer) }
+                self.sceneActivationObserver = nil
+                self.takeOpeningFocusIfNeeded()
+            }
+        }
     }
 
     /// Moves the document into writing for `trigger` before it edits (READING_AND_WRITING_PLAN.md
@@ -186,7 +257,9 @@ final class IOSEditorController {
     }
 
     /// Nonisolated: an isolated deinit crashes on the iOS Simulator (GOTCHAS #103).
-    nonisolated deinit {}
+    nonisolated deinit {
+        if let sceneActivationObserver { NotificationCenter.default.removeObserver(sceneActivationObserver) }
+    }
 }
 
 /// Holds an editor's text view across SwiftUI rebuilding the editor (see
@@ -324,6 +397,13 @@ class MarkdownEditingTextView: UITextView {
         }
         writingPartner?.prewarmBandleaderIfNeeded(in: writingPartnerHost)
         claimHardwareKeysWhileReading()
+        // A new document's editor takes the keyboard once it's on screen (plan section 1.3)
+        if controller?.activity?.wantsOpeningFocus == true {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.controller?.textView === self else { return }
+                self.controller?.takeOpeningFocusIfNeeded()
+            }
+        }
     }
 
     nonisolated deinit {

@@ -97,7 +97,8 @@ struct ContentView: View {
     @State private var activities = DocumentActivityStore()
     private var activity: DocumentActivityModel {
         activities.model(for: documentID, canWrite: isEditable, startingIn: startingIn,
-                         isNew: DocumentActivityModel.isNewDocument(text: document.text, fileURL: fileURL ?? documentID))
+                         isNew: DocumentCreation.claim(documentID ?? fileURL)
+                            || DocumentActivityModel.isNewDocument(text: document.text, fileURL: fileURL ?? documentID))
     }
     /// The document's agent tools, shared by MCP agents (`AgentToolsHookup`) and Pixie.
     @State private var agentSession = AgentDocumentSession()
@@ -169,6 +170,13 @@ struct ContentView: View {
         if let seed = NewDocumentSeed.take(for: window) {
             document.text = seed
         }
+    }
+
+    /// A document that opened for writing because it's new (untitled, empty, or just created by a
+    /// folder window) gets the keyboard once its window is known, after any seeded text.
+    private func focusNewDocumentIfNeeded() {
+        guard window != nil else { return }
+        editor.takeOpeningFocusIfNeeded(waitingForText: !document.text.isEmpty)
     }
 
     private func refreshWindowDocumentURL() {
@@ -397,6 +405,7 @@ struct ContentView: View {
         .background(WindowAccessor(window: $window))
         .onChange(of: window) { _, _ in
             claimSeededTextIfNeeded()
+            focusNewDocumentIfNeeded()
             refreshWindowDocumentURL()
             updateDraftName()
             registerSaveRecoveryIfNeeded()
@@ -443,6 +452,7 @@ struct ContentView: View {
         withFocusedValues
         .onChange(of: documentID) {
             editor.activity = activity
+            focusNewDocumentIfNeeded()
             selectedRange = nil
             selectionRect = nil
             cellSelectionRect = nil
@@ -483,6 +493,7 @@ struct ContentView: View {
             // An untitled document created for a quick note or an import starts with its text
             claimSeededTextIfNeeded()
             updateDraftName()
+            focusNewDocumentIfNeeded()
         }
     }
     
@@ -2392,8 +2403,17 @@ private struct WritingPartnerModeIntroductionModifier: ViewModifier {
         .preferredColorScheme(.dark)
 }
 
+/// A new document opens for writing with the editor focused: the caret blinks, ready to type
+/// (READING_AND_WRITING_PLAN.md section 1.3).
 #Preview("macOS Editor - Empty Document") {
     @Previewable @State var document = SwashSampleDocument.empty
+    ContentView(document: $document)
+}
+
+/// A new document seeded with text (Quick Capture, Services, `swash://new`) opens for writing with
+/// the caret at the end of its text.
+#Preview("macOS Editor - New Document with Seeded Text") {
+    @Previewable @State var document = SwashDocument(text: "# Quick note\n\nCaptured from another app.")
     ContentView(document: $document)
 }
 

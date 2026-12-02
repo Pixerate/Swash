@@ -1407,6 +1407,8 @@ struct CreateDocumentIntent: AppIntent {
         }
         try SwashShortcutsEngine.writeText(content, to: candidate)
         fileURL = candidate
+        // Opens for writing with the editor focused, as a new note (READING_AND_WRITING_PLAN.md 1.3)
+        DocumentCreation.register(fileURL)
         NSDocumentController.shared.openDocument(withContentsOf: fileURL, display: true) { _, _, _ in }
         #else
         fileURL = try DocumentOpener.createDocument(title: resolvedTitle, text: content)

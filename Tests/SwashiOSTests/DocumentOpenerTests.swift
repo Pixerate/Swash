@@ -188,6 +188,61 @@ final class DocumentOpenerTests: XCTestCase {
         try? FileManager.default.removeItem(at: note)
     }
 
+    // MARK: New documents open for writing (READING_AND_WRITING_PLAN.md section 1.3)
+
+    /// The document screen's choice for a file opening: claimed registration, or the new/empty rule.
+    private func openingModel(text: String, fileURL: URL) -> DocumentActivityModel {
+        DocumentActivityModel.opening(isNew: DocumentCreation.claim(fileURL)
+            || DocumentActivityModel.isNewDocument(text: text, fileURL: fileURL))
+    }
+
+    func testCreatedDocumentIsClaimedOnceAndOpensForWriting() throws {
+        DocumentCreation.clearForTesting()
+        let text = "# Shared\n\nA note with text in it"
+        let note = try DocumentOpener.createDocument(title: "Created Note", text: text)
+        defer { try? FileManager.default.removeItem(at: note) }
+        XCTAssertEqual(DocumentCreation.pendingCount, 1)
+
+        // DocumentGroup hands the file back under /private/var; the claim matches it all the same
+        let model = openingModel(text: text, fileURL: note.resolvingSymlinksInPath())
+        XCTAssertEqual(model.activity, .writing, "a created note with text should open for writing")
+        XCTAssertTrue(model.wantsOpeningFocus, "a created note should bring up the keyboard")
+
+        let reopened = openingModel(text: text, fileURL: note)
+        XCTAssertEqual(reopened.activity, .reading, "the registration should be claimed once")
+        XCTAssertFalse(reopened.wantsOpeningFocus)
+    }
+
+    func testStaleRegistrationExpires() throws {
+        DocumentCreation.clearForTesting()
+        var clock = Date()
+        DocumentCreation.now = { clock }
+        defer { DocumentCreation.now = { Date() } }
+        let text = "Written a while ago"
+        let note = try DocumentOpener.createDocument(title: "Stale Note", text: text)
+        defer { try? FileManager.default.removeItem(at: note) }
+
+        clock = clock.addingTimeInterval(DocumentCreation.lifetime + 1)
+        XCTAssertEqual(DocumentCreation.pendingCount, 0, "an unclaimed registration should expire")
+        let model = openingModel(text: text, fileURL: note)
+        XCTAssertEqual(model.activity, .reading, "a stale registration shouldn't make a reopen start in writing")
+        XCTAssertFalse(model.wantsOpeningFocus)
+    }
+
+    func testUnregisteredDocumentOpensForReading() throws {
+        DocumentCreation.clearForTesting()
+        let file = tempFolder.appendingPathComponent("Existing.md")
+        try "# Existing".write(to: file, atomically: true, encoding: .utf8)
+        let model = openingModel(text: "# Existing", fileURL: file)
+        XCTAssertEqual(model.activity, .reading)
+        XCTAssertFalse(model.wantsOpeningFocus)
+
+        // A rescue copy is written but not opened, so it isn't registered
+        let rescue = try DocumentOpener.createDocument(title: "Rescue", text: "Saved text", opensForWriting: false)
+        defer { try? FileManager.default.removeItem(at: rescue) }
+        XCTAssertFalse(DocumentCreation.claim(rescue))
+    }
+
     func testHandleRejectsNonSwashScheme() {
         let httpURL = URL(string: "https://example.com/note")!
         XCTAssertFalse(DocumentOpener.handle(httpURL))
