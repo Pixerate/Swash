@@ -87,14 +87,20 @@ private struct FolderBrowserView: View {
         _workspace = StateObject(wrappedValue: FolderWorkspace(folderURL: folderURL))
     }
 
-    var body: some View {
+    /// The split view with its title and sidebar button, apart from `body` so it type-checks quickly.
+    private var splitView: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             sidebar
         } detail: {
             detail
         }
+        .toolbar { sidebarToggle }
         .navigationTitle(workspace.folderURL.lastPathComponent)
         .navigationSubtitle(workspace.selectedFile.map { workspace.relativePath(of: $0) } ?? "")
+    }
+
+    var body: some View {
+        splitView
         .background(WindowAccessor(window: $window))
         .onChange(of: window, initial: true) { _, newWindow in
             workspace.hostWindow = newWindow
@@ -171,6 +177,25 @@ private struct FolderBrowserView: View {
             Text("Another application changed this file on disk. Do you want to keep your changes or the changes made by the other application?")
         }
         .modifier(FileActionDialogs(workspace: workspace, renameTarget: $renameTarget, renameText: $renameText, trashTarget: $trashTarget))
+    }
+
+    /// The sidebar button in the same place as a document window's (#324). Swash's own, declared on
+    /// the window's root where it never comes and goes: SwiftUI's would share an identifier with
+    /// every other window's "mainToolbar" (GOTCHAS #62).
+    private var sidebarToggle: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            Toggle(isOn: isSidebarShown) {
+                Label("Sidebar", systemImage: "sidebar.left")
+            }
+            .help(columnVisibility != .detailOnly ? "Hide the sidebar" : "Show the sidebar")
+        }
+    }
+
+    private var isSidebarShown: Binding<Bool> {
+        Binding(
+            get: { columnVisibility != .detailOnly },
+            set: { columnVisibility = $0 ? .all : .detailOnly }
+        )
     }
 
     @ViewBuilder
@@ -270,8 +295,9 @@ private struct FolderBrowserView: View {
                 fileTree
             }
         }
-        .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 420)
+        .navigationSplitViewColumnWidth(min: SidebarMetrics.minWidth, ideal: SidebarMetrics.idealWidth, max: SidebarMetrics.maxWidth)
         .safeAreaInset(edge: .top, spacing: 0) { sidebarHeader }
+        .toolbar(removing: .sidebarToggle)
         // New File lives at the bottom of the sidebar, not in the window toolbar (#325): items
         // the sidebar adds to the shared "mainToolbar" come and go as it shows and hides, the
         // pattern behind the AppKit toolbar exceptions in GOTCHAS #59 (#323).
@@ -309,7 +335,7 @@ private struct FolderBrowserView: View {
     }
 
     private var sidebarHeader: some View {
-        VStack(spacing: 6) {
+        SidebarHeader {
             Picker("Sidebar", selection: $mode) {
                 Text("Files").tag(SidebarMode.files)
                 Text("Search").tag(SidebarMode.search)
@@ -317,6 +343,7 @@ private struct FolderBrowserView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .frame(minHeight: SidebarMetrics.headerRowHeight)
             if mode != .outline {
                 HStack(spacing: 4) {
                     Image(systemName: mode == .files ? "line.3.horizontal.decrease" : "magnifyingglass")
@@ -344,8 +371,6 @@ private struct FolderBrowserView: View {
                 .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
     }
 
     private var isFiltering: Bool {
