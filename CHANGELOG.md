@@ -1,5 +1,14 @@
 # swash
 
+## 1.62.2
+
+### Patch Changes
+
+- 33453a4: Folder windows no longer have Search in Folder and New File buttons in the toolbar. Search in Folder is in Edit › Find (⇧⌘F). New File is a + button at the bottom of the file list, in the list's context menu, and in File › New File in Folder (⌥⌘N); the new file goes beside the selected one. The sidebar no longer adds and removes window toolbar items as it shows and hides, which is the likely cause of the crash when switching to Outline. View › Show Outline now reads correctly when the sidebar is hidden.
+- adb69d6: The menu bar item now shows the Swash mark (the S, its swash and two pixels) as a template image that follows light, dark and tinted menu bars, instead of a generic pencil icon.
+- 3cc7721: iOS: entering writing with Typewriter on no longer moves the text when the keyboard comes up. Typewriter's half-screen inset now follows the editor's new height without shifting the text, and a caret the keyboard would cover is scrolled just into view instead of centred.
+- bdcf6b3: Settings › Writing says what it means. Learned rules lists a rule only once the writing partner has used it, and shows "Nothing yet" before then. The Voice row is gone, replaced by a note that appears only for Slack documents. When you pause now says what you get, for example "Grammar suggestions, on this Mac", instead of naming a provider. The privacy link now sits inline in the footer and in Account › Privacy, and opens a new "What the writing partner sends" page on the site instead of the GitHub file. Account › Privacy no longer says the writing partner is only part of Swash Pro. Quick Note settings now say the shortcut works while Swash is open and point to Open Swash at login.
+
 ## 1.62.1
 
 ### Patch Changes
