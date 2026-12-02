@@ -1,5 +1,16 @@
 # swash
 
+## 1.62.4
+
+### Patch Changes
+
+- 6cb0d8c: Document and folder windows now share one sidebar design. The sidebar button is Swash's own in both, in the same place, and folder windows no longer use the system's. Both sidebars have the same header strip: Files / Search / Outline in a folder window, an "Outline" title in a document window. They also share the same widths, and View › Show Outline opens the sidebar on Outline in both.
+- 4c98645: The writing partner's marks, active suggestion and cursor use the Swash accent: fuchsia in light, a lighter pink in dark, and stronger under Increase Contrast. The underline under what it isn't sure of is now a row of small square pixels instead of round dots, so it can't be mistaken for the system's spelling squiggle.
+- 3b6c04e: While the writing partner is on with Suggestions, the system's red spelling and green grammar underlines are hidden, so there's only one set of hints. They come back, with your own Spelling and Grammar choices, when the partner is off or paused, or Suggestions is off. This applies on Mac, iPhone and iPad.
+- eb0ea0c: The writing partner's Edit menu items on the Mac are disabled when they have nothing to act on. Accept and Dismiss Suggestion need a suggestion. Review What to Check, Next and Previous need a mark. Show Other Choice needs a mark with another candidate. Writing Partner Edits… needs edits this session.
+- 36c2e9f: Writing Partner is in the Mac's default toolbar again, now that the mode is switched there and in Edit › Writing Partner rather than in Settings. The first time you choose Copyedit or Ghostwrite, a short introduction shows what the mode does with its animated sample, notes that every fix is its own undo, says what Ghostwrite sends, and links to Writing settings. It appears once per mode: as a popover under the toolbar on the Mac, and as a small sheet on iPhone and iPad. The Partner style preview in Settings now always plays the same sample, so you can see and choose a style with the partner Off.
+- 7f5b212: The writing partner never flags or changes a word in your spelling dictionary, whether while you type or when you pause. Its spelling marks and suggestions now offer Learn Spelling, which adds the word to your Mac's dictionary so it's accepted in every document and after relaunch.
+
 ## 1.62.3
 
 ### Patch Changes
