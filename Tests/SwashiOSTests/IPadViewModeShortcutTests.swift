@@ -251,11 +251,11 @@ final class IPadViewModeShortcutTests: XCTestCase {
 
     func testControllerHandoffWorksWhetherDetachPrecedesOrFollowsAttach() {
         let controller = IOSEditorController()
-        let first = MarkdownEditingTextView(usingTextLayoutManager: false)
+        let first = MarkdownEditingTextView.makeTextKit1()
         first.text = "Hello **world**"
-        let second = MarkdownEditingTextView(usingTextLayoutManager: false)
+        let second = MarkdownEditingTextView.makeTextKit1()
         second.text = "Hello **world**"
-        let third = MarkdownEditingTextView(usingTextLayoutManager: false)
+        let third = MarkdownEditingTextView.makeTextKit1()
         third.text = "Hello **world**"
 
         // Order 1: detach before attach

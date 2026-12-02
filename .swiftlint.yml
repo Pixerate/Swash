@@ -16,6 +16,14 @@ custom_rules:
     regex: ':\s*PreviewProvider\b'
     message: "Use the #Preview macro instead of legacy PreviewProvider."
     severity: error
+  no_text_view_factory_for_markdown_editors:
+    name: "No init(usingTextLayoutManager:) for Markdown editors"
+    included:
+      - "Swash/"
+      - "Tests/"
+    regex: '\b(MarkdownEditingTextView|StyledUITextView)\s*\(\s*usingTextLayoutManager\b'
+    message: "init(usingTextLayoutManager:) skips Swift stored-property defaults; use MarkdownEditingTextView.makeTextKit1() (GOTCHAS #146)."
+    severity: error
   no_binding_constant:
     name: "No Binding.constant"
     included:
