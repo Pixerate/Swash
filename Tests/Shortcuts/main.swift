@@ -327,6 +327,79 @@ let failed = (try? SwashShortcutsEngine.modifyText(at: missingURL) { $0 + "appen
 check("modifyText throws when it can't read the file, and writes nothing",
       failed && !fm.fileExists(atPath: missingURL.path))
 
+// MARK: - Writing aids: Set Writing Mode, Open Markdown Document, the Focus filter
+// (READING_AND_WRITING_PLAN.md, section 4)
+
+MainActor.assumeIsolated {
+    let suiteName = "SwashShortcutsTests.WritingAids.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    WritingDefaults.choose(WritingAids(), in: defaults)
+
+    // Set Writing Mode: the starting point, applied to documents being written, not to ones being read
+    let reading = DocumentActivityModel(startingIn: .reading, defaults: defaults)
+    let writing = DocumentActivityModel(startingIn: .writing, defaults: defaults)
+    SwashWritingAidsEngine.setWritingMode(focusMode: true, focusUnit: .sentence, typewriterScrolling: true,
+                                          defaults: defaults)
+    let chosen = WritingAids(focusMode: true, focusUnit: .sentence, typewriter: true)
+    check("Set Writing Mode sets the starting point", WritingDefaults.chosenAids(in: defaults) == chosen,
+          "\(WritingDefaults.chosenAids(in: defaults))")
+    check("Set Writing Mode keeps the focus unit's stored spelling", defaults.string(forKey: WritingDefaults.focusUnit) == "sentence")
+    check("Set Writing Mode applies to a document being written", writing.aids == chosen, "\(writing.aids)")
+    check("Set Writing Mode doesn't move a document into writing", !reading.isWriting)
+    reading.enterWriting(.caret)
+    check("a document being read starts writing with the new starting point", reading.aids == chosen, "\(reading.aids)")
+
+    // Open Markdown Document with Open for Writing
+    DocumentOpenRequests.clearForTesting()
+    let openURL = root.appendingPathComponent("Open for Writing.md")
+    SwashWritingAidsEngine.requestOpen(openURL, focusMode: false, typewriterScrolling: nil, startWriting: true)
+    let request = DocumentOpenRequests.claim(openURL)
+    let opened = DocumentActivityModel.opening(isNew: false, request: request, defaults: defaults)
+    check("OpenDocumentIntent(startWriting: true) opens the document in writing, focused",
+          opened.isWriting && opened.wantsOpeningFocus)
+    check("OpenDocumentIntent's Focus Mode becomes that document's aid, the rest from the starting point",
+          opened.aids == WritingAids(focusMode: false, focusUnit: .sentence, typewriter: true), "\(opened.aids)")
+    check("OpenDocumentIntent doesn't change the starting point", WritingDefaults.chosenAids(in: defaults) == chosen)
+    check("an Open Markdown Document request is claimed once", DocumentOpenRequests.claim(openURL) == nil)
+
+    // Without Open for Writing: reading, with the aids applied as it enters writing
+    SwashWritingAidsEngine.requestOpen(openURL, focusMode: nil, typewriterScrolling: false, startWriting: false)
+    let forReading = DocumentActivityModel.opening(isNew: false, request: DocumentOpenRequests.claim(openURL),
+                                                   defaults: defaults)
+    check("OpenDocumentIntent(startWriting: false) opens an existing document for reading", !forReading.isWriting)
+    forReading.enterWriting(.typing)
+    check("OpenDocumentIntent's options apply when the document enters writing",
+          forReading.aids == WritingAids(focusMode: true, focusUnit: .sentence, typewriter: false), "\(forReading.aids)")
+
+    // A document that's already open takes the request straight away
+    let alreadyOpen = DocumentActivityModel(startingIn: .reading, defaults: defaults)
+    alreadyOpen.fileURL = openURL
+    SwashWritingAidsEngine.requestOpen(openURL, focusMode: false, typewriterScrolling: nil, startWriting: true)
+    check("OpenDocumentIntent(startWriting: true) on an open document moves it into writing",
+          alreadyOpen.isWriting && alreadyOpen.aids.focusMode == false && DocumentOpenRequests.claim(openURL) == nil)
+
+    // The Focus filter: an override while its Focus is on, cleared when it ends
+    SwashWritingAidsEngine.applyFocusFilter(focusMode: false, focusUnit: nil, typewriterScrolling: true, defaults: defaults)
+    let filtered = WritingAids(focusMode: false, focusUnit: .paragraph, typewriter: true)
+    check("the Focus filter sets its override", WritingDefaults.focusFilterAids(in: defaults) == filtered,
+          "\(String(describing: WritingDefaults.focusFilterAids(in: defaults)))")
+    check("while its Focus is on, writing starts with the filter's aids", WritingDefaults.startingAids(in: defaults) == filtered)
+    check("the Focus filter leaves the person's choice alone", WritingDefaults.chosenAids(in: defaults) == chosen)
+    let duringFocus = DocumentActivityModel(startingIn: .reading, defaults: defaults)
+    duringFocus.enterWriting(.caret)
+    check("a document entering writing during the Focus takes the filter's aids", duringFocus.aids == filtered)
+    // The system calls perform() with every parameter at its default (nil) when the Focus ends
+    check("a filter call with no values is a Focus ending",
+          SwashWritingAidsEngine.focusFilterAids(focusMode: nil, focusUnit: nil, typewriterScrolling: nil) == nil)
+    SwashWritingAidsEngine.applyFocusFilter(focusMode: nil, focusUnit: nil, typewriterScrolling: nil, defaults: defaults)
+    check("the Focus ending clears the override", WritingDefaults.focusFilterAids(in: defaults) == nil
+          && defaults.object(forKey: WritingDefaults.focusFilterTypewriterScrolling) == nil)
+    check("after the Focus ends, writing starts with the person's choice again", WritingDefaults.startingAids(in: defaults) == chosen)
+    check("the Focus ending leaves open documents' aids alone", duringFocus.aids == filtered)
+    withExtendedLifetime([reading, writing, opened, forReading, alreadyOpen, duringFocus]) {}
+}
+
 try? fm.removeItem(at: root)
 print(failures == 0 ? "SHORTCUTS: all checks passed" : "SHORTCUTS: \(failures) failure(s)")
 exit(failures == 0 ? 0 : 1)

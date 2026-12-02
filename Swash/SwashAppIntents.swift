@@ -104,6 +104,59 @@ nonisolated enum SwashMarkdownFlavorOption: String, CaseIterable, Sendable {
 nonisolated enum SwashFocusUnitOption: String, CaseIterable, Sendable {
     case paragraph = "Paragraph"
     case sentence = "Sentence"
+
+    var focusUnit: FocusUnit { self == .sentence ? .sentence : .paragraph }
+}
+
+// MARK: - Writing Aids
+
+/// What the writing-aid intents do, outside the App Intents types so Tests/Shortcuts can run it.
+/// Writing aids belong to each open document, copied from a starting point as it enters writing
+/// (READING_AND_WRITING_PLAN.md, section 4). Set Writing Mode changes the starting point, Open
+/// Markdown Document's options apply to that document only, and the Focus filter overrides the
+/// starting point only while its Focus is on.
+@MainActor
+enum SwashWritingAidsEngine {
+    /// Set Writing Mode: makes these aids the person's starting point, and applies it to the open
+    /// documents being written. A document being read stays in reading.
+    static func setWritingMode(focusMode: Bool, focusUnit: SwashFocusUnitOption, typewriterScrolling: Bool,
+                               defaults: UserDefaults = .standard) {
+        WritingDefaults.choose(WritingAids(focusMode: focusMode, focusUnit: focusUnit.focusUnit,
+                                           typewriter: typewriterScrolling), in: defaults)
+        DocumentActivityModel.applyStartingAidsToOpenDocuments()
+    }
+
+    /// The Focus filter's aids, or nil when its Focus has ended. The system calls the filter's
+    /// `perform()` when the Focus starts, and again, with every parameter at its default value,
+    /// when the values it delivered no longer apply (the Focus ended; WWDC22 "Meet Focus
+    /// filters"). The parameters are optional with no default, so that call has all three nil,
+    /// which a configured filter never has (Settings saves what the person set).
+    static func focusFilterAids(focusMode: Bool?, focusUnit: SwashFocusUnitOption?,
+                                typewriterScrolling: Bool?) -> WritingAids? {
+        guard focusMode != nil || focusUnit != nil || typewriterScrolling != nil else { return nil }
+        return WritingAids(focusMode: focusMode ?? false, focusUnit: (focusUnit ?? .paragraph).focusUnit,
+                           typewriter: typewriterScrolling ?? false)
+    }
+
+    /// The Focus filter's `perform()`: while the Focus is on, its aids override the starting point
+    /// (in their own keys, so the person's choice is left alone) and apply to the documents being
+    /// written; when it ends, the override is removed, so the next document starts with the
+    /// person's choice again. Documents already open keep the aids they have.
+    static func applyFocusFilter(focusMode: Bool?, focusUnit: SwashFocusUnitOption?, typewriterScrolling: Bool?,
+                                 defaults: UserDefaults = .standard) {
+        let aids = focusFilterAids(focusMode: focusMode, focusUnit: focusUnit, typewriterScrolling: typewriterScrolling)
+        WritingDefaults.setFocusFilter(aids, in: defaults)
+        if aids != nil { DocumentActivityModel.applyStartingAidsToOpenDocuments() }
+    }
+
+    /// Open Markdown Document: Focus Mode and Typewriter Scrolling become that document's aids when
+    /// it enters writing, and Open for Writing opens it in writing. Given to the document if it's
+    /// open already, or held until it opens.
+    static func requestOpen(_ url: URL, focusMode: Bool?, typewriterScrolling: Bool?, startWriting: Bool) {
+        let request = DocumentOpenRequest(aids: WritingAidsRequest(focusMode: focusMode, typewriter: typewriterScrolling),
+                                          startWriting: startWriting)
+        DocumentOpenRequests.deliver(request, for: url)
+    }
 }
 
 // MARK: - Pure Data Models & Engine
@@ -1420,7 +1473,7 @@ struct CreateDocumentIntent: AppIntent {
 
 struct OpenDocumentIntent: AppIntent {
     static var title: LocalizedStringResource = "Open Markdown Document"
-    static var description = IntentDescription("Opens a Markdown document in Swash, optionally enabling Focus Mode or Typewriter Scrolling.")
+    static var description = IntentDescription("Opens a Markdown document in Swash, optionally for writing, with Focus Mode or Typewriter Scrolling for that document when you write in it.")
     static var openAppWhenRun: Bool = true
 
     @Parameter(title: "Document")
@@ -1432,14 +1485,15 @@ struct OpenDocumentIntent: AppIntent {
     @Parameter(title: "Typewriter Scrolling")
     var typewriterScrolling: Bool?
 
+    /// Opens the document in writing, with the editor focused, rather than for reading.
+    @Parameter(title: "Open for Writing", default: false)
+    var startWriting: Bool
+
     @MainActor
     func perform() async throws -> some IntentResult & OpensIntent {
-        if let focusMode {
-            UserDefaults.standard.set(focusMode, forKey: WritingDefaults.focusMode)
-        }
-        if let typewriterScrolling {
-            UserDefaults.standard.set(typewriterScrolling, forKey: WritingDefaults.typewriterScrolling)
-        }
+        // Before opening, so the document screen finds the request when it makes the document's model
+        SwashWritingAidsEngine.requestOpen(document.fileURL, focusMode: focusMode,
+                                           typewriterScrolling: typewriterScrolling, startWriting: startWriting)
         SwashLiveDocuments.open(url: document.fileURL)
         return .result()
     }
@@ -1898,7 +1952,7 @@ struct GetDocumentStatisticsIntent: AppIntent {
 
 struct SetWritingModeIntent: AppIntent {
     static var title: LocalizedStringResource = "Set Writing Mode"
-    static var description = IntentDescription("Turns Focus Mode or Typewriter Scrolling on or off in Swash.")
+    static var description = IntentDescription("Sets whether writing in Swash starts with Focus Mode or Typewriter Scrolling, and applies it to the documents you're writing in.")
     static var openAppWhenRun: Bool = false
 
     @Parameter(title: "Focus Mode", default: true)
@@ -1910,39 +1964,41 @@ struct SetWritingModeIntent: AppIntent {
     @Parameter(title: "Typewriter Scrolling", default: false)
     var typewriterScrolling: Bool
 
+    @MainActor
     func perform() async throws -> some IntentResult {
-        UserDefaults.standard.set(focusMode, forKey: WritingDefaults.focusMode)
-        UserDefaults.standard.set(focusUnit.rawValue.lowercased(), forKey: WritingDefaults.focusUnit)
-        UserDefaults.standard.set(typewriterScrolling, forKey: WritingDefaults.typewriterScrolling)
+        SwashWritingAidsEngine.setWritingMode(focusMode: focusMode, focusUnit: focusUnit,
+                                              typewriterScrolling: typewriterScrolling)
         return .result()
     }
 }
 
 struct SwashFocusFilterIntent: SetFocusFilterIntent {
     static var title: LocalizedStringResource = "Swash Writing Focus"
-    static var description: IntentDescription? = IntentDescription("Automatically enables Focus Mode or Typewriter Scrolling in Swash while this system Focus is active.")
+    static var description: IntentDescription? = IntentDescription("While this system Focus is on, writing in Swash starts with these writing aids. Your own choice comes back when the Focus ends.")
 
-    @Parameter(title: "Focus Mode", default: true)
-    var focusMode: Bool
+    // Optional with no default: when the Focus ends the system calls perform() with every
+    // parameter at its default, so all three nil means it ended (SwashWritingAidsEngine.focusFilterAids)
+    @Parameter(title: "Focus Mode")
+    var focusMode: Bool?
 
-    @Parameter(title: "Focus Unit", default: .paragraph)
-    var focusUnit: SwashFocusUnitOption
+    @Parameter(title: "Focus Unit")
+    var focusUnit: SwashFocusUnitOption?
 
-    @Parameter(title: "Typewriter Scrolling", default: false)
-    var typewriterScrolling: Bool
+    @Parameter(title: "Typewriter Scrolling")
+    var typewriterScrolling: Bool?
 
     var displayRepresentation: DisplayRepresentation {
         var active: [String] = []
-        if focusMode { active.append("Focus Mode (\(focusUnit.rawValue))") }
-        if typewriterScrolling { active.append("Typewriter Scrolling") }
+        if focusMode == true { active.append("Focus Mode (\((focusUnit ?? .paragraph).rawValue))") }
+        if typewriterScrolling == true { active.append("Typewriter Scrolling") }
         let subtitle = active.isEmpty ? "Standard editing" : active.joined(separator: ", ")
         return DisplayRepresentation(title: "Swash Writing Focus", subtitle: "\(subtitle)")
     }
 
+    @MainActor
     func perform() async throws -> some IntentResult {
-        UserDefaults.standard.set(focusMode, forKey: WritingDefaults.focusMode)
-        UserDefaults.standard.set(focusUnit.rawValue.lowercased(), forKey: WritingDefaults.focusUnit)
-        UserDefaults.standard.set(typewriterScrolling, forKey: WritingDefaults.typewriterScrolling)
+        SwashWritingAidsEngine.applyFocusFilter(focusMode: focusMode, focusUnit: focusUnit,
+                                                typewriterScrolling: typewriterScrolling)
         return .result()
     }
 }

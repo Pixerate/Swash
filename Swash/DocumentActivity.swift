@@ -9,7 +9,8 @@
 //
 //  While reading, the editors are read-only (no caret, keyboard, formatting bar or bubble menu)
 //  and the writing aids are off. Existing documents open for reading (plan PR 6); new and empty
-//  ones open for writing (`openingActivity(isNew:)`). Compiled into every target that compiles
+//  ones open for writing (`openingActivity(isNew:)`). Each document has its own writing aids (`aids`),
+//  copied from the starting point as it enters writing (plan section 4). Compiled into every target that compiles
 //  `Swash/`, the Quick Look extension included (GOTCHAS #119), so it uses Foundation and
 //  Observation only.
 //
@@ -57,6 +58,21 @@ final class DocumentActivityModel {
 
     var isWriting: Bool { activity == .writing }
 
+    /// This document's Focus dimming and typewriter scrolling (plan section 4). Copied from the
+    /// starting point (`WritingDefaults.startingAids`, plus anything a shortcut asked for) as the
+    /// document enters writing; after that, changed only by `changeAids(_:)` (the Writing menu,
+    /// shortcuts and toolbar items) and by Set Writing Mode, so other open documents keep theirs.
+    /// While reading it shows what writing would start with; `WritingOptions` applies it only
+    /// while writing.
+    private(set) var aids: WritingAids
+    /// Where the starting point is read and choices are remembered: `.standard`, or a suite in
+    /// tests and previews.
+    @ObservationIgnored let defaults: UserDefaults
+    /// The file shown, so a shortcut can reach a document that's already open (`model(at:)`).
+    @ObservationIgnored var fileURL: URL?
+    /// What a shortcut asked this document's aids to be when it starts writing (`OpenDocumentIntent`).
+    @ObservationIgnored private(set) var requestedAids: WritingAidsRequest
+
     /// Whether the editor should take the keyboard when it first appears: set for a document that
     /// opens for writing because it's new (plan section 1.3), cleared once an editor has taken focus
     /// (`openingFocusTaken()`). Restored and existing documents open in reading and never set it.
@@ -65,17 +81,55 @@ final class DocumentActivityModel {
     /// Starts in writing unless told otherwise; the document screens use `opening(isNew:canWrite:)`.
     /// A document that can't be written starts, and stays, in reading. `focusesOnOpen` asks the
     /// editor to take focus when it appears, if the document starts in writing.
-    init(canWrite: Bool = true, startingIn activity: DocumentActivity = .writing, focusesOnOpen: Bool = false) {
+    /// `defaults` holds the starting point; `requestedAids` is what a shortcut asked for.
+    init(canWrite: Bool = true, startingIn activity: DocumentActivity = .writing, focusesOnOpen: Bool = false,
+         defaults: UserDefaults = .standard, requestedAids: WritingAidsRequest = WritingAidsRequest()) {
         self.canWrite = canWrite
         self.activity = canWrite ? activity : .reading
         self.wantsOpeningFocus = focusesOnOpen && canWrite && activity == .writing
+        self.defaults = defaults
+        self.requestedAids = requestedAids
+        self.aids = requestedAids.applied(to: WritingDefaults.startingAids(in: defaults))
+        Self.openModels.append(WeakModel(model: self))
     }
 
     /// The model a document screen opens a document with: a new document (`isNewDocument(text:fileURL:)`,
-    /// or one `DocumentCreation` registered) opens for writing with the editor focused; any other
-    /// opens for reading (`openingActivity(isNew:)`).
-    static func opening(isNew: Bool, canWrite: Bool = true) -> DocumentActivityModel {
-        DocumentActivityModel(canWrite: canWrite, startingIn: openingActivity(isNew: isNew), focusesOnOpen: isNew)
+    /// or one `DocumentCreation` registered) opens for writing with the editor focused, and so does
+    /// one a shortcut opened for writing (`DocumentOpenRequests`); any other opens for reading
+    /// (`openingActivity(isNew:)`).
+    static func opening(isNew: Bool, canWrite: Bool = true, request: DocumentOpenRequest? = nil,
+                        defaults: UserDefaults = .standard) -> DocumentActivityModel {
+        let startsWriting = isNew || request?.startWriting == true
+        return DocumentActivityModel(canWrite: canWrite, startingIn: openingActivity(isNew: startsWriting),
+                                     focusesOnOpen: startsWriting, defaults: defaults,
+                                     requestedAids: request?.aids ?? WritingAidsRequest())
+    }
+
+    /// Turns this document's aids on or off, or changes the Focus unit (the Writing menu, ⇧⌘D, ⌃⌘T,
+    /// the toolbar items), and remembers what changed as the starting point for the next document.
+    /// Other open documents keep their own.
+    func changeAids(_ newAids: WritingAids) {
+        guard newAids != aids else { return }
+        WritingDefaults.remember(changeFrom: aids, to: newAids, in: defaults)
+        aids = newAids
+    }
+
+    /// Set Writing Mode, or a Focus filter starting: a document being written takes the new
+    /// starting point; one being read takes it when it enters writing anyway.
+    func applyStartingAids() {
+        guard isWriting else { return }
+        aids = requestedAids.applied(to: WritingDefaults.startingAids(in: defaults))
+    }
+
+    /// Open Markdown Document on a document that's already open: the aids it asked for apply now if
+    /// the document is being written, or as it enters writing; Open for Writing enters writing.
+    func apply(_ request: DocumentOpenRequest) {
+        if isWriting {
+            aids = request.aids.applied(to: aids)
+        } else {
+            requestedAids = request.aids
+        }
+        if request.startWriting { enterWriting(.command) }
     }
 
     /// Called once an editor has become first responder for `wantsOpeningFocus`, so folding an iPhone
@@ -91,6 +145,7 @@ final class DocumentActivityModel {
     func enterWriting(_ trigger: WritingTrigger) -> Bool {
         guard canWrite else { return false }
         if activity != .writing {
+            aids = requestedAids.applied(to: WritingDefaults.startingAids(in: defaults))
             activity = .writing
             for handler in writingHandlers.values { handler() }
         }
@@ -130,6 +185,34 @@ final class DocumentActivityModel {
     /// The Debug-only user default (and launch argument) behind `openingActivity(isNew:)`.
     nonisolated static let startInWritingKey = "startInWriting"
 
+    // MARK: Open documents
+
+    private struct WeakModel {
+        weak var model: DocumentActivityModel?
+    }
+
+    /// Every model still alive, so intents can reach open documents. Models remove themselves by
+    /// going away; the list is pruned as it's read.
+    private static var openModels: [WeakModel] = []
+
+    /// The open documents' models, oldest first.
+    static var openDocuments: [DocumentActivityModel] {
+        openModels.removeAll { $0.model == nil }
+        return openModels.compactMap(\.model)
+    }
+
+    /// The open document showing the file at `url`, if any.
+    static func model(at url: URL) -> DocumentActivityModel? {
+        let key = DocumentOpenRequests.key(for: url)
+        return openDocuments.last { $0.fileURL.map(DocumentOpenRequests.key(for:)) == key }
+    }
+
+    /// Set Writing Mode, or a Focus filter starting: every document being written takes the new
+    /// starting point.
+    static func applyStartingAidsToOpenDocuments() {
+        for model in openDocuments { model.applyStartingAids() }
+    }
+
     /// Nonisolated: an isolated deinit crashes on the iOS Simulator (GOTCHAS #103).
     nonisolated deinit {}
 }
@@ -143,13 +226,17 @@ final class DocumentActivityStore {
     private var model: DocumentActivityModel?
 
     /// `startingIn` is what a new model starts in; nil for `DocumentActivityModel.opening(isNew:canWrite:)`,
-    /// asked only when a model is made (`isNew` is an autoclosure, so it isn't worked out on every
-    /// view update, and a `DocumentCreation` claim in it is made once per file).
+    /// asked only when a model is made (`isNew` and `request` are autoclosures, so they aren't
+    /// worked out on every view update, and the `DocumentCreation` and `DocumentOpenRequests`
+    /// claims in them are made once per file).
     func model(for key: URL?, canWrite: Bool, startingIn activity: DocumentActivity? = nil,
-               isNew: @autoclosure () -> Bool = false) -> DocumentActivityModel {
+               isNew: @autoclosure () -> Bool = false,
+               request: @autoclosure () -> DocumentOpenRequest? = nil,
+               defaults: UserDefaults = .standard) -> DocumentActivityModel {
         if let model, key == self.key, model.canWrite == canWrite { return model }
-        let model = activity.map { DocumentActivityModel(canWrite: canWrite, startingIn: $0) }
-            ?? DocumentActivityModel.opening(isNew: isNew(), canWrite: canWrite)
+        let model = activity.map { DocumentActivityModel(canWrite: canWrite, startingIn: $0, defaults: defaults) }
+            ?? DocumentActivityModel.opening(isNew: isNew(), canWrite: canWrite, request: request(), defaults: defaults)
+        model.fileURL = key
         self.key = key
         self.model = model
         return model

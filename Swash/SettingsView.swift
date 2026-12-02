@@ -352,6 +352,8 @@ private struct WritingPartnerSettingsView: View {
 
     var body: some View {
         Form {
+            WritingAidsSettingsSection()
+
             Section {
                 Toggle(isOn: $suggestions) {
                     Text("Suggestions")
@@ -654,5 +656,41 @@ private struct PartnerIntroductionPreview: NSViewRepresentable {
         )
     )
     .frame(width: PartnerIntroductionView.preferredSize.width, height: PartnerIntroductionView.preferredSize.height)
+}
+
+// MARK: - Writing aids
+
+/// Settings › Writing: what a document starts writing with (READING_AND_WRITING_PLAN.md, section 4).
+/// Each document has its own aids once it's being written; View › Focus Mode (⇧⌘D) and Typewriter
+/// Scrolling (⌃⌘T) change that document's and update these.
+struct WritingAidsSettingsSection: View {
+    @AppStorage(WritingDefaults.focusMode) private var focusMode = false
+    @AppStorage(WritingDefaults.focusUnit) private var focusUnit: FocusUnit = .paragraph
+    @AppStorage(WritingDefaults.typewriterScrolling) private var typewriterScrolling = false
+
+    var body: some View {
+        Section {
+            Toggle("Start with Focus Mode", isOn: $focusMode)
+            Picker("Focus on", selection: $focusUnit) {
+                ForEach(FocusUnit.allCases) { unit in
+                    Text(unit.title).tag(unit)
+                }
+            }
+            Toggle("Start with Typewriter Scrolling", isOn: $typewriterScrolling)
+        } header: {
+            Text("Writing Aids")
+        } footer: {
+            Text("What a document starts writing with. Focus Mode dims everything outside the current paragraph or sentence, and Typewriter Scrolling keeps the line you’re typing centred. Turning either on or off in View changes that document, and the next one starts the same way.")
+                .settingsFooterStyle()
+        }
+    }
+}
+
+#Preview("Settings - Writing Aids", traits: .sizeThatFitsLayout) {
+    Form {
+        WritingAidsSettingsSection()
+    }
+    .formStyle(.grouped)
+    .frame(width: 520)
 }
 #endif

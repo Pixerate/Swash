@@ -26,9 +26,6 @@ struct IOSTypographySettings: DynamicProperty {
     @AppStorage(EditorTypography.Keys.textSize) private var textSize: Double = Double(EditorTypography.defaultTextSize)
     @AppStorage(EditorTypography.Keys.lineWidth) private var lineWidth: TypographyLineWidth = .full
     @AppStorage(EditorTypography.Keys.theme) private var theme: EditorTheme = .system
-    @AppStorage(WritingDefaults.focusMode) private var focusMode = false
-    @AppStorage(WritingDefaults.focusUnit) private var focusUnit: FocusUnit = .paragraph
-    @AppStorage(WritingDefaults.typewriterScrolling) private var typewriterScrolling = false
     @AppStorage(AppSettings.showEmptyLineInsertAffordance) var showEmptyLineInsertAffordance = true
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -45,13 +42,13 @@ struct IOSTypographySettings: DynamicProperty {
     }
 
     /// Focus mode, typewriter scrolling and readable column for the styled editor. Focus and
-    /// typewriter apply only while the document is being written.
-    func writingOptions(activity: DocumentActivity, distractionFree: Bool = false) -> WritingOptions {
+    /// typewriter are the document's own `aids`, and apply only while it's being written.
+    func writingOptions(activity: DocumentActivity, aids: WritingAids, distractionFree: Bool = false) -> WritingOptions {
         let scaled = self.scaled
         return WritingOptions(
             activity: activity,
-            focus: focusMode ? focusUnit : nil,
-            typewriter: typewriterScrolling,
+            focus: aids.focus,
+            typewriter: aids.typewriter,
             readableColumn: distractionFree || lineWidth == .readable,
             columnWidth: scaled.readableColumnWidth
         )
@@ -113,18 +110,18 @@ struct IOSTypographySettingsSections: View {
         }
 
         Section {
-            Toggle("Focus Mode", isOn: $focusMode)
+            Toggle("Start with Focus Mode", isOn: $focusMode)
             Picker("Focus On", selection: $focusUnit) {
                 ForEach(FocusUnit.allCases) { unit in
                     Text(unit.title).tag(unit)
                 }
             }
-            Toggle("Typewriter Scrolling", isOn: $typewriterScrolling)
+            Toggle("Start with Typewriter Scrolling", isOn: $typewriterScrolling)
             Toggle("Empty-Line Insert Button", isOn: $showEmptyLineInsertAffordance)
         } header: {
             Text("Writing")
         } footer: {
-            Text("Focus Mode dims everything outside the current paragraph or sentence. Typewriter Scrolling keeps the line you’re typing centred on the screen. The Empty-Line Insert Button reveals an add button after a pause on an empty line.")
+            Text("What a document starts writing with. Focus Mode dims everything outside the current paragraph or sentence, and Typewriter Scrolling keeps the line you’re typing centred on the screen. Turning either on or off in the Writing menu changes that document, and the next one starts the same way. The Empty-Line Insert Button reveals an add button after a pause on an empty line.")
         }
 
         Section {
@@ -1141,6 +1138,8 @@ struct IOSDocumentToolbar: ToolbarContent {
     /// Whether the document is being written: the Writing menu is disabled while it's read,
     /// still showing what writing will start with.
     var isWriting = true
+    /// This document's writing aids (`DocumentActivityModel.aidsBinding`).
+    var aids: Binding<WritingAids>
     var distractionFree: Binding<Bool>? = nil
     /// Pauses the writing partner for this document (#109).
     var partnerPaused: Binding<Bool>? = nil
@@ -1180,6 +1179,7 @@ struct IOSDocumentToolbar: ToolbarContent {
         ToolbarItem(placement: .secondaryAction) {
             Menu {
                 IOSWritingMenuContent(
+                    aids: aids,
                     partnerPaused: partnerPaused,
                     distractionFree: distractionFree,
                     onShowPartnerEdits: { model.showingPartnerEdits = true },
@@ -1200,9 +1200,8 @@ struct IOSWritingMenuContent: View {
     var proBridge: WritingPartnerProBridge = .shared
     var previewMode: WritingPartnerMode? = nil
     @AppStorage(WritingPartnerDefaults.mode) private var storedPartnerMode: WritingPartnerMode = .copyedit
-    @AppStorage(WritingDefaults.focusMode) private var focusMode = false
-    @AppStorage(WritingDefaults.focusUnit) private var focusUnit: FocusUnit = .paragraph
-    @AppStorage(WritingDefaults.typewriterScrolling) private var typewriterScrolling = false
+    /// This document's writing aids: changing one remembers it as the starting point.
+    var aids: Binding<WritingAids>
     var partnerPaused: Binding<Bool>? = nil
     var distractionFree: Binding<Bool>? = nil
     var onShowPartnerEdits: () -> Void
@@ -1245,20 +1244,7 @@ struct IOSWritingMenuContent: View {
         }
         Button("Writing Partner Edits", systemImage: "square.3.layers.3d", action: onShowPartnerEdits)
         Divider()
-        Toggle("Focus Mode", systemImage: "viewfinder", isOn: Binding(
-            get: { focusMode },
-            set: { newValue in
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    focusMode = newValue
-                }
-            }
-        ))
-        Picker("Focus On", selection: $focusUnit) {
-            ForEach(FocusUnit.allCases) { unit in
-                Text(unit.title).tag(unit)
-            }
-        }
-        Toggle("Typewriter Scrolling", systemImage: "arrow.up.and.down.text.horizontal", isOn: $typewriterScrolling)
+        IOSWritingAidsMenuItems(aids: aids)
         if let distractionFree {
             Divider()
             Button {
@@ -1272,6 +1258,30 @@ struct IOSWritingMenuContent: View {
                 )
             }
         }
+    }
+}
+
+/// Focus Mode, its unit and Typewriter Scrolling for one document, in the Writing menu and the
+/// distraction-free control. Changing one changes this document only, and is remembered as what
+/// the next document starts writing with (READING_AND_WRITING_PLAN.md, section 4).
+struct IOSWritingAidsMenuItems: View {
+    var aids: Binding<WritingAids>
+
+    var body: some View {
+        Toggle("Focus Mode", systemImage: "viewfinder", isOn: Binding(
+            get: { aids.wrappedValue.focusMode },
+            set: { newValue in
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    aids.wrappedValue.focusMode = newValue
+                }
+            }
+        ))
+        Picker("Focus On", selection: aids.focusUnit) {
+            ForEach(FocusUnit.allCases) { unit in
+                Text(unit.title).tag(unit)
+            }
+        }
+        Toggle("Typewriter Scrolling", systemImage: "arrow.up.and.down.text.horizontal", isOn: aids.typewriter)
     }
 }
 
@@ -1691,10 +1701,12 @@ extension View {
 
 #Preview("iOS Writing Menu - Off") {
     @Previewable @State var paused = false
+    @Previewable @State var aids = WritingAids(focusMode: true, typewriter: false)
     Menu("Writing") {
         IOSWritingMenuContent(
             proBridge: .preview(isSubscribed: false),
             previewMode: .off,
+            aids: $aids,
             partnerPaused: $paused,
             onShowPartnerEdits: {},
             onShowPaywall: {}
@@ -1704,10 +1716,12 @@ extension View {
 
 #Preview("iOS Writing Menu - Copyedit (Free)") {
     @Previewable @State var paused = false
+    @Previewable @State var aids = WritingAids(focusMode: true, typewriter: false)
     Menu("Writing") {
         IOSWritingMenuContent(
             proBridge: .preview(isSubscribed: false),
             previewMode: .copyedit,
+            aids: $aids,
             partnerPaused: $paused,
             onShowPartnerEdits: {},
             onShowPaywall: {}
@@ -1717,10 +1731,12 @@ extension View {
 
 #Preview("iOS Writing Menu - Ghostwrite (Pro)") {
     @Previewable @State var paused = false
+    @Previewable @State var aids = WritingAids(focusMode: true, typewriter: false)
     Menu("Writing") {
         IOSWritingMenuContent(
             proBridge: .preview(isSubscribed: true),
             previewMode: .ghostwrite,
+            aids: $aids,
             partnerPaused: $paused,
             onShowPartnerEdits: {},
             onShowPaywall: {}
@@ -1730,10 +1746,12 @@ extension View {
 
 #Preview("iOS Writing Menu - Ghostwrite Fallback (No Pro)") {
     @Previewable @State var paused = false
+    @Previewable @State var aids = WritingAids(focusMode: true, typewriter: false)
     Menu("Writing") {
         IOSWritingMenuContent(
             proBridge: .preview(isSubscribed: false),
             previewMode: .ghostwrite,
+            aids: $aids,
             partnerPaused: $paused,
             onShowPartnerEdits: {},
             onShowPaywall: {}
