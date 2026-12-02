@@ -20,6 +20,7 @@ import PixerateMarkdown
 final class WritingPartnerTests: XCTestCase {
     private var harnesses: [EditorHarness] = []
     private var savedDefaults: [String: Any?] = [:]
+    private var savedCopyeditAvailable = WritingBandleaderFactory.isCopyeditAvailable
     private let keys = [WritingPartnerDefaults.mode, WritingPartnerDefaults.spelling, WritingPartnerDefaults.stats,
                         WritingPartnerDefaults.introShown, WritingPartnerDefaults.undoReminderShown]
 
@@ -33,11 +34,16 @@ final class WritingPartnerTests: XCTestCase {
         defaults.removeObject(forKey: WritingPartnerDefaults.stats)
         WritingPartnerDefaults.setIntroShown(true, defaults)
         WritingPartnerDefaults.setUndoReminderShown(true, defaults)
+        // The app switches Copyedit off without Apple Intelligence or Swash Pro, which would make
+        // these tests depend on the Mac running the simulator
+        savedCopyeditAvailable = WritingBandleaderFactory.isCopyeditAvailable
+        WritingBandleaderFactory.isCopyeditAvailable = { true }
     }
 
     override func tearDown() async throws {
         for harness in harnesses { harness.tearDown() }
         harnesses.removeAll()
+        WritingBandleaderFactory.isCopyeditAvailable = savedCopyeditAvailable
         let defaults = UserDefaults.standard
         for (key, value) in savedDefaults {
             if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
@@ -565,17 +571,13 @@ final class WritingPartnerTests: XCTestCase {
         // Pause-tier proper noun marks using injected tagger (works deterministically on Simulator).
         // With no pause provider the local proper-capitals pass runs synchronously; with Apple
         // Intelligence available on the runner it would wait on an on-device request instead.
-        // Copyedit itself stays available (the app would switch it off with neither provider).
-        let savedAvailability = (WritingBandleaderFactory.isPixerateAvailable, WritingBandleaderFactory.isOnDeviceAvailable,
-                                 WritingBandleaderFactory.isCopyeditAvailable)
+        let savedAvailability = (WritingBandleaderFactory.isPixerateAvailable, WritingBandleaderFactory.isOnDeviceAvailable)
         defer {
             WritingBandleaderFactory.isPixerateAvailable = savedAvailability.0
             WritingBandleaderFactory.isOnDeviceAvailable = savedAvailability.1
-            WritingBandleaderFactory.isCopyeditAvailable = savedAvailability.2
         }
         WritingBandleaderFactory.isPixerateAvailable = { false }
         WritingBandleaderFactory.isOnDeviceAvailable = { false }
-        WritingBandleaderFactory.isCopyeditAvailable = { true }
         let pauseHarness = try editor("I visited paris yesterday.")
         let host = try XCTUnwrap(pauseHarness.coordinator.partnerHost)
         pauseHarness.coordinator.writingPartner.properCapitalsNameTaggerForTesting = { text in
