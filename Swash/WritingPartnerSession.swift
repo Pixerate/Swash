@@ -317,6 +317,8 @@ final class WritingPartnerSession {
     private nonisolated(unsafe) var defaultsObserver: NSObjectProtocol?
     private nonisolated(unsafe) var availabilityObserver: NSObjectProtocol?
     private var lastEffectiveMode: WritingPartnerMode
+    /// Where a mark was just accepted: its paragraph is reviewed again once the fix has played.
+    private var reviewAfterFix: Int?
 
     init(partner: any WritingPartner = PunctuateVoice(), defaults: UserDefaults = .standard) {
         self.partner = partner
@@ -357,7 +359,6 @@ final class WritingPartnerSession {
             currentHost?.setSystemTextAssistsSuppressed(effective != .off && !isPaused && !hasActiveIntroduction)
             return
         }
-        lastEffectiveMode = effective
         modeDidChange(in: currentHost)
     }
 
@@ -367,6 +368,7 @@ final class WritingPartnerSession {
     func modeDidChange(in host: (any WritingPartnerHost)? = nil) {
         let targetHost = host ?? currentHost
         let effective = effectiveMode
+        let wasOff = lastEffectiveMode == .off
         lastEffectiveMode = effective
         if effective == .off {
             pendingBoundaries = []
@@ -391,6 +393,8 @@ final class WritingPartnerSession {
         } else {
             let isOn = !isPaused && !hasActiveIntroduction
             targetHost?.setSystemTextAssistsSuppressed(isOn)
+            // What was typed while it was off is offered, not changed
+            if wasOff, isOn, let targetHost { reviewDocument(in: targetHost) }
         }
     }
 
@@ -892,6 +896,9 @@ final class WritingPartnerSession {
             }
         }
         let edits = PunctuateVoice.partnerEdits(from: raw as NSString, to: working, marks: marks)
+        // A finished word the voice couldn't correct for sure (`fasdfe`) is marked at once: the
+        // system's red underline is hidden while Suggestions are on (#315), so this is the only sign
+        markUnknownWords(before: boundaries.map(\.location), in: raw, excluding: edits.map(\.range), host: host)
         guard !edits.isEmpty else {
             // The sweep is for what it looked at and left alone. A word it is about to fix goes
             // straight to the selection: a sweep and then a selection over the same word reads as
@@ -1042,7 +1049,9 @@ final class WritingPartnerSession {
     private func addMarks(_ edits: [PartnerEdit], in host: any WritingPartnerHost) {
         let new = edits.map { edit -> PartnerUncertainMark in
             defer { nextMarkID += 1 }
-            return PartnerUncertainMark(id: nextMarkID, edit: edit, candidates: [edit.replacement] + edit.alternatives)
+            // A misspelling with no guess is offered as itself: marked, with nothing to accept
+            let candidates = edit.replacement == edit.original ? edit.alternatives : [edit.replacement] + edit.alternatives
+            return PartnerUncertainMark(id: nextMarkID, edit: edit, candidates: candidates)
         }
         addUncertainMarks(new, in: host)
     }
@@ -1110,7 +1119,7 @@ final class WritingPartnerSession {
         }
         let mark = marks[index]
         activeMarkID = mark.id
-        activeCandidate = min(candidate, mark.candidates.count - 1)
+        activeCandidate = max(0, min(candidate, mark.candidates.count - 1))
         suggestions.append(Suggestion(edit: mark.edit(choosing: activeCandidate), triggerEnd: NSMaxRange(mark.range), markID: mark.id, highlightRange: mark.markRange))
         suggestions.sort { $0.edit.range.location < $1.edit.range.location }
         if moveCaret {
@@ -1122,7 +1131,8 @@ final class WritingPartnerSession {
         refreshMarks(in: host)
         let position = isReviewing ? "\(index + 1) of \(marks.count): " : ""
         let choice = mark.candidates.count > 1 ? " Showing “\(mark.candidates[activeCandidate])”." : ""
-        announce("To check \(position)\(mark.label).\(choice) Tab to accept, Escape to keep as written.", in: host)
+        let keys = mark.hasCandidates ? "Tab to accept, Escape to keep as written." : "Escape to keep as written."
+        announce("To check \(position)\(mark.label).\(choice) \(keys)", in: host)
     }
 
     private var isMovingCaretToMark = false
@@ -1158,12 +1168,13 @@ final class WritingPartnerSession {
     /// Accepts `candidate` for the mark with `id` (from the context menu).
     @discardableResult
     func acceptMark(id: Int, candidate: Int, in host: any WritingPartnerHost) -> Bool {
-        guard let index = marks.firstIndex(where: { $0.id == id }), fixInFlight == nil else { return false }
+        guard let index = marks.firstIndex(where: { $0.id == id }), marks[index].hasCandidates, fixInFlight == nil else { return false }
         showMark(at: index, candidate: candidate, moveCaret: false, in: host)
         guard let shown = suggestions.first(where: { $0.markID == id }) else { return false }
         suggestions.removeAll { $0.markID == id }
         refreshSuggestions(in: host)
         activeMarkID = nil
+        reviewAfterFix = shown.edit.range.location
         play(Fix(remaining: [shown.edit], boundaries: [], isRetry: false), in: host)
         return true
     }
@@ -1178,6 +1189,8 @@ final class WritingPartnerSession {
         marks.removeAll { $0.id == id }
         let wasActive = activeMarkID == id
         if wasActive { activeMarkID = nil }
+        // The paragraph's next issue, held back by the per-paragraph cap, can show now
+        reviewParagraph(at: mark.range.location, in: host)
         if isReviewing, wasActive {
             let next = marks.firstIndex { $0.range.location >= mark.range.location }
             showMark(at: next ?? (marks.isEmpty ? nil : 0), in: host)
@@ -1288,6 +1301,8 @@ final class WritingPartnerSession {
     }
 
     private func accept(_ chosen: [Suggestion], in host: any WritingPartnerHost) -> Bool {
+        // A misspelling with no guess has nothing to accept: it stays marked until fixed by hand
+        let chosen = chosen.filter { $0.edit.replacement != $0.edit.original }
         guard !chosen.isEmpty, fixInFlight == nil else { return false }
         suggestions.removeAll { chosen.contains($0) }
         if let active = activeMarkID, chosen.contains(where: { $0.markID == active }) { activeMarkID = nil }
@@ -1518,6 +1533,10 @@ final class WritingPartnerSession {
     private func finish() {
         fixInFlight = nil
         player = nil
+        if let location = reviewAfterFix, let host = currentHost {
+            reviewAfterFix = nil
+            reviewParagraph(at: location, in: host)
+        }
         if isReviewing, activeMarkID == nil, let host = currentHost {
             showMark(at: PartnerMarks.step(from: nil, by: 1, count: marks.count), in: host)
         }
@@ -1532,6 +1551,7 @@ final class WritingPartnerSession {
 
     /// Stops the fix being played (undo, redo, the partner turned off); nothing partial is left.
     private func cancelFix() {
+        reviewAfterFix = nil
         pauseTask?.cancel()
         isWaitingForPauseDelay = false
         pauseTask = nil
@@ -1980,6 +2000,107 @@ final class WritingPartnerSession {
         if !edits.isEmpty {
             addMarks(edits, in: host)
         }
+        // What the as-you-type voice missed or couldn't be sure of, and words the spell checker
+        // doesn't know: with no pause provider this is the only paragraph-wide check
+        reviewParagraph(paragraphRange, in: host, voiceSettings: voiceSettings,
+                        excluding: occupiedRanges + edits.map(\.range))
+    }
+
+    // MARK: Review (text typed while the partner was off, and typos it couldn't fix)
+
+    /// Marks the words just before `boundaries` (raw offsets into `raw`, the text before this turn's
+    /// fixes) that the spell checker doesn't know, with its guesses, unless a fix in `excluding` is
+    /// about to change them.
+    private func markUnknownWords(before boundaries: [Int], in raw: String, excluding: [NSRange],
+                                  host: any WritingPartnerHost) {
+        guard WritingPartnerDefaults.suggestions(defaults), WritingPartnerDefaults.spelling(defaults) else { return }
+        let ns = raw as NSString
+        let document = host.partnerDocument(for: raw)
+        var edits: [PartnerEdit] = []
+        for boundary in Set(boundaries) where boundary > 0 && boundary <= ns.length {
+            let word = PunctuateVoice.word(around: NSRange(location: boundary, length: 0), in: ns)
+            guard word.length > 1, NSMaxRange(word) == boundary,
+                  excluding.allSatisfy({ NSIntersectionRange($0, word).length == 0 }),
+                  !marks.contains(where: { NSIntersectionRange($0.range, word).length > 0 }) else { continue }
+            edits += PunctuateVoice.unknownWordEdits(
+                text: raw, range: word, document: document,
+                misspellings: { [weak self, weak host] text, range in
+                    (host?.partnerMisspellings(in: text, range: range) ?? []).filter {
+                        self?.sessionMemory.isKnownWord((text as NSString).substring(with: $0.range)) != true
+                    }
+                })
+        }
+        if !edits.isEmpty { addMarks(edits, in: host) }
+    }
+
+    /// Reviews the prose paragraphs nearest the caret: when Copyedit is turned on, what was typed
+    /// while it was off is marked to accept or dismiss, never changed. At most `limit` paragraphs,
+    /// so a long document isn't checked all at once on the main thread.
+    func reviewDocument(in host: any WritingPartnerHost, limit: Int = 24) {
+        guard host.partnerCanEdit else { return }
+        let ns = host.partnerRawText as NSString
+        guard ns.length > 0 else { return }
+        var paragraphs: [NSRange] = []
+        var location = 0
+        while location < ns.length {
+            let paragraph = PartnerMarks.paragraph(at: location, in: ns)
+            if paragraph.length > 0 { paragraphs.append(paragraph) }
+            location = max(location + 1, NSMaxRange(paragraph) + 1)
+        }
+        let caret = host.partnerRawSelection.location
+        let nearest = paragraphs.sorted { a, b in
+            let da = caret < a.location ? a.location - caret : max(0, caret - NSMaxRange(a))
+            let db = caret < b.location ? b.location - caret : max(0, caret - NSMaxRange(b))
+            return da < db
+        }
+        for paragraph in nearest.prefix(limit) {
+            reviewParagraph(paragraph, in: host)
+        }
+    }
+
+    /// Reviews the paragraph around `location`.
+    func reviewParagraph(at location: Int, in host: any WritingPartnerHost) {
+        let ns = host.partnerRawText as NSString
+        reviewParagraph(PartnerMarks.paragraph(at: min(max(0, location), ns.length), in: ns), in: host)
+    }
+
+    /// Marks what the Punctuate voice would fix in `paragraphRange`, and words the spell checker
+    /// doesn't know, with Suggestions on (`PunctuateVoice.reviewEdits`). Ranges in `occupied`
+    /// (what the pause tier already made or offered) and words already marked are left alone.
+    private func reviewParagraph(_ paragraphRange: NSRange, in host: any WritingPartnerHost,
+                                 voiceSettings: ParagraphVoiceSettings? = nil, excluding occupied: [NSRange] = []) {
+        guard effectiveMode != .off, !isPaused, !hasActiveIntroduction, host.partnerCanEdit,
+              WritingPartnerDefaults.suggestions(defaults) else { return }
+        if let voiceSettings, voiceSettings.isPunctuateDisabled { return }
+        let text = host.partnerRawText
+        let flavor = host.partnerFlavor
+        let stats = WritingPartnerStats.load(defaults, voice: WritingPartnerVoice(flavor: flavor))
+        let spellingOn = WritingPartnerDefaults.spelling(defaults)
+        let isActive: (PunctuationRule) -> Bool = { [defaults = self.defaults] rule in
+            if voiceSettings?.disabledRules.contains(rule) == true { return false }
+            if rule == .spelling { return spellingOn }
+            return WritingPartnerDefaults.isRuleEnabled(rule, defaults) && stats.isActive(rule)
+        }
+        let spellingCorrection: (String, NSRange, String) -> String? = { [weak self, weak host] word, range, text in
+            if self?.sessionMemory.isKnownWord(word) == true { return nil }
+            return host?.partnerSpellingCorrection(forWordRange: range, in: text)
+        }
+        let misspellings: (String, NSRange) -> [(range: NSRange, guesses: [String])] = { [weak self, weak host] text, range in
+            let ns = text as NSString
+            return (host?.partnerMisspellings(in: text, range: range) ?? []).filter {
+                self?.sessionMemory.isKnownWord(ns.substring(with: $0.range)) != true
+            }
+        }
+        let selection = host.partnerRawSelection
+        let taken = occupied + marks.map(\.range)
+        let edits = PunctuateVoice.reviewEdits(
+            text: text, range: paragraphRange, document: host.partnerDocument(for: text), flavor: flavor,
+            caret: selection.length == 0 ? selection.location : nil, isActive: isActive,
+            spellingCorrection: spellingCorrection, misspellings: misspellings
+        ).filter { edit in
+            taken.allSatisfy { NSIntersectionRange($0, edit.range).length == 0 && !NSEqualRanges($0, edit.range) }
+        }
+        if !edits.isEmpty { addMarks(edits, in: host) }
     }
 
     @MainActor

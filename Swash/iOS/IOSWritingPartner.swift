@@ -148,6 +148,22 @@ final class IOSWritingPartnerHost: WritingPartnerHost {
         return guess
     }
 
+    func partnerMisspellings(in text: String, range: NSRange) -> [(range: NSRange, guesses: [String])] {
+        let ns = text as NSString
+        let language = Self.checkerLanguage
+        let end = min(NSMaxRange(range), ns.length)
+        var found: [(range: NSRange, guesses: [String])] = []
+        var start = range.location
+        while start < end {
+            let missed = checker.rangeOfMisspelledWord(in: text, range: NSRange(location: start, length: end - start),
+                                                       startingAt: start, wrap: false, language: language)
+            guard missed.location != NSNotFound, missed.length > 0 else { break }
+            found.append((missed, checker.guesses(forWordRange: missed, in: text, language: language) ?? []))
+            start = NSMaxRange(missed)
+        }
+        return found
+    }
+
     func partnerIgnoreSpelling(_ words: [String]) {
         for word in words { checker.ignoreWord(word) }
     }

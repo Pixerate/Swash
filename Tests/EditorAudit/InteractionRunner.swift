@@ -894,6 +894,43 @@ struct InteractionRunner {
                  defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
                  defaults.set(false, forKey: WritingPartnerDefaults.spelling)
              }
+             // Turning Copyedit on offers fixes for what was typed while it was off, and marks words the
+             // spell checker doesn't know: nothing is changed until a mark is accepted
+             for styled in [true, false] {
+                 let mode = styled ? "styled" : "source"
+                 defaults.removeObject(forKey: WritingPartnerDefaults.stats)
+                 defaults.set(true, forKey: WritingPartnerDefaults.spelling)
+                 defaults.set(true, forKey: WritingPartnerDefaults.suggestions)
+                 defaults.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
+                 let typed = "i cant count the reasons i shoudl stay. they all just fasdfe a way.\n\n"
+                 let rv = TextBox(""); let tvReview = makeEditor(rv, styled: styled)
+                 typeEach(typed, into: tvReview)
+                 defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+                 pump(0.3); waitForPartner(tvReview)
+                 let coordReview = tvReview.delegate as! SwashTextView.Coordinator
+                 let marked = coordReview.writingPartner.marks.map { "\($0.original)→\($0.candidates.first ?? "")" }
+                 log("writing-partner-review-unchanged-\(mode)", "", rv.text, expect: typed)
+                 // Three of the paragraph's other issues, and the unknown word, which the cap never hides
+                 log("writing-partner-review-marks-\(mode)", "", "\(marked.contains("shoudl→should")) \(marked.contains { $0.hasPrefix("fasdfe→") }) \(marked.count)",
+                     expect: "true true 4")
+                 // Dismissing one lets the next of the paragraph's issues show
+                 if let first = coordReview.writingPartner.marks.first(where: { !$0.isMisspelling }) {
+                     coordReview.writingPartner.keep(markID: first.id, in: tvReview, coordinator: coordReview)
+                 }
+                 log("writing-partner-review-next-\(mode)", "", "\(coordReview.writingPartner.marks.count)", expect: "4")
+
+                 // With Copyedit on while typing, a word the spell checker doesn't know and can't correct
+                 // for sure is marked as soon as it's finished, and the system's own underlines are off
+                 // (#315): Swash's mark is the only sign, so it must be there
+                 let typedOn = TextBox(""); let tvOn = makeEditor(typedOn, styled: styled)
+                 typeEach("they all just fasdfe a way and qwzxv ", into: tvOn)
+                 let coordOn = tvOn.delegate as! SwashTextView.Coordinator
+                 let onMarks = coordOn.writingPartner.marks.map { "\($0.original):\($0.candidates.count > 0)" }
+                 log("writing-partner-unknown-word-marked-\(mode)", "", "\(onMarks) systemSpelling=\(tvOn.isContinuousSpellCheckingEnabled)",
+                     expect: "[\"fasdfe:true\", \"qwzxv:false\"] systemSpelling=false")
+                 defaults.set(false, forKey: WritingPartnerDefaults.spelling)
+                 defaults.removeObject(forKey: WritingPartnerDefaults.suggestions)
+             }
              // Two undos in a row stop a rule. These cases repeat "dont" on purpose, so Doubled
              // words (#111) is off until the cleanup below.
              defaults.set(false, forKey: WritingPartnerDefaults.doubledWords)
@@ -1160,7 +1197,9 @@ struct InteractionRunner {
                  coord.writingPartner.triggerPauseCheckForTesting(in: tv, coordinator: coord)
                  waitForPartner(tv)
 
-                 // In Copyedit an unsure fix is marked (#128) rather than offered: count both
+                 // In Copyedit an unsure fix is marked (#128) rather than offered: count both. The text
+                 // wasn't typed with the partner on, so the paragraph's review also offers `don't`,
+                 // but not `colur`, which recurs (#98)
                  let offeredAfterPause = (coord.writingPartner.suggestions.map { "\($0.edit.original)->\($0.edit.replacement)" }
                      + coord.writingPartner.marks.map { "\($0.original)->\($0.candidates[0])" }).joined(separator: ",")
                  let vocabKnown = coord.writingPartner.sessionMemoryForTesting.isKnownWord("Uchiage")
@@ -1220,13 +1259,15 @@ struct InteractionRunner {
                  coord.writingPartner.setPauseDetectorForTesting(detector)
                  coord.writingPartner.triggerPauseCheckForTesting(in: tv, coordinator: coord)
                  waitForPartner(tv)
-                 // In Copyedit an unsure fix is marked (#128) rather than offered: count both
+                 // In Copyedit an unsure fix is marked (#128) rather than offered: count both. The text
+                 // wasn't typed with the partner on, so the paragraph's review also offers `don't`,
+                 // but not `colur`, which recurs (#98)
                  let offered = (coord.writingPartner.suggestions.map { "\($0.edit.original)->\($0.edit.replacement)" }
                      + coord.writingPartner.marks.map { "\($0.original)->\($0.candidates[0])" }).joined(separator: ",")
                  let caretAfterFix = tv.selectedRange().location - caretBefore
                  log("writing-partner-context-spelling", initial,
                      "text=\(box.text) offered=\(offered) caretMoved=\(caretAfterFix)",
-                     expect: "text=Send it from home so we dont loose the colur, and the colur. offered=loose->lose caretMoved=0")
+                     expect: "text=Send it from home so we dont loose the colur, and the colur. offered=dont->don't,loose->lose caretMoved=0")
                  tv.undoManager?.undo(); pump(0.3)
                  waitForPartner(tv)
                  log("writing-partner-context-spelling-undo", "⌘Z", box.text, expect: initial)

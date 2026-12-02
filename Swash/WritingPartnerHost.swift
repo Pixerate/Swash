@@ -42,6 +42,9 @@ protocol WritingPartnerHost: AnyObject {
     func partnerSpellingCorrection(forWordRange range: NSRange, in text: String) -> String?
     /// Tells the system spell checker to leave `words` alone in this document.
     func partnerIgnoreSpelling(_ words: [String])
+    /// The words in `range` of `text` the system spell checker doesn't know, each with its guesses,
+    /// most likely first (offered as marks when Copyedit reviews a paragraph).
+    func partnerMisspellings(in text: String, range: NSRange) -> [(range: NSRange, guesses: [String])]
     /// Speaks `text` to VoiceOver.
     func partnerAnnounce(_ text: String)
     /// Where the partner draws, made on first use.
@@ -54,6 +57,10 @@ protocol WritingPartnerHost: AnyObject {
     /// The message shown the first time someone undoes one of the partner's fixes: it names how to
     /// pause the partner on this platform.
     var partnerUndoReminderText: String { get }
+}
+
+extension WritingPartnerHost {
+    func partnerMisspellings(in text: String, range: NSRange) -> [(range: NSRange, guesses: [String])] { [] }
 }
 
 /// Where the partner draws: the sweep over checked words, suggestion and mark underlines, its

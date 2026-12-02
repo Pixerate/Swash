@@ -3187,7 +3187,13 @@ struct SwashTextView: NSViewRepresentable {
             storage.enumerateAttribute(.attachment, in: storageRegion, options: []) { value, _, _ in
                 (value as? TableTextAttachment)?.cell.hostingView?.removeFromSuperview()
             }
-            storage.replaceCharacters(in: storageRegion, with: raw.substring(with: NSRange(location: start, length: end - start)))
+            // Only when the region holds something else (an attachment to expand): replacing the same
+            // characters drops the system's spelling underlines in the whole block, and the spell
+            // checker only checks again around the caret
+            let source = raw.substring(with: NSRange(location: start, length: end - start))
+            if (storage.string as NSString).substring(with: storageRegion) != source {
+                storage.replaceCharacters(in: storageRegion, with: source)
+            }
             let region = NSRange(location: storageStart, length: end - start)
             storage.setAttributes([.font: parent.typography.bodyFont, .foregroundColor: NSColor.textColor], range: region)
             
