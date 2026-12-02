@@ -173,8 +173,13 @@ struct SwashApp: App {
             SettingsView()
         }
         
-        MenuBarExtra("Swash", systemImage: "square.and.pencil", isInserted: $showMenuBarExtra) {
+        // The Swash mark as a template image, so the menu bar tints it (#320); drawn by
+        // scripts/make_menubar_icon.swift.
+        MenuBarExtra(isInserted: $showMenuBarExtra) {
             SwashMenuBarMenu()
+        } label: {
+            Image("MenuBarIcon")
+                .accessibilityLabel("Swash")
         }
     }
 }

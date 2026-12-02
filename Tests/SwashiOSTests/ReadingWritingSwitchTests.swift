@@ -79,10 +79,10 @@ final class ReadingWritingSwitchTests: XCTestCase {
 
     /// Enters writing with a tap a third of the way down the view, then gives the document screen
     /// its writing options, as SwiftUI does on its next update.
-    private func tapToWrite(_ harness: EditorHarness, model: DocumentActivityModel) {
+    private func tapToWrite(_ harness: EditorHarness, model: DocumentActivityModel, atFraction fraction: CGFloat = 1.0 / 3) {
         let textView = harness.textView
         let visible = textView.bounds.inset(by: textView.adjustedContentInset)
-        textView.handleReadingTap(at: CGPoint(x: visible.midX, y: visible.minY + visible.height / 3))
+        textView.handleReadingTap(at: CGPoint(x: visible.midX, y: visible.minY + visible.height * fraction))
         harness.pump()
         harness.setWritingOptions(Self.options(model.activity))
         harness.pump(0.4)
@@ -132,6 +132,55 @@ final class ReadingWritingSwitchTests: XCTestCase {
         let caretMid = line.midY + textView.textContainerInset.top - textView.contentOffset.y - insets.top
         let visibleHeight = textView.bounds.height - insets.top - insets.bottom
         XCTAssertEqual(caretMid, visibleHeight / 2, accuracy: line.height, "typing after entering didn't centre the caret")
+    }
+
+    /// The keyboard coming up after the tap: SwiftUI shrinks the editor, so typewriter's
+    /// half-screen inset shrinks with it. The offset follows, so the text stays where it was read
+    /// (the 182 pt jump on a closed iPhone Duo).
+    private func shrinkLikeTheKeyboard(_ harness: EditorHarness, to height: CGFloat) {
+        harness.window.frame.size.height = height
+        harness.window.layoutIfNeeded()
+        harness.pump(0.4)
+    }
+
+    func testTheKeyboardShrinkingTheEditorAfterEnteringDoesNotMoveTheText() throws {
+        let (harness, model) = try readingInTheMiddle()
+        let textView = harness.textView
+        tapToWrite(harness, model: model)
+        XCTAssertTrue(model.isWriting)
+        let insetBefore = textView.textContainerInset.top
+        let before = visibleLines(in: textView)
+
+        shrinkLikeTheKeyboard(harness, to: 520)
+
+        XCTAssertLessThan(textView.textContainerInset.top, insetBefore - 100, "typewriter's inset didn't follow the height")
+        let after = visibleLines(in: textView)
+        var compared = 0
+        for (character, frame) in before where frame.maxY < textView.bounds.height {
+            guard let moved = after[character] else { continue }
+            XCTAssertEqual(moved.minY, frame.minY, accuracy: 0.5, "the line at character \(character) moved")
+            compared += 1
+        }
+        XCTAssertGreaterThan(compared, 5, "too few lines stayed on screen to compare")
+        XCTAssertTrue(harness.coordinator.isCaretCentringHeld, "the caret was centred as the keyboard came up")
+    }
+
+    func testTheKeyboardCoveringTheCaretScrollsJustEnoughToShowIt() throws {
+        let (harness, model) = try readingInTheMiddle()
+        let textView = harness.textView
+        tapToWrite(harness, model: model, atFraction: 0.75)
+        XCTAssertTrue(model.isWriting)
+        let caret = textView.selectedRange.location
+
+        shrinkLikeTheKeyboard(harness, to: 420)
+
+        let layoutManager = textView.layoutManager
+        let line = layoutManager.lineFragmentRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: caret), effectiveRange: nil)
+        let insets = textView.adjustedContentInset
+        let lineBottom = line.maxY + textView.textContainerInset.top - textView.contentOffset.y
+        let visibleBottom = textView.bounds.height - insets.bottom
+        XCTAssertLessThanOrEqual(lineBottom, visibleBottom + 0.5, "the caret's line is still covered")
+        XCTAssertGreaterThan(lineBottom, visibleBottom - line.height - 1, "the caret was scrolled further than needed to show it")
     }
 
     /// Typewriter off: the insets don't change, so there is nothing to make up for.

@@ -34,15 +34,14 @@ struct IOSWritingPartnerSettings: View {
     private var stats: WritingPartnerStats { voice == .chat ? chatStats : proseStats }
 
     private var learnedRules: [PunctuationRule] {
-        PunctuationRule.allCases.filter { $0 != .spelling && ($0 != .curlyQuotes || curlyQuotes) && voice.rules.contains($0) }
+        PunctuationRule.allCases.filter { $0 != .spelling && ($0 != .curlyQuotes || curlyQuotes) && voice.rules.contains($0) && stats.hasUsed($0) }
     }
 
     private var pauseTier: String {
-        if access.isSubscribed {
-            if let until = access.pausedUntil, until > .now { return "Paused until \(until.formatted(date: .omitted, time: .shortened))" }
-            return "Pixerate, or on this device when offline"
+        if access.isSubscribed, let until = access.pausedUntil, until > .now {
+            return "Paused until \(until.formatted(date: .omitted, time: .shortened))"
         }
-        return provider == .onDevice ? "On this device (Apple Intelligence)" : "Basic fixes only"
+        return WritingPartnerProvider.pauseSummary(isSubscribed: access.isSubscribed, provider: provider, device: "this device")
     }
 
     // The same five sections as the Mac's Settings › Writing (#229)
@@ -56,13 +55,15 @@ struct IOSWritingPartnerSettings: View {
                 .disabled(effectiveMode == .off)
                 Toggle("Announce suggestions with VoiceOver", isOn: $announceMarks)
                     .disabled(effectiveMode == .off || !suggestions)
-                LabeledContent("Voice", value: WritingPartnerVoice.summary(for: flavor))
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
                     if hasLapsedGhostwrite {
                         Text("Ghostwrite comes back with Swash Pro.")
                     }
                     Text(effectiveMode.isOn ? "\(effectiveMode.summary) Each fix is its own undo step. Writing Partner Edits in the Writing menu shows what it changed, to revert one edit or a whole layer." : "The writing partner is off. Turn it on from the Writing menu while writing.")
+                    if let voiceNote = WritingPartnerVoice.settingsNote(for: flavor) {
+                        Text(voiceNote)
+                    }
                 }
             }
 
@@ -75,9 +76,9 @@ struct IOSWritingPartnerSettings: View {
                 }
             } footer: {
                 if access.isSubscribed {
-                    Text("Sends the paragraph you just wrote to Pixerate when you pause: for corrections in Copyedit, and to rewrite it in Ghostwrite. Code, math and tables are never sent. Without a connection, the partner carries on with what this device can do.")
+                    Text(WritingPartnerPrivacy.footer("Sends the paragraph you just wrote to Pixerate when you pause: for corrections in Copyedit, and to rewrite it in Ghostwrite. Code, math and tables are never sent. Without a connection, the partner carries on with what this device can do."))
                 } else {
-                    Text("Copyedit works on this device without Swash Pro. Ghostwrite requires Swash Pro.")
+                    Text(WritingPartnerPrivacy.footer("Copyedit works on this device without Swash Pro. Ghostwrite requires Swash Pro.", link: "What the writing partner sends"))
                 }
             }
             .disabled(effectiveMode == .off)
@@ -90,6 +91,10 @@ struct IOSWritingPartnerSettings: View {
             .disabled(effectiveMode == .off)
 
             Section {
+                if learnedRules.isEmpty {
+                    Text("Nothing yet. Rules appear here once the partner has used them.")
+                        .foregroundStyle(.secondary)
+                }
                 ForEach(learnedRules, id: \.self) { rule in
                     LabeledContent {
                         if !WritingPartnerDefaults.isRuleEnabled(rule) {
@@ -117,11 +122,6 @@ struct IOSWritingPartnerSettings: View {
                 Text("Spelling, grammar and formatting are all on. Undoing or reverting a fix makes it less likely; two in a row stop it.")
             }
             .disabled(effectiveMode == .off)
-
-            Section {
-                Link("What the writing partner sends",
-                     destination: URL(string: "https://github.com/Pixerate/Swash/blob/main/docs/writing-partner-privacy.md")!)
-            }
         }
         .navigationTitle("Writing Partner")
         .navigationBarTitleDisplayMode(.inline)

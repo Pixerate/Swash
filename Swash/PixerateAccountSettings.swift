@@ -235,7 +235,8 @@ struct PixerateAccountSections: View {
             Label("None of your writing is sent unless you have Swash Pro and the writing partner is on.", systemImage: "lock")
             Label("Swash sends only the paragraph you're writing and a little context around it, never the whole document, and never code blocks, math or tables.", systemImage: "text.alignleft")
             Label("Pixerate doesn't keep your text. It learns only which suggestions you kept or undid.", systemImage: "hand.raised")
-            Label("The writing partner is part of Swash Pro. Everything else in Swash is free.", systemImage: "sparkles")
+            Label("Copyedit's fixes while you type, and its suggestions from Apple Intelligence, stay on this device and are free. Ghostwrite and suggestions from Pixerate are part of Swash Pro.", systemImage: "sparkles")
+            Link("What the writing partner sends", destination: WritingPartnerPrivacy.url)
         } header: {
             Text("Privacy")
         }

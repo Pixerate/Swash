@@ -160,6 +160,12 @@ struct DocumentMenuCommands: Commands {
     @FocusedValue(\.pixieVisibility) private var showPixie
     @FocusedValue(\.partnerPaused) private var partnerPaused
     @FocusedValue(\.partnerMenuState) private var partnerMenuState
+    #if os(macOS)
+    @FocusedValue(\.folderActions) private var folderActions
+    private var hasFolderActions: Bool { folderActions != nil }
+    #else
+    private var hasFolderActions: Bool { false }
+    #endif
     @AppStorage("statusStatistic") private var statistic: StatusStatistic = .words
     @FocusedValue(\.isDocumentWriting) private var isDocumentWriting
     @AppStorage(WritingPartnerDefaults.mode) private var storedPartnerMode: WritingPartnerMode = .copyedit
@@ -269,18 +275,28 @@ struct DocumentMenuCommands: Commands {
             Divider()
             // NSTextView's find bar only answers menu items: without these, ⌘F does nothing (#271).
             Menu("Find") {
-                Button("Find…") { TextFinderCommand.send(.showFindInterface) }
-                    .keyboardShortcut("f", modifiers: .command)
-                Button("Find and Replace…") { TextFinderCommand.send(.showReplaceInterface) }
-                    .keyboardShortcut("f", modifiers: [.command, .option])
-                Button("Find Next") { TextFinderCommand.send(.nextMatch) }
-                    .keyboardShortcut("g", modifiers: .command)
-                Button("Find Previous") { TextFinderCommand.send(.previousMatch) }
-                    .keyboardShortcut("g", modifiers: [.command, .shift])
-                // No ⌘E: it is Format › Inline Code (shared format manifest).
-                Button("Use Selection for Find") { TextFinderCommand.send(.setSearchString) }
+                Group {
+                    Button("Find…") { TextFinderCommand.send(.showFindInterface) }
+                        .keyboardShortcut("f", modifiers: .command)
+                    Button("Find and Replace…") { TextFinderCommand.send(.showReplaceInterface) }
+                        .keyboardShortcut("f", modifiers: [.command, .option])
+                    Button("Find Next") { TextFinderCommand.send(.nextMatch) }
+                        .keyboardShortcut("g", modifiers: .command)
+                    Button("Find Previous") { TextFinderCommand.send(.previousMatch) }
+                        .keyboardShortcut("g", modifiers: [.command, .shift])
+                    // No ⌘E: it is Format › Inline Code (shared format manifest).
+                    Button("Use Selection for Find") { TextFinderCommand.send(.setSearchString) }
+                }
+                .disabled(handler == nil)
+                #if os(macOS)
+                // In a folder window: the sidebar's Search, which had a toolbar button (#325)
+                Divider()
+                Button("Search in Folder…") { folderActions?.searchInFolder() }
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
+                    .disabled(folderActions == nil)
+                #endif
             }
-            .disabled(handler == nil)
+            .disabled(handler == nil && !hasFolderActions)
         }
         CommandGroup(before: .toolbar) {
             Button(showOutline?.wrappedValue == true ? "Hide Outline" : "Show Outline") { showOutline?.wrappedValue.toggle() }

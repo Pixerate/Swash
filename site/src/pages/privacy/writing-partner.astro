@@ -1,0 +1,91 @@
+---
+// What the writing partner sends (#322). Built from docs/writing-partner-privacy.md so the doc in
+// the repo stays the single source; the app's Settings link here.
+import Base from '../../layouts/Base.astro';
+import { Content } from '../../../../docs/writing-partner-privacy.md';
+
+export const prerender = true;
+
+const title = 'What the writing partner sends · Swash';
+const description =
+  'What Swash’s writing partner sends, when, and what is kept: fixes while you type stay on your device, and only Swash Pro sends a paragraph to Pixerate when you pause.';
+---
+
+<Base title={title} description={description}>
+  <main class="mx-auto max-w-3xl px-5 py-14 sm:px-8">
+    <p class="mb-8 text-sm"><a class="text-muted underline decoration-line underline-offset-4 hover:text-ink" href="/">← Swash</a></p>
+    <article class="privacy-doc">
+      <Content />
+    </article>
+  </main>
+  <footer class="border-t border-line">
+    <div class="mx-auto flex max-w-3xl flex-col gap-3 px-5 py-8 text-xs text-muted sm:flex-row sm:px-8">
+      <p>© {new Date().getFullYear()} Pixerate Limited. All rights reserved.</p>
+      <div class="flex items-center gap-4 sm:ml-auto">
+        <a class="underline decoration-line underline-offset-4 hover:text-ink" href="https://pixerate.com/privacy">Privacy</a>
+        <a class="underline decoration-line underline-offset-4 hover:text-ink" href="https://pixerate.com/terms">Terms</a>
+      </div>
+    </div>
+  </footer>
+</Base>
+
+<style>
+  .privacy-doc :global(h1) {
+    font-size: 2.25rem;
+    line-height: 1.15;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    margin-bottom: 1.5rem;
+  }
+  .privacy-doc :global(h2) {
+    font-size: 1.35rem;
+    font-weight: 650;
+    margin: 2.5rem 0 0.75rem;
+  }
+  .privacy-doc :global(h3) {
+    font-size: 1.1rem;
+    font-weight: 600;
+    margin: 1.75rem 0 0.5rem;
+  }
+  .privacy-doc :global(p),
+  .privacy-doc :global(ul),
+  .privacy-doc :global(ol),
+  .privacy-doc :global(table) {
+    margin: 0 0 1rem;
+    line-height: 1.65;
+  }
+  .privacy-doc :global(ul) {
+    list-style: disc;
+    padding-left: 1.25rem;
+  }
+  .privacy-doc :global(ol) {
+    list-style: decimal;
+    padding-left: 1.25rem;
+  }
+  .privacy-doc :global(li) {
+    margin: 0.3rem 0;
+  }
+  .privacy-doc :global(a) {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .privacy-doc :global(code) {
+    font-size: 0.9em;
+    padding: 0.1em 0.3em;
+    border-radius: 4px;
+    background: var(--line);
+  }
+  .privacy-doc :global(table) {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.95rem;
+  }
+  .privacy-doc :global(th),
+  .privacy-doc :global(td) {
+    text-align: left;
+    vertical-align: top;
+    padding: 0.5rem 0.6rem;
+    border-bottom: 1px solid var(--line);
+  }
+</style>
