@@ -74,8 +74,10 @@ enum DocumentOpener {
         }
     }
 
-    /// Writes a new note into Documents under a unique name and returns its URL.
-    static func createDocument(title: String? = nil, text: String) throws -> URL {
+    /// Writes a new note into Documents under a unique name and returns its URL. Unless
+    /// `opensForWriting` is false (a rescue copy that isn't opened), it's registered with
+    /// `DocumentCreation`, so it opens for writing with the keyboard up.
+    static func createDocument(title: String? = nil, text: String, opensForWriting: Bool = true) throws -> URL {
         let folder = try documentsFolder
         let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let resolvedTitle: String
@@ -87,10 +89,13 @@ enum DocumentOpener {
         let base = IOSDocumentFeaturesModel.fileName(resolvedTitle)
         let file = uniqueURL(in: folder, base: base)
         try text.write(to: file, atomically: true, encoding: .utf8)
+        // Opens for writing with the keyboard up, though it has text (READING_AND_WRITING_PLAN.md 1.3)
+        if opensForWriting { DocumentCreation.register(file) }
         return file
     }
 
-    /// Moves notes the share extension saved into Documents; returns the newest, if any.
+    /// Moves notes the share extension saved into Documents; returns the newest, if any, registered
+    /// with `DocumentCreation` so it opens for writing.
     @discardableResult
     static func importInbox() -> URL? {
         guard let inbox = inboxFolder, let folder = try? documentsFolder,
@@ -110,6 +115,8 @@ enum DocumentOpener {
             let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             if newest == nil || date > newest!.date { newest = (destination, date) }
         }
+        // The newest note is the one that opens: for writing, like any note Swash creates
+        if let newest { DocumentCreation.register(newest.url) }
         return newest?.url
     }
 

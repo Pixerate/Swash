@@ -57,11 +57,31 @@ final class DocumentActivityModel {
 
     var isWriting: Bool { activity == .writing }
 
-    /// Starts in writing unless told otherwise; the document screens pass `openingActivity(isNew:)`.
-    /// A document that can't be written starts, and stays, in reading.
-    init(canWrite: Bool = true, startingIn activity: DocumentActivity = .writing) {
+    /// Whether the editor should take the keyboard when it first appears: set for a document that
+    /// opens for writing because it's new (plan section 1.3), cleared once an editor has taken focus
+    /// (`openingFocusTaken()`). Restored and existing documents open in reading and never set it.
+    @ObservationIgnored private(set) var wantsOpeningFocus: Bool
+
+    /// Starts in writing unless told otherwise; the document screens use `opening(isNew:canWrite:)`.
+    /// A document that can't be written starts, and stays, in reading. `focusesOnOpen` asks the
+    /// editor to take focus when it appears, if the document starts in writing.
+    init(canWrite: Bool = true, startingIn activity: DocumentActivity = .writing, focusesOnOpen: Bool = false) {
         self.canWrite = canWrite
         self.activity = canWrite ? activity : .reading
+        self.wantsOpeningFocus = focusesOnOpen && canWrite && activity == .writing
+    }
+
+    /// The model a document screen opens a document with: a new document (`isNewDocument(text:fileURL:)`,
+    /// or one `DocumentCreation` registered) opens for writing with the editor focused; any other
+    /// opens for reading (`openingActivity(isNew:)`).
+    static func opening(isNew: Bool, canWrite: Bool = true) -> DocumentActivityModel {
+        DocumentActivityModel(canWrite: canWrite, startingIn: openingActivity(isNew: isNew), focusesOnOpen: isNew)
+    }
+
+    /// Called once an editor has become first responder for `wantsOpeningFocus`, so folding an iPhone
+    /// Duo or switching Source and Formatted doesn't take the keyboard again.
+    func openingFocusTaken() {
+        wantsOpeningFocus = false
     }
 
     /// Moves the document into writing. One way only: there is no `enterReading()`. Returns whether
@@ -89,8 +109,8 @@ final class DocumentActivityModel {
     }
 
     /// What a document opens in: reading for an existing document, writing for a new one (no file
-    /// yet, or no text), which has nothing to read. `DocumentCreation` (plan PR 7) will say more
-    /// precisely which documents were just created. Debug builds open every document for writing
+    /// yet, or no text), which has nothing to read, or one `DocumentCreation` says was just created.
+    /// Debug builds open every document for writing
     /// with the launch argument `-startInWriting YES` (or the user default `startInWriting`), to
     /// compare with how documents opened before reading.
     static func openingActivity(isNew: Bool) -> DocumentActivity {
@@ -122,13 +142,14 @@ final class DocumentActivityStore {
     private var key: URL?
     private var model: DocumentActivityModel?
 
-    /// `startingIn` is what a new model starts in; nil for `DocumentActivityModel.openingActivity(isNew:)`,
+    /// `startingIn` is what a new model starts in; nil for `DocumentActivityModel.opening(isNew:canWrite:)`,
     /// asked only when a model is made (`isNew` is an autoclosure, so it isn't worked out on every
-    /// view update).
+    /// view update, and a `DocumentCreation` claim in it is made once per file).
     func model(for key: URL?, canWrite: Bool, startingIn activity: DocumentActivity? = nil,
                isNew: @autoclosure () -> Bool = false) -> DocumentActivityModel {
         if let model, key == self.key, model.canWrite == canWrite { return model }
-        let model = DocumentActivityModel(canWrite: canWrite, startingIn: activity ?? DocumentActivityModel.openingActivity(isNew: isNew()))
+        let model = activity.map { DocumentActivityModel(canWrite: canWrite, startingIn: $0) }
+            ?? DocumentActivityModel.opening(isNew: isNew(), canWrite: canWrite)
         self.key = key
         self.model = model
         return model

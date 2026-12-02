@@ -146,6 +146,62 @@ func runTests() {
         check("No later window inherits the stale seed", leaked == 0, "leaked to \(leaked) window(s)")
     }
 
+    // Test 6: A seeded untitled document opens for writing, and its editor takes the keyboard with
+    // the caret at the end of the seeded text (READING_AND_WRITING_PLAN.md section 1.3)
+    do {
+        NewDocumentSeed.clearForTesting()
+        let (window, doc) = createMockWindowAndDocument()
+        NewDocumentSeed.registerForTesting(text: "# Quick note\n\nSeeded text", document: doc, window: window)
+        // `ContentView` claims the seed into the untitled document before its editor shows it
+        let seed = NewDocumentSeed.take(for: window) ?? ""
+        let isNew = DocumentCreation.claim(nil)
+            || DocumentActivityModel.isNewDocument(text: seed, fileURL: nil)
+        let model = DocumentActivityModel.opening(isNew: isNew)
+        check("Seeded untitled document opens for writing", model.activity == .writing)
+        check("Seeded untitled document wants the keyboard", model.wantsOpeningFocus)
+
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+        textView.string = seed
+        textView.isEditable = model.isWriting
+        window.contentView = textView
+        check("Editor takes focus", textView.takeFocusAsNewDocument())
+        model.openingFocusTaken()
+        check("Editor is first responder", window.firstResponder === textView)
+        let end = (seed as NSString).length
+        check("Caret is at the end of the seeded text", textView.selectedRange() == NSRange(location: end, length: 0),
+              "selection: \(textView.selectedRange())")
+        check("Focus is taken once", !model.wantsOpeningFocus)
+    }
+
+    // Test 7: An existing document with text opens for reading and doesn't take the keyboard; an
+    // empty one opens for writing and does
+    do {
+        let file = URL(fileURLWithPath: "/tmp/Existing.md")
+        let existing = DocumentActivityModel.opening(isNew: DocumentActivityModel.isNewDocument(text: "# Notes", fileURL: file))
+        check("Existing document opens for reading", existing.activity == .reading)
+        check("Existing document doesn't want the keyboard", !existing.wantsOpeningFocus)
+        let empty = DocumentActivityModel.opening(isNew: DocumentActivityModel.isNewDocument(text: "\n", fileURL: file))
+        check("Empty existing document opens for writing", empty.activity == .writing)
+        check("Empty existing document wants the keyboard", empty.wantsOpeningFocus)
+        let locked = DocumentActivityModel.opening(isNew: true, canWrite: false)
+        check("Read-only new document stays in reading without focus", locked.activity == .reading && !locked.wantsOpeningFocus)
+
+        let reading = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+        reading.isEditable = false
+        let (window, _) = createMockWindowAndDocument()
+        window.contentView = reading
+        check("A read-only editor doesn't take focus as a new document", !reading.takeFocusAsNewDocument())
+    }
+
+    // Test 8: A folder window's new file is claimed once by its `documentID`, and opens for writing
+    do {
+        DocumentCreation.clearForTesting()
+        let file = URL(fileURLWithPath: "/tmp/Folder/Untitled.md")
+        DocumentCreation.register(file)
+        check("Created file is claimed", DocumentCreation.claim(URL(fileURLWithPath: "/tmp/Folder/./Untitled.md")))
+        check("Created file is claimed once", !DocumentCreation.claim(file))
+    }
+
     print("=== Finished NewDocumentSeed Tests ===")
 }
 

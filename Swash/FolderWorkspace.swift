@@ -191,7 +191,8 @@ final class FolderWorkspace: ObservableObject {
 
     // MARK: File operations
 
-    /// Creates an empty Markdown file in `folder` (the workspace folder by default) and selects it.
+    /// Creates an empty Markdown file in `folder` (the workspace folder by default) and selects it,
+    /// registered with `DocumentCreation` so it opens for writing.
     @MainActor
     @discardableResult
     func createFile(in folder: URL? = nil) -> URL? {
@@ -209,6 +210,8 @@ final class FolderWorkspace: ObservableObject {
             errorMessage = "A new file couldn’t be created. \(error.localizedDescription)"
             return nil
         }
+        // Opens for writing with the editor focused (READING_AND_WRITING_PLAN.md section 1.3)
+        DocumentCreation.register(url)
         select(url)
         reloadFiles()
         return url
