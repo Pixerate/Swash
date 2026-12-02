@@ -292,13 +292,23 @@ enum SwashProBenefits {
         "Formats Markdown lists, quotes and headings as you write"
     ]
 
-    /// Copyedit doesn't need Swash Pro where Apple Intelligence is on.
-    static var copyeditFooter: String {
+    /// Copyedit doesn't need Swash Pro where Apple Intelligence can run; nil where it never can.
+    static func copyeditFooter(_ blocker: OnDeviceBlocker?) -> String? {
         #if os(macOS)
-        "Copyedit is also free on Macs with Apple Intelligence turned on in System Settings."
+        let devices = "Macs", settings = "System Settings", system = "macOS 26"
         #else
-        "Copyedit is also free on devices with Apple Intelligence turned on in Settings."
+        let devices = "devices", settings = "Settings", system = "iOS 26"
         #endif
+        switch blocker {
+        case .needsNewerOS:
+            return "Copyedit is also free with Apple Intelligence on \(system) or later."
+        case .unsupportedDevice:
+            return nil
+        case .preparing:
+            return "Copyedit will also be free here once Apple Intelligence finishes getting ready."
+        case .turnedOff, nil:
+            return "Copyedit is also free on \(devices) with Apple Intelligence turned on in \(settings)."
+        }
     }
 
     static let ghostwrite = [
@@ -365,6 +375,8 @@ struct SwashProPaywallSheet: View {
     /// Whether Copyedit's on-device tier (Apple Intelligence) can run here, so the sheet says what
     /// Swash Pro adds beyond it.
     var hasAppleIntelligence: Bool = WritingBandleaderFactory.isOnDeviceAvailable()
+    /// Why Apple Intelligence can't run here, for the Copyedit section's footer.
+    var onDeviceBlocker: OnDeviceBlocker? = WritingBandleaderFactory.onDeviceBlocker()
 
     private func close() {
         if let onDismiss {
@@ -388,9 +400,11 @@ struct SwashProPaywallSheet: View {
                     } header: {
                         Text("Copyedit")
                     } footer: {
-                        Text(SwashProBenefits.copyeditFooter)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let footer = SwashProBenefits.copyeditFooter(onDeviceBlocker) {
+                            Text(footer)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
                 }
 
@@ -684,4 +698,9 @@ private struct AccountSectionsPreview: View {
 
 #Preview("Swash Pro sheet, without Apple Intelligence") {
     SwashProPaywallSheet(access: .preview(distribution: .appStore), hasAppleIntelligence: false)
+}
+
+#Preview("Swash Pro sheet, system too old for Apple Intelligence") {
+    SwashProPaywallSheet(access: .preview(distribution: .appStore), hasAppleIntelligence: false,
+                         onDeviceBlocker: .needsNewerOS)
 }

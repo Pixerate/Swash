@@ -277,10 +277,18 @@ final class OnDeviceBandleaderAvailability: Sendable {
 
     /// Turned on, but the model is still downloading or preparing.
     static var isPreparing: Bool {
-        if #available(macOS 26.0, iOS 26.0, *) {
-            return SystemLanguageModel.default.availability == .unavailable(.modelNotReady)
+        blocker == .preparing
+    }
+
+    /// Why it can't answer, or nil when it can.
+    static var blocker: OnDeviceBlocker? {
+        guard #available(macOS 26.0, iOS 26.0, *) else { return .needsNewerOS }
+        switch SystemLanguageModel.default.availability {
+        case .available: return nil
+        case .unavailable(.deviceNotEligible): return .unsupportedDevice
+        case .unavailable(.modelNotReady): return .preparing
+        case .unavailable: return .turnedOff
         }
-        return false
     }
 
     static var statusMessage: String? {
@@ -580,6 +588,10 @@ nonisolated final class OnDeviceBandleaderAvailability: Sendable {
         false
     }
 
+    static var blocker: OnDeviceBlocker? {
+        .needsNewerOS
+    }
+
     static var statusMessage: String? {
         "Requires macOS 26 or later with Apple Intelligence."
     }
@@ -616,6 +628,12 @@ extension WritingBandleaderFactory {
             }
         }
         isCopyeditAvailable = { isPixerateAvailable() || isOnDeviceAvailable() }
+        onDeviceBlocker = {
+            MainActor.assumeIsolated {
+                _ = AppleIntelligenceMonitor.shared.isAvailable
+                return OnDeviceBandleaderAvailability.blocker
+            }
+        }
         AppleIntelligenceMonitor.shared.start()
     }
 }

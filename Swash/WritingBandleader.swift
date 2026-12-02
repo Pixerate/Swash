@@ -908,6 +908,9 @@ enum WritingBandleaderFactory {
     nonisolated(unsafe) static var isCopyeditAvailable: () -> Bool = { true }
     /// Posted on the main thread when Apple Intelligence becomes available or stops being available
     /// while the app runs, so open editors switch the partner on or off without a relaunch.
+    /// Why Apple Intelligence can't answer here, or nil when it can. Set by the app
+    /// (`installOnDeviceBandleader`).
+    nonisolated(unsafe) static var onDeviceBlocker: () -> OnDeviceBlocker? = { .turnedOff }
     nonisolated static let availabilityDidChange = Notification.Name("SwashWritingBandleaderAvailabilityDidChange")
     static var makeOnDeviceBandleader: () -> any WritingBandleader = {
         NoneWritingBandleader()
@@ -3489,3 +3492,14 @@ nonisolated extension ProperCapitals {
     }
 }
 
+/// Why the on-device tier (Apple Intelligence) can't answer, so messages can say what would help.
+nonisolated enum OnDeviceBlocker: Equatable, Sendable {
+    /// Apple Intelligence is off in Settings.
+    case turnedOff
+    /// It's on, and the model is still downloading or preparing.
+    case preparing
+    /// This device can't run it.
+    case unsupportedDevice
+    /// The system is older than macOS 26 / iOS 26, which Swash's on-device tier needs.
+    case needsNewerOS
+}

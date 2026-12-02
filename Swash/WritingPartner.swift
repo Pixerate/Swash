@@ -78,13 +78,28 @@ nonisolated enum WritingPartnerMode: String, CaseIterable, Identifiable, Sendabl
         return self == .ghostwrite && !isSubscribed ? .copyedit : self
     }
 
-    /// Why Copyedit can't be chosen here: neither Swash Pro nor Apple Intelligence.
+    /// Why Copyedit can't be chosen here: neither Swash Pro nor Apple Intelligence, and what would
+    /// change that.
     static var copyeditUnavailableReason: String {
+        copyeditUnavailableReason(WritingBandleaderFactory.onDeviceBlocker())
+    }
+
+    static func copyeditUnavailableReason(_ blocker: OnDeviceBlocker?) -> String {
         #if os(macOS)
-        "Copyedit needs Apple Intelligence or Swash Pro. Turn on Apple Intelligence in System Settings, or get Swash Pro."
+        let device = "this Mac", settings = "System Settings", system = "macOS 26"
         #else
-        "Copyedit needs Apple Intelligence or Swash Pro. Turn on Apple Intelligence in Settings, or get Swash Pro."
+        let device = "this device", settings = "Settings", system = "iOS 26"
         #endif
+        switch blocker {
+        case .needsNewerOS:
+            return "Copyedit needs Swash Pro, or Apple Intelligence on \(system) or later. Update \(device), or get Swash Pro."
+        case .unsupportedDevice:
+            return "Copyedit needs Swash Pro on \(device), which can't run Apple Intelligence."
+        case .preparing:
+            return "Apple Intelligence is still getting ready. Copyedit starts once it's ready, or right away with Swash Pro."
+        case .turnedOff, nil:
+            return "Copyedit needs Apple Intelligence or Swash Pro. Turn on Apple Intelligence in \(settings), or get Swash Pro."
+        }
     }
 
     /// True when the person chose Ghostwrite, but Swash Pro is not currently active (#268).

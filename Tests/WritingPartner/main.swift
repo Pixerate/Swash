@@ -2807,5 +2807,17 @@ do {
     WritingBandleaderFactory.isCopyeditAvailable = savedCopyedit
 }
 
+// Why Copyedit is unavailable says what would help: a newer system isn't fixed in Settings
+do {
+    let reasons = [OnDeviceBlocker.turnedOff, .preparing, .unsupportedDevice, .needsNewerOS]
+        .map(WritingPartnerMode.copyeditUnavailableReason)
+    check(Set(reasons).count == 4, "Each reason Apple Intelligence can't run has its own message")
+    check(reasons[0].contains("Turn on Apple Intelligence"), "Turned off: says to turn it on")
+    check(reasons[3].contains("26") && !reasons[3].contains("Turn on"), "Older system: names the version, not the setting")
+    check(!reasons[2].contains("Turn on"), "Unsupported device: doesn't suggest turning it on")
+    check(WritingPartnerMode.copyeditUnavailableReason == WritingPartnerMode.copyeditUnavailableReason(.turnedOff),
+          "Without the app's install, the reason defaults to turned off")
+}
+
 print("\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
