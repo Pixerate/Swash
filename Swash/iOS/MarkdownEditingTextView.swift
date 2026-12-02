@@ -246,7 +246,24 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
 
 /// A TextKit 1 UITextView (the same text system as the macOS editor) with Markdown editing aids.
 /// Subclasses map selections and edits between the view's storage and the raw Markdown.
+/// Make one with `makeTextKit1()` or `init(frame:textContainer:)`, never
+/// `init(usingTextLayoutManager:)`, which skips this class's stored-property defaults (GOTCHAS #146).
 class MarkdownEditingTextView: UITextView {
+    /// A TextKit 1 text view built through a designated initialiser, so its stored properties get
+    /// their defaults. UIKit's `init(usingTextLayoutManager: false)` (`+textViewUsingTextLayoutManager:`)
+    /// makes the view without calling an initialiser this class overrides, so every default here was
+    /// left zeroed: `panelAtResign` read as `.insert(target: 0)`, and the Source editor brought up
+    /// the Insert panel the first time it took the keyboard (GOTCHAS #146).
+    static func makeTextKit1() -> MarkdownEditingTextView {
+        let storage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        storage.addLayoutManager(layoutManager)
+        let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = true
+        layoutManager.addTextContainer(container)
+        return MarkdownEditingTextView(frame: .zero, textContainer: container)
+    }
+
     fileprivate(set) weak var controller: IOSEditorController?
     private var formattingBarEnabled: Bool?
     /// Set while a Markdown edit replaces text, so the delegate doesn't intercept the replacement.
