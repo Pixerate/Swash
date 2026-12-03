@@ -311,7 +311,7 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
     /// the old host can take it away after the new one is built. The moment starts when the text
     /// view first has a window, not when this is called: SwiftUI puts a new or reused editor into
     /// the window some time after making it, and on a busy device or CI runner that alone can take
-    /// longer than the moment, which left the editor without the keyboard (GOTCHAS #152). It waits
+    /// longer than the moment, which left the editor without the keyboard (GOTCHAS #153). It waits
     /// for a window for up to `windowWait`, and makes at least `minimumTries` tries once in one, so
     /// a stalled main thread can't use the moment up in a single try. `while` stops it early (the
     /// controller moved on to another editor).
