@@ -108,7 +108,12 @@ final class IOSEditorController {
         if isNewEditor, let handoff {
             textView.setMarkdownSelection(handoff.selection)
             if handoff.hadFocus && isWriting {
-                EditorViewRetainer<MarkdownEditingTextView>.restoreFocus(of: textView)
+                // Only while this is still the controller's editor: a quick switch back mustn't
+                // give the keyboard to the editor that was left
+                EditorViewRetainer<MarkdownEditingTextView>.restoreFocus(of: textView) { [weak self, weak textView] in
+                    guard let self, let textView else { return false }
+                    return self.textView === textView && self.isWriting
+                }
             }
         }
         if activity?.wantsOpeningFocus == true {
@@ -299,17 +304,53 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
             || dismantledWhileFocused.map { Date().timeIntervalSince($0) < 1 } ?? false
         dismantledWhileFocused = nil
         guard hadFocus else { return }
-        Self.restoreFocus(of: textView, until: Date().addingTimeInterval(1))
+        Self.restoreFocus(of: textView)
     }
 
-    /// Keeps giving the keyboard back for a moment: the old host can take it away after the new
-    /// one is built, and the text view may not be in the new window yet on the first try (a slow
-    /// device or CI runner).
-    static func restoreFocus(of textView: TextView, until deadline: Date = Date().addingTimeInterval(1)) {
+    /// Keeps giving the keyboard back for a moment (`duration`) once the text view is in a window:
+    /// the old host can take it away after the new one is built. The moment starts when the text
+    /// view first has a window, not when this is called: SwiftUI puts a new or reused editor into
+    /// the window some time after making it, and on a busy device or CI runner that alone can take
+    /// longer than the moment, which left the editor without the keyboard (GOTCHAS #153). It waits
+    /// for a window for up to `windowWait`, and makes at least `minimumTries` tries once in one, so
+    /// a stalled main thread can't use the moment up in a single try. `while` stops it early (the
+    /// controller moved on to another editor).
+    static func restoreFocus(
+        of textView: TextView,
+        duration: TimeInterval = 1,
+        windowWait: TimeInterval = 10,
+        minimumTries: Int = 10,
+        while stillWanted: @escaping @MainActor () -> Bool = { true }
+    ) {
+        scheduleRestore(of: textView, duration: duration, minimumTries: minimumTries,
+                        giveUpWithoutWindow: Date().addingTimeInterval(windowWait),
+                        inWindowUntil: nil, tries: 0, stillWanted: stillWanted)
+    }
+
+    private static func scheduleRestore(
+        of textView: TextView, duration: TimeInterval, minimumTries: Int,
+        giveUpWithoutWindow: Date, inWindowUntil: Date?, tries: Int,
+        stillWanted: @escaping @MainActor () -> Bool
+    ) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak textView] in
-            guard let textView else { return }
-            if textView.window != nil, !textView.isFirstResponder { textView.restoreFocusAfterMove() }
-            if Date() < deadline { restoreFocus(of: textView, until: deadline) }
+            guard let textView, stillWanted() else { return }
+            var deadline = inWindowUntil
+            var tries = tries
+            if textView.window != nil {
+                let until = deadline ?? Date().addingTimeInterval(duration)
+                deadline = until
+                tries += 1
+                if !textView.isFirstResponder { textView.restoreFocusAfterMove() }
+                guard Date() < until || tries < minimumTries else { return }
+            } else if let until = deadline {
+                // Out of its window again after being in one (taken down meanwhile)
+                guard Date() < until else { return }
+            } else {
+                guard Date() < giveUpWithoutWindow else { return }
+            }
+            scheduleRestore(of: textView, duration: duration, minimumTries: minimumTries,
+                            giveUpWithoutWindow: giveUpWithoutWindow, inWindowUntil: deadline,
+                            tries: tries, stillWanted: stillWanted)
         }
     }
 
