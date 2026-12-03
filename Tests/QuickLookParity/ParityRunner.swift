@@ -1,0 +1,486 @@
+import Foundation
+import SwiftUI
+import AppKit
+import PixerateMarkdown
+
+// Quick Look parity (reading and writing plan, PR 10). Renders each fixture through the Quick Look
+// extension's own path (`PreviewViewController.preparePreviewOfFile`) and through the read-only
+// editor (reading), then compares each block's metrics: font, size, weight, style, line height,
+// spacing above the block, and text colour. Not pixels: line breaks and anti-aliasing differ
+// between SwiftUI and TextKit (GOTCHAS #44).
+//
+// Today's differences are listed in expected-failures.txt; PR 11 moves Quick Look onto the
+// TextKit styler and burns them down. A difference that isn't listed fails the run, and so does a
+// listed one that now matches (take it off the list).
+//
+// Usage: ParityRunner <fixtures dir> <expected-failures.txt> <out dir> [--update-expected]
+
+// MARK: - Measuring
+
+/// One block's metrics as a renderer shows it. Lengths are in points; `top`/`bottom` are the
+/// block's line boxes (without the spacing after its lines), measured downwards.
+struct Measured {
+    var text: String
+    var design: String
+    var size: CGFloat
+    var weight: String
+    var italic: Bool
+    var lineHeight: CGFloat
+    var lines: Int
+    var top: CGFloat
+    var bottom: CGFloat
+    var color: NSColor
+}
+
+/// A text block in the document, in reading order (the unit both renderers are compared by).
+struct Block {
+    let id: String
+    let node: MarkdownNode
+}
+
+enum Metric: String, CaseIterable {
+    case present, font, size, weight, style, lineHeight = "line-height", spacing, color
+}
+
+func pump(_ seconds: Double = 0.15) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+
+func normalized(_ text: String) -> String {
+    text.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
+}
+
+func design(of font: NSFont) -> String {
+    let traits = font.fontDescriptor.symbolicTraits
+    if traits.contains(.monoSpace) || font.isFixedPitch { return "mono" }
+    let name = (font.familyName ?? font.fontName).lowercased()
+    if name.contains("new york") || font.fontName.lowercased().contains("newyork") || name.contains("serif") { return "serif" }
+    return "system"
+}
+
+func weight(of font: NSFont) -> String {
+    let traits = font.fontDescriptor.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any]
+    let value = (traits?[.weight] as? NSNumber).map { CGFloat($0.doubleValue) }
+        ?? (font.fontDescriptor.symbolicTraits.contains(.bold) ? NSFont.Weight.bold.rawValue : 0)
+    switch value {
+    case ..<(-0.1): return "light"
+    case ..<0.1: return "regular"
+    case ..<0.27: return "medium"
+    case ..<0.35: return "semibold"
+    default: return "bold"
+    }
+}
+
+func isItalic(_ font: NSFont) -> Bool { font.fontDescriptor.symbolicTraits.contains(.italic) }
+
+/// The colour as drawn in `appearance`, in sRGB.
+func resolved(_ color: NSColor, in appearance: NSAppearance) -> NSColor {
+    var result = color
+    appearance.performAsCurrentDrawingAppearance {
+        result = color.usingColorSpace(.extendedSRGB) ?? color
+    }
+    return result
+}
+
+func describe(_ color: NSColor) -> String {
+    guard let c = color.usingColorSpace(.extendedSRGB) else { return "\(color)" }
+    func byte(_ v: CGFloat) -> String { String(format: "%02X", Int((min(1, max(0, v)) * 255).rounded())) }
+    return "#\(byte(c.redComponent))\(byte(c.greenComponent))\(byte(c.blueComponent))" + (c.alphaComponent < 0.999 ? String(format: "@%.2f", c.alphaComponent) : "")
+}
+
+func sameColor(_ a: NSColor, _ b: NSColor) -> Bool {
+    guard let a = a.usingColorSpace(.extendedSRGB), let b = b.usingColorSpace(.extendedSRGB) else { return false }
+    return abs(a.redComponent - b.redComponent) < 0.02 && abs(a.greenComponent - b.greenComponent) < 0.02
+        && abs(a.blueComponent - b.blueComponent) < 0.02 && abs(a.alphaComponent - b.alphaComponent) < 0.02
+}
+
+/// The document's text blocks: headings, paragraphs (in lists, quotes and alerts too) and code
+/// blocks. Tables, rich blocks (math, Mermaid, generated UI), HTML and footnotes aren't compared.
+func textBlocks(of document: MarkdownDocument, fixture: String) -> [Block] {
+    var blocks: [Block] = []
+    func visit(_ node: MarkdownNode, context: String) {
+        switch node.kind {
+        case .heading(let level, _):
+            blocks.append(Block(id: "\(fixture)#\(blocks.count + 1):h\(level)", node: node))
+        case .paragraph:
+            blocks.append(Block(id: "\(fixture)#\(blocks.count + 1):\(context)paragraph", node: node))
+        case .codeBlock(let fenced, let info):
+            let language = info.split(separator: " ").first.map(String.init)?.lowercased() ?? ""
+            guard language != "math", language != "mermaid", GenUIBlockParser.parse(info: info, source: node.literal) == nil else { return }
+            blocks.append(Block(id: "\(fixture)#\(blocks.count + 1):\(context)\(fenced ? "fenced-code" : "indented-code")", node: node))
+        case .blockQuote:
+            node.children.forEach { visit($0, context: context + "quote-") }
+        case .alert:
+            node.children.forEach { visit($0, context: context + "alert-") }
+        case .list:
+            node.children.forEach { visit($0, context: context.hasSuffix("list-") ? context : context + "list-") }
+        case .document, .listItem:
+            node.children.forEach { visit($0, context: context) }
+        default:
+            return
+        }
+    }
+    visit(document.root, context: "")
+    return blocks
+}
+
+// MARK: Quick Look
+
+/// A text element in the Quick Look view, with its frame in the window (measured downwards).
+struct QuickLookText {
+    let text: String
+    let attributes: [NSAttributedString.Key: Any]
+    let frame: CGRect
+    let lines: Int
+}
+
+func quickLookTexts(in root: NSView, windowHeight: CGFloat) -> [QuickLookText] {
+    var views: [NSView] = []
+    var seen = Set<ObjectIdentifier>()
+    func walk(_ view: NSView) {
+        guard seen.insert(ObjectIdentifier(view)).inserted else { return }
+        if view.accessibilityRole() == .staticText { views.append(view) }
+        for child in view.accessibilityChildren() ?? [] { if let child = child as? NSView { walk(child) } }
+        view.subviews.forEach(walk)
+    }
+    walk(root)
+    var texts: [QuickLookText] = []
+    for view in views {
+        let value = (view.accessibilityValue() as? String) ?? ""
+        let length = view.accessibilityNumberOfCharacters()
+        guard length > 0, let attributed = view.accessibilityAttributedString(for: NSRange(location: 0, length: length)) else { continue }
+        var lines = 0
+        var covered = 0
+        while covered < length, lines < 500 {
+            let range = view.accessibilityRange(forLine: lines)
+            if range.length == 0 { break }
+            covered = NSMaxRange(range)
+            lines += 1
+        }
+        let inWindow = view.convert(view.bounds, to: nil)
+        let frame = CGRect(x: inWindow.minX, y: windowHeight - inWindow.maxY, width: inWindow.width, height: inWindow.height)
+        // Attributes of the first visible character (lists and alerts put a marker first)
+        var attributes = attributed.attributes(at: 0, effectiveRange: nil)
+        if let index = attributed.string.firstIndex(where: { !$0.isWhitespace }) {
+            attributes = attributed.attributes(at: attributed.string.utf16.distance(from: attributed.string.startIndex, to: index), effectiveRange: nil)
+        }
+        texts.append(QuickLookText(text: value.isEmpty ? attributed.string : value, attributes: attributes, frame: frame, lines: max(1, lines)))
+    }
+    return texts.sorted { abs($0.frame.minY - $1.frame.minY) > 0.5 ? $0.frame.minY < $1.frame.minY : $0.frame.minX < $1.frame.minX }
+}
+
+func measure(_ text: QuickLookText, appearance: NSAppearance) -> Measured {
+    let font = text.attributes[.font] as? NSFont ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+    let lineSpacing = (text.attributes[.paragraphStyle] as? NSParagraphStyle)?.lineSpacing ?? 0
+    let color = text.attributes[.foregroundColor] as? NSColor ?? .labelColor
+    // SwiftUI puts `lineSpacing` between lines, not after the last one
+    let lineHeight = (text.frame.height + lineSpacing) / CGFloat(text.lines)
+    return Measured(text: text.text, design: design(of: font), size: font.pointSize, weight: weight(of: font), italic: isItalic(font),
+                    lineHeight: lineHeight, lines: text.lines, top: text.frame.minY, bottom: text.frame.maxY,
+                    color: resolved(color, in: appearance))
+}
+
+/// Renders `markdown` through the Quick Look extension's controller and returns its text elements.
+@MainActor
+func renderQuickLook(_ markdown: String, typography: EditorTypography, appearance: NSAppearance, width: CGFloat, height: CGFloat, keep: inout [AnyObject]) -> [QuickLookText] {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("swash-parity-\(UUID().uuidString).md")
+    try? markdown.write(to: url, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let controller = PreviewViewController()
+    controller.typography = typography
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled], backing: .buffered, defer: false)
+    window.appearance = appearance
+    window.contentViewController = controller
+    window.setContentSize(NSSize(width: width, height: height))
+    var finished = false
+    controller.preparePreviewOfFile(at: url) { error in
+        if let error { print("Quick Look failed: \(error)") }
+        finished = true
+    }
+    let deadline = Date().addingTimeInterval(10)
+    while !finished, Date() < deadline { pump(0.05) }
+    pump(0.5)
+    keep.append(controller); keep.append(window)
+    let texts = quickLookTexts(in: controller.view, windowHeight: window.contentView?.bounds.height ?? height)
+    return texts
+}
+
+// MARK: Reading (the read-only editor)
+
+final class TextBox { var text: String; init(_ text: String) { self.text = text } }
+
+func findTextView(in view: NSView) -> NSTextView? {
+    if let textView = view as? NSTextView { return textView }
+    for subview in view.subviews { if let found = findTextView(in: subview) { return found } }
+    return nil
+}
+
+func isHidden(_ attributes: [NSAttributedString.Key: Any]) -> Bool {
+    if let font = attributes[.font] as? NSFont, font.pointSize < 1 { return true }
+    if let color = attributes[.foregroundColor] as? NSColor, color == .clear { return true }
+    return false
+}
+
+/// Opens `markdown` in the editor for reading, as a document does (PR 3).
+@MainActor
+func renderReading(_ markdown: String, typography: EditorTypography, appearance: NSAppearance, width: CGFloat, height: CGFloat, keep: inout [AnyObject]) -> NSTextView? {
+    let box = TextBox(markdown)
+    let binding = Binding<String>(get: { box.text }, set: { box.text = $0 })
+    let controller = SwashEditorController()
+    let editor = SwashTextView(text: binding, selectedRange: .constant(nil), selectionRect: .constant(nil),
+                               isStyled: true, flavor: .github, controller: controller, typography: typography)
+    let host = NSHostingView(rootView: AnyView(editor.frame(width: width, height: height)))
+    host.frame = NSRect(x: 0, y: 0, width: width, height: height)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled], backing: .buffered, defer: false)
+    window.appearance = appearance
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    pump(0.25)
+    controller.activity = DocumentActivityModel(startingIn: .reading)
+    pump(0.25)
+    keep.append(controller); keep.append(window); keep.append(box)
+    guard let textView = findTextView(in: host) else { return nil }
+    if let container = textView.textContainer { textView.layoutManager?.ensureLayout(for: container) }
+    return textView
+}
+
+func measure(_ block: Block, in textView: NSTextView, appearance: NSAppearance) -> Measured? {
+    guard let storage = textView.textStorage, let layoutManager = textView.layoutManager else { return nil }
+    let string = storage.string as NSString
+    var range = NSIntersectionRange(block.node.range, NSRange(location: 0, length: storage.length))
+    // A code block's text is its literal: skip the fence lines
+    if case .codeBlock = block.node.kind, let firstLine = block.node.literal.components(separatedBy: "\n").first, !firstLine.isEmpty {
+        let found = string.range(of: firstLine, options: [], range: range)
+        if found.location != NSNotFound { range = NSRange(location: found.location, length: NSMaxRange(range) - found.location) }
+    }
+    var visible = ""
+    var first: Int?
+    var last: Int?
+    for index in range.location..<NSMaxRange(range) {
+        let attributes = storage.attributes(at: index, effectiveRange: nil)
+        guard !isHidden(attributes) else { continue }
+        let character = string.substring(with: NSRange(location: index, length: 1))
+        visible += character
+        if character.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
+        if first == nil { first = index }
+        last = index
+    }
+    guard let first, let last else { return nil }
+    let attributes = storage.attributes(at: first, effectiveRange: nil)
+    let font = attributes[.font] as? NSFont ?? textView.font ?? NSFont.systemFont(ofSize: 14)
+    let color = attributes[.foregroundColor] as? NSColor ?? textView.textColor ?? .textColor
+
+    // Line fragments: TextKit adds `paragraphSpacingBefore` above a paragraph's first line (except at
+    // the start of the text), `lineSpacing` under every line and `paragraphSpacing` under the last.
+    struct Line { var top: CGFloat; var natural: CGFloat }
+    var lines: [Line] = []
+    let glyphs = layoutManager.glyphRange(forCharacterRange: NSRange(location: first, length: last - first + 1), actualCharacterRange: nil)
+    layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { rect, _, _, lineGlyphs, _ in
+        let characters = layoutManager.characterRange(forGlyphRange: lineGlyphs, actualGlyphRange: nil)
+        let style = storage.attribute(.paragraphStyle, at: max(characters.location, first), effectiveRange: nil) as? NSParagraphStyle ?? .default
+        let paragraph = string.paragraphRange(for: NSRange(location: characters.location, length: 0))
+        let before = characters.location == paragraph.location && paragraph.location > 0 ? style.paragraphSpacingBefore : 0
+        let endsParagraph = NSMaxRange(characters) >= NSMaxRange(paragraph)
+        let after = endsParagraph ? style.paragraphSpacing : 0
+        lines.append(Line(top: rect.minY + before, natural: rect.height - before - after - style.lineSpacing))
+        if ProcessInfo.processInfo.environment["PARITY_DEBUG"] != nil { // prints each line fragment
+            print("  \(block.id) line \(characters) rect=\(rect) before=\(before) after=\(after) ls=\(style.lineSpacing) min=\(style.minimumLineHeight) text=\(string.substring(with: characters).debugDescription.prefix(30))")
+        }
+    }
+    guard let firstLine = lines.first, let lastLine = lines.last else { return nil }
+    let lineSpacing = (attributes[.paragraphStyle] as? NSParagraphStyle)?.lineSpacing ?? 0
+    let lineHeight = lines.count > 1 ? (lastLine.top - firstLine.top) / CGFloat(lines.count - 1) : firstLine.natural + lineSpacing
+    let origin = textView.textContainerOrigin.y
+    return Measured(text: visible, design: design(of: font), size: font.pointSize, weight: weight(of: font), italic: isItalic(font),
+                    lineHeight: lineHeight, lines: lines.count, top: origin + firstLine.top, bottom: origin + lastLine.top + lastLine.natural,
+                    color: resolved(color, in: appearance))
+}
+
+// MARK: - Comparing
+
+struct Variant {
+    let name: String
+    let typography: EditorTypography
+    let appearance: NSAppearance
+}
+
+struct Row {
+    let key: String
+    let quickLook: String
+    let reading: String
+    let passed: Bool
+}
+
+func format(_ value: CGFloat) -> String {
+    value == value.rounded() ? String(Int(value)) : String(format: "%.1f", value)
+}
+
+func compare(_ ql: Measured?, _ reading: Measured?, previous: (ql: Measured, reading: Measured)?, key: String) -> [Row] {
+    guard let reading else { return [] }
+    guard let ql else {
+        return [Row(key: "\(key) \(Metric.present.rawValue)", quickLook: "missing", reading: String(normalized(reading.text).prefix(40)), passed: false)]
+    }
+    var rows: [Row] = []
+    func add(_ metric: Metric, _ a: String, _ b: String, _ passed: Bool) {
+        rows.append(Row(key: "\(key) \(metric.rawValue)", quickLook: a, reading: b, passed: passed))
+    }
+    add(.font, ql.design, reading.design, ql.design == reading.design)
+    add(.size, format(ql.size), format(reading.size), abs(ql.size - reading.size) < 0.26)
+    add(.weight, ql.weight, reading.weight, ql.weight == reading.weight)
+    add(.style, ql.italic ? "italic" : "upright", reading.italic ? "italic" : "upright", ql.italic == reading.italic)
+    add(.lineHeight, format(ql.lineHeight), format(reading.lineHeight), abs(ql.lineHeight - reading.lineHeight) < 1.01)
+    if let previous {
+        let a = ql.top - previous.ql.bottom
+        let b = reading.top - previous.reading.bottom
+        add(.spacing, format(a), format(b), abs(a - b) < 1.01)
+    }
+    add(.color, describe(ql.color), describe(reading.color), sameColor(ql.color, reading.color))
+    return rows
+}
+
+// MARK: - App Group typography
+
+/// Settings › Appearance reaches Quick Look through the App Group: the app mirrors the keys, and
+/// the extension reads them back (falling back to the defaults).
+func checkSharedTypography() -> [String] {
+    var failures: [String] = []
+    let suffix = "\(ProcessInfo.processInfo.processIdentifier)"
+    let appName = "com.pixerate.Swash.parity-app-\(suffix)", groupName = "com.pixerate.Swash.parity-group-\(suffix)"
+    guard let app = UserDefaults(suiteName: appName), let group = UserDefaults(suiteName: groupName) else { return ["could not make test defaults"] }
+    defer { app.removePersistentDomain(forName: appName); group.removePersistentDomain(forName: groupName) }
+
+    if EditorTypography.read(from: group) != EditorTypography() { failures.append("empty group defaults should read as the defaults") }
+    app.set(TypographyFont.serif.rawValue, forKey: EditorTypography.Keys.font)
+    app.set(19.0, forKey: EditorTypography.Keys.textSize)
+    app.set(TypographyLineWidth.readable.rawValue, forKey: EditorTypography.Keys.lineWidth)
+    app.set(EditorTheme.ocean.rawValue, forKey: EditorTypography.Keys.theme)
+    if !SharedTypography.mirror(from: app, to: group) { failures.append("mirroring new settings reported no change") }
+    let expected = EditorTypography(font: .serif, textSize: 19, lineWidth: .readable, theme: .ocean)
+    if EditorTypography.read(from: group) != expected { failures.append("mirrored settings read back as \(EditorTypography.read(from: group))") }
+    if SharedTypography.mirror(from: app, to: group) { failures.append("mirroring unchanged settings rewrote them") }
+    app.removeObject(forKey: EditorTypography.Keys.theme)
+    app.set(99.0, forKey: EditorTypography.Keys.textSize)
+    SharedTypography.mirror(from: app, to: group)
+    let read = EditorTypography.read(from: group)
+    if read.theme != .system { failures.append("a setting reset in the app stayed in the group (\(read.theme))") }
+    if read.textSize != EditorTypography.maxTextSize { failures.append("an out-of-range size wasn't clamped (\(read.textSize))") }
+    group.set("no-such-font", forKey: EditorTypography.Keys.font)
+    if EditorTypography.read(from: group).font != .system { failures.append("an unknown font didn't fall back to System") }
+    // An unsigned process has no group, and Quick Look then shows the defaults
+    if SharedTypography.groupIdentifier == nil, SharedTypography.forQuickLook != EditorTypography() {
+        failures.append("without an App Group, Quick Look should use the defaults")
+    }
+    return failures
+}
+
+// MARK: - Main
+
+@main @MainActor
+struct ParityRunner {
+    static func main() {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.accessory)
+        let arguments = CommandLine.arguments
+        guard arguments.count >= 4 else {
+            print("usage: ParityRunner <fixtures dir> <expected-failures.txt> <out dir> [--update-expected]")
+            exit(2)
+        }
+        let fixturesURL = URL(fileURLWithPath: arguments[1])
+        let expectedURL = URL(fileURLWithPath: arguments[2])
+        let outURL = URL(fileURLWithPath: arguments[3])
+        let updateExpected = arguments.contains("--update-expected")
+        try? FileManager.default.createDirectory(at: outURL, withIntermediateDirectories: true)
+
+        let fixtures = ((try? FileManager.default.contentsOfDirectory(atPath: fixturesURL.path)) ?? []).filter { $0.hasSuffix(".md") }.sorted()
+        let light = NSAppearance(named: .aqua)!, dark = NSAppearance(named: .darkAqua)!
+        let variants = [
+            Variant(name: "default", typography: EditorTypography(), appearance: light),
+            Variant(name: "default-dark", typography: EditorTypography(), appearance: dark),
+            Variant(name: "serif-18-ocean", typography: EditorTypography(font: .serif, textSize: 18, lineWidth: .full, theme: .ocean), appearance: light),
+        ]
+        let width: CGFloat = 720, height: CGFloat = 1600
+        var keep: [AnyObject] = []
+        var rows: [Row] = []
+        var report = "# Quick Look parity\n\nEach text block rendered by Quick Look (`PreviewViewController`) and by reading (the read-only editor). Line height is the distance from one line to the next; spacing is the gap above a block, from the previous block's last line box to its first. ✗ marks a difference.\n"
+
+        for variant in variants {
+            NSApp.appearance = variant.appearance
+            report += "\n## \(variant.name)\n"
+            for fixture in fixtures {
+                guard let markdown = try? String(contentsOf: fixturesURL.appendingPathComponent(fixture), encoding: .utf8) else { continue }
+                let blocks = textBlocks(of: MarkdownPreviewView.parse(markdown, flavor: .github), fixture: fixture)
+                let qlTexts = renderQuickLook(markdown, typography: variant.typography, appearance: variant.appearance, width: width, height: height, keep: &keep)
+                guard let textView = renderReading(markdown, typography: variant.typography, appearance: variant.appearance, width: width, height: height, keep: &keep) else {
+                    rows.append(Row(key: "\(variant.name) \(fixture) editor", quickLook: "", reading: "no text view", passed: false))
+                    continue
+                }
+                report += "\n### \(fixture)\n\n| Block | Metric | Quick Look | Reading |\n|---|---|---|---|\n"
+                var cursor = 0
+                var previous: (ql: Measured, reading: Measured)?
+                for block in blocks {
+                    guard let reading = measure(block, in: textView, appearance: variant.appearance) else { continue }
+                    let wanted = normalized(reading.text)
+                    var match: Measured?
+                    if let index = qlTexts[cursor...].firstIndex(where: { text in
+                        let candidate = normalized(text.text)
+                        return candidate == wanted || (min(candidate.count, wanted.count) >= 12 && candidate.prefix(24) == wanted.prefix(24))
+                    }) {
+                        match = measure(qlTexts[index], appearance: variant.appearance)
+                        cursor = index + 1
+                    }
+                    let blockRows = compare(match, reading, previous: previous, key: "\(variant.name) \(block.id)")
+                    for row in blockRows {
+                        let metric = row.key.split(separator: " ").last.map(String.init) ?? ""
+                        report += "| \(block.id) | \(metric) | \(row.quickLook) | \(row.reading)\(row.passed ? "" : " ✗") |\n"
+                    }
+                    rows += blockRows
+                    previous = match.map { ($0, reading) }
+                }
+            }
+        }
+        NSApp.appearance = nil
+
+        let sharedFailures = checkSharedTypography()
+        report += "\n## App Group typography\n\n" + (sharedFailures.isEmpty ? "Mirroring and reading back pass.\n" : sharedFailures.map { "- \($0)\n" }.joined())
+
+        // Expected failures: "<variant> <fixture>#<n>:<kind> <metric>", one per line; # starts a comment
+        let expectedText = (try? String(contentsOf: expectedURL, encoding: .utf8)) ?? ""
+        var expected = Set<String>()
+        for line in expectedText.components(separatedBy: "\n") where !line.hasPrefix("#") {
+            // Block ids contain "#", so a comment starts a line or follows " # "
+            let entry = (line.components(separatedBy: " # ").first ?? line).trimmingCharacters(in: .whitespaces)
+            if !entry.isEmpty { expected.insert(entry) }
+        }
+        let failing = Set(rows.filter { !$0.passed }.map(\.key))
+        let unexpectedFailures = failing.subtracting(expected).sorted()
+        let unexpectedPasses = expected.subtracting(failing).sorted()
+
+        if updateExpected {
+            let header = expectedText.components(separatedBy: "\n").prefix { $0.hasPrefix("#") || $0.isEmpty }.joined(separator: "\n")
+            let body = failing.sorted().joined(separator: "\n")
+            try? (header.trimmingCharacters(in: .newlines) + "\n\n" + body + "\n").write(to: expectedURL, atomically: true, encoding: .utf8)
+            print("Wrote \(failing.count) expected failures to \(expectedURL.path)")
+        }
+
+        let compared = rows.count
+        let summary = "QUICK LOOK PARITY: \(compared) comparisons, \(compared - failing.count) match, \(failing.count) differ (\(failing.intersection(expected).count) expected)"
+        report += "\n## Summary\n\n\(summary)\n"
+        try? report.write(to: outURL.appendingPathComponent("report.md"), atomically: true, encoding: .utf8)
+        print(summary)
+        print("Report: \(outURL.appendingPathComponent("report.md").path)")
+        var ok = sharedFailures.isEmpty
+        if !sharedFailures.isEmpty { print("APP GROUP FAILURES:\n" + sharedFailures.joined(separator: "\n")) }
+        if !updateExpected {
+            if !unexpectedFailures.isEmpty {
+                ok = false
+                print("UNEXPECTED DIFFERENCES (fix them, or list them in expected-failures.txt):")
+                for key in unexpectedFailures { if let row = rows.first(where: { $0.key == key }) { print("  \(key): Quick Look \(row.quickLook), reading \(row.reading)") } }
+            }
+            if !unexpectedPasses.isEmpty {
+                ok = false
+                print("NOW MATCHING (take them off expected-failures.txt):")
+                unexpectedPasses.forEach { print("  \($0)") }
+            }
+        }
+        _ = keep
+        exit(ok ? 0 : 1)
+    }
+}
