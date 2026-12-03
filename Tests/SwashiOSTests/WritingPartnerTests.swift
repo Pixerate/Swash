@@ -265,6 +265,57 @@ final class WritingPartnerTests: XCTestCase {
         partner.setBandleaderForTesting(nil)
     }
 
+    // MARK: Unchanged Bandleader Answers (Pixerate/pixerate#858)
+
+    func testUnchangedAnswerKeepsThePoemsVoiceSettings() throws {
+        let initial = "roses are red\nviolets are blue"
+        let harness = try editor(initial)
+        let host = try XCTUnwrap(harness.coordinator.partnerHost)
+        let partner = harness.coordinator.writingPartner
+        final class Turns: @unchecked Sendable { var count = 0 }
+        let turns = Turns()
+        let stub = StubWritingBandleader(handler: { _ in
+            turns.count += 1
+            if turns.count == 1 {
+                return JazzTextLeadResponse(
+                    genre: .poem,
+                    palette: [JazzTextVoice(voice: .punctuate, strength: 0, disabledRules: ["sentence-case"])],
+                    why: "Verse"
+                )
+            }
+            // What the server answers when it skips its model call
+            return JazzTextLeadResponse(genre: .prose, palette: [], suggestions: [], why: "", unchanged: true)
+        })
+        let length = (initial as NSString).length
+        let detector = WritingPauseDetector(pauseDelay: 0)
+        partner.setBandleaderForTesting(stub)
+        partner.setPauseDetectorForTesting(detector)
+        defer { partner.setBandleaderForTesting(nil) }
+
+        detector.noteTyping(character: 0x20, paragraph: initial, range: NSRange(location: 0, length: length),
+                            caret: length, enterEndedSentence: true)
+        partner.triggerPauseCheckForTesting(in: host)
+        waitForPartner(harness)
+        let poem = try XCTUnwrap(partner.paragraphVoiceSettingsForTesting)
+        XCTAssertEqual(poem.genre, .poem)
+        XCTAssertTrue(poem.isPunctuateDisabled)
+
+        // The next pause in the same paragraph gets an unchanged answer
+        detector.noteTyping(character: 0x20, paragraph: initial + " ", range: NSRange(location: 0, length: length),
+                            caret: length, enterEndedSentence: true)
+        partner.triggerPauseCheckForTesting(in: host)
+        waitForPartner(harness)
+
+        XCTAssertEqual(turns.count, 2)
+        XCTAssertEqual(stub.requests.map(\.acceptsUnchanged), [true, true], "The pause tier says it understands unchanged answers")
+        let kept = try XCTUnwrap(partner.paragraphVoiceSettingsForTesting)
+        XCTAssertEqual(kept.genre, .poem, "An unchanged answer keeps the genre")
+        XCTAssertTrue(kept.isPunctuateDisabled, "An unchanged answer doesn't turn punctuation back on")
+        XCTAssertEqual(kept.disabledRules, poem.disabledRules)
+        XCTAssertFalse(partner.hasActiveSuggestion)
+        XCTAssertEqual(harness.text, initial)
+    }
+
     // MARK: Pause
 
     func testPausingTheDocumentStopsFixes() throws {
