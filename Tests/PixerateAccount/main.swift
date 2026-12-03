@@ -519,6 +519,47 @@ do {
     check(!FakeServer.seen.map(\.path).contains("/api/billing/apple/verify"), "Xcode test purchase does not hit /api/billing/apple/verify")
 }
 
+// Manage Account opens the website signed in through a one-time handoff link, never with the key
+// in the URL, and falls back to the plain page.
+do {
+    FakeServer.reset()
+    let base = FakeServer.reply
+    FakeServer.reply = { request in
+        request.url!.path == "/api/auth/handoff"
+            ? (200, [:], #"{"url":"https://pixerate.test/auth/handoff#code=abc","expiresAt":"x"}"#)
+            : base(request)
+    }
+    let access = makeAccess(token: "pix_live_signed_in", featureOn: false)
+    await access.account.restoreSession()
+    let url = await access.webPageURL(path: PixerateAccess.accountPagePath)
+    check(url.absoluteString == "https://pixerate.test/auth/handoff#code=abc", "signed in: Manage Account opens the handoff link (\(url))")
+    let asked = FakeServer.seen.last { $0.path == "/api/auth/handoff" }
+    check(asked?.method == "POST" && asked?.authorization == "Bearer pix_live_signed_in", "handoff is asked for with the app key")
+    let askedBody = (try? JSONSerialization.jsonObject(with: asked?.body ?? Data())) as? [String: Any]
+    check(askedBody?["returnTo"] as? String == "/settings/account", "handoff asks for the account page")
+    check(!url.absoluteString.contains("pix_live"), "the key never goes in the URL")
+
+    FakeServer.reply = { request in
+        request.url!.path == "/api/auth/handoff"
+            ? (200, [:], #"{"url":"https://evil.test/auth/handoff#code=abc"}"#)
+            : base(request)
+    }
+    let foreign = await access.webPageURL(path: PixerateAccess.deleteAccountPagePath)
+    check(foreign.absoluteString == "https://pixerate.test/settings/account/delete", "a link to another site is ignored for the plain page (\(foreign))")
+
+    FakeServer.reply = { request in
+        request.url!.path == "/api/auth/handoff" ? (403, [:], #"{"error":"no"}"#) : base(request)
+    }
+    let refused = await access.webPageURL(path: PixerateAccess.accountPagePath)
+    check(refused.absoluteString == "https://pixerate.test/settings/account", "a refusal opens the plain page")
+
+    FakeServer.reset()
+    let signedOut = makeAccess(token: nil, featureOn: false)
+    let plain = await signedOut.webPageURL(path: PixerateAccess.accountPagePath)
+    check(plain.absoluteString == "https://pixerate.test/settings/account", "signed out: the plain page")
+    check(!FakeServer.seen.contains { $0.path == "/api/auth/handoff" }, "signed out: no handoff is asked for")
+}
+
 // The live SKTestSession purchase runs in Tests/SwashiOSTests/PixerateStoreKitTests.swift: StoreKit
 // testing needs an app or test bundle, and in this bare runner it aborts on Xcode 27.
 
