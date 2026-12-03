@@ -203,7 +203,8 @@ struct IOSContentView: View {
             sceneActions.onSelectViewMode = { viewMode = $0 }
             sceneActions.onShowProPaywall = { features.showingProPaywall = true }
             editor.flavor = document.flavor
-            editor.prewarmWritingPartner()
+            // The partner's model warms as the document enters writing (`IOSEditorController.activity`),
+            // not as it opens to be read
             refreshConflicts()
         }
         .onChange(of: document.flavor) { _, flavor in
@@ -876,6 +877,16 @@ struct IOSDocumentChrome: Equatable {
 /// cell enters writing; scrolling, selecting and Find don't.
 #Preview("iOS Editor - Reading") {
     @Previewable @State var document = SwashSampleDocument.tablesAndMath
+    NavigationStack {
+        IOSContentView(document: $document, fileURL: nil, startingIn: .reading)
+    }
+}
+
+/// Reading shows no marks on the text: no spelling underlines, and no writing partner or its
+/// pause item (READING_AND_WRITING_PLAN.md, PR 9). Tap into the text: the system's underlines come
+/// back, and the partner introduces itself at the first keystroke, not before.
+#Preview("iOS Editor - Reading, Misspelt Text") {
+    @Previewable @State var document = SwashSampleDocument.misspelt
     NavigationStack {
         IOSContentView(document: $document, fileURL: nil, startingIn: .reading)
     }

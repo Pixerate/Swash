@@ -27,6 +27,10 @@ protocol WritingPartnerHost: AnyObject {
     func partnerDocument(for text: String) -> MarkdownDocument
     /// Whether the editor is on screen and editable: the partner only acts then.
     var partnerCanEdit: Bool { get }
+    /// Whether the document is being written (READING_AND_WRITING.md, principle 6). While it's being
+    /// read the partner does nothing visible: no introduction, sweeps, marks or prompts, and it
+    /// doesn't warm the on-device model. True when the editor has no document model (previews, tests).
+    var partnerIsWriting: Bool { get }
     /// Whether the editor is on screen (animations are skipped off screen).
     var partnerIsOnScreen: Bool { get }
     /// Whether an input method is composing (marked text): the partner never edits then.

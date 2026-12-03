@@ -633,6 +633,69 @@ final class WritingPartnerTests: XCTestCase {
         }
     }
 
+    // MARK: Reading (READING_AND_WRITING_PLAN.md, PR 9)
+
+    /// An editor whose document is being read, with the partner's introduction not yet answered.
+    private func readingEditor(_ markdown: String) throws -> (EditorHarness, DocumentActivityModel) {
+        WritingPartnerDefaults.setIntroShown(false)
+        let harness = try editor(markdown)
+        let model = DocumentActivityModel(startingIn: .reading)
+        harness.controller.activity = model
+        harness.pump()
+        return (harness, model)
+    }
+
+    func testExternalReloadWhileReadingShowsNoIntroduction() throws {
+        let (harness, model) = try readingEditor("so i dont know")
+        // Another app (or iCloud) changes the file, and the document screen hands the editor the new text
+        harness.box.text = "so i dont know what changed"
+        let box = harness.box
+        harness.host.rootView = StyledTextView(text: Binding(get: { box.text }, set: { box.text = $0 }),
+                                               controller: harness.controller, flavor: .github, baseURL: nil)
+        harness.pump(0.3)
+        waitForPartner(harness)
+        XCTAssertEqual(harness.storage.string, "so i dont know what changed")
+        XCTAssertFalse(model.isWriting)
+        XCTAssertFalse(harness.coordinator.writingPartner.hasActiveIntroduction)
+        XCTAssertFalse(WritingPartnerDefaults.introShown())
+        XCTAssertEqual(harness.text, "so i dont know what changed", "the partner left the reloaded text alone")
+    }
+
+    func testAgentEditDoesNotIntroduceThePartnerButTheFirstTypedEditDoes() throws {
+        let (harness, model) = try readingEditor("so i dont know")
+        let host = try XCTUnwrap(harness.coordinator.partnerHost)
+        // An agent's edit moves the document into writing (as on the Mac), then lands without typing
+        XCTAssertTrue(model.enterWriting(.agentEdit))
+        let target = WritingPartnerTarget(host: host)
+        target.commitAgentEdit(in: NSRange(location: 0, length: 2), with: "and", actionName: "Agent Edit")
+        harness.pumpUntilStyled()
+        XCTAssertEqual(harness.text, "and i dont know")
+        XCTAssertFalse(harness.coordinator.writingPartner.hasActiveIntroduction, "an agent's edit isn't the person's first edit")
+        // The person's own first keystroke introduces the partner
+        harness.textView.becomeFirstResponder()
+        harness.select(raw: NSRange(location: (harness.text as NSString).length, length: 0))
+        harness.type(" ")
+        XCTAssertTrue(harness.coordinator.writingPartner.hasActiveIntroduction)
+        _ = harness.coordinator.writingPartner.dismissIntroduction()
+    }
+
+    func testTheModelWarmsOnEnteringWritingNotOnOpeningToRead() throws {
+        let harness = try editor("Hello world. This is a document.")
+        let stub = StubWritingBandleader(handler: { _ in nil })
+        let saved = WritingBandleaderFactory.overrideBandleader
+        WritingBandleaderFactory.overrideBandleader = stub
+        defer { WritingBandleaderFactory.overrideBandleader = saved }
+        // Opening the document to read it, and the scene coming to the front while it's read
+        let model = DocumentActivityModel(startingIn: .reading)
+        harness.controller.activity = model
+        harness.controller.prewarmWritingPartner()
+        harness.pump()
+        XCTAssertEqual(stub.prewarmCount, 0, "opening a document to read it doesn't warm the model")
+        model.enterWriting(.caret)
+        harness.pump()
+        XCTAssertEqual(stub.prewarmCount, 1, "entering writing warms the model once")
+    }
+
     // MARK: Pre-warm (SWA-43)
 
     func testPrewarmBandleaderIfNeededEligibilityAndLifecycle() {
