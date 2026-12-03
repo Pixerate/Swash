@@ -499,8 +499,9 @@ class MarkdownEditingTextView: UITextView {
         readingAnchorGeometry = geometry
         isAwaitingReadingRestore = false
         // While typing, UIKit scrolls the caret into view as the text reflows, which is what the
-        // person wants to see
-        guard !isFirstLayout, let anchor = readingAnchor, !isFirstResponder else {
+        // person wants to see. Reading with a hardware keyboard also makes the editor first
+        // responder (no caret, GOTCHAS #132), and that keeps the reading position (GOTCHAS #154).
+        guard !isFirstLayout, let anchor = readingAnchor, !(isFirstResponder && !isReading) else {
             recordReadingAnchor()
             return
         }
