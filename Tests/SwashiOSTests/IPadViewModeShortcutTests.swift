@@ -376,8 +376,12 @@ final class IPadViewModeShortcutTests: XCTestCase {
         let host = try hostInWindow()
         let (retainer, textView) = keptEditor(in: host)
         XCTAssertTrue(textView.becomeFirstResponder())
+        let restoresBefore = EditorFocusRestores.running
         retainer.reattached(textView)
-        pump(1.5)
+        // Until the first reattach's restore is over: on a slow runner it outlasts a fixed pause
+        // and gives back the keyboard put away below (GOTCHAS #156)
+        wait(until: { EditorFocusRestores.running <= restoresBefore })
+        XCTAssertLessThanOrEqual(EditorFocusRestores.running, restoresBefore, "the first reattach's restore never ended")
         retainer.dismantled(textView)
         XCTAssertTrue(textView.resignFirstResponder())
         // A later rebuild

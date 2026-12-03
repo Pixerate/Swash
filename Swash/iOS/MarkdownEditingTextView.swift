@@ -305,6 +305,13 @@ enum EditingGeneration {
 /// Holds an editor's text view across SwiftUI rebuilding the editor (see
 /// `IOSEditorController.retainedEditor`).
 @MainActor
+/// How many `EditorViewRetainer.restoreFocus` loops are still giving the keyboard back. Tests wait
+/// for it to reach 0 rather than for a fixed time, since on a slow runner a loop can outlast any
+/// fixed pause (GOTCHAS #156).
+enum EditorFocusRestores {
+    static var running = 0
+}
+
 final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
     private var textView: TextView?
     private var key: AnyHashable?
@@ -367,6 +374,7 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
         minimumTries: Int = 10,
         while stillWanted: @escaping @MainActor () -> Bool = { true }
     ) {
+        EditorFocusRestores.running += 1
         scheduleRestore(of: textView, duration: duration, minimumTries: minimumTries,
                         giveUpWithoutWindow: Date().addingTimeInterval(windowWait),
                         inWindowUntil: nil, tries: 0, stillWanted: stillWanted)
@@ -378,7 +386,7 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
         stillWanted: @escaping @MainActor () -> Bool
     ) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak textView] in
-            guard let textView, stillWanted() else { return }
+            guard let textView, stillWanted() else { EditorFocusRestores.running -= 1; return }
             var deadline = inWindowUntil
             var tries = tries
             if textView.window != nil {
@@ -386,12 +394,12 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
                 deadline = until
                 tries += 1
                 if !textView.isFirstResponder { textView.restoreFocusAfterMove() }
-                guard Date() < until || tries < minimumTries else { return }
+                guard Date() < until || tries < minimumTries else { EditorFocusRestores.running -= 1; return }
             } else if let until = deadline {
                 // Out of its window again after being in one (taken down meanwhile)
-                guard Date() < until else { return }
+                guard Date() < until else { EditorFocusRestores.running -= 1; return }
             } else {
-                guard Date() < giveUpWithoutWindow else { return }
+                guard Date() < giveUpWithoutWindow else { EditorFocusRestores.running -= 1; return }
             }
             scheduleRestore(of: textView, duration: duration, minimumTries: minimumTries,
                             giveUpWithoutWindow: giveUpWithoutWindow, inWindowUntil: deadline,
