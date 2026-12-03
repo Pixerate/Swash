@@ -1,5 +1,20 @@
 # swash
 
+## 1.65.0
+
+### Minor Changes
+
+- 5da36ae: Manage Account and Delete Account… in Settings now open pixerate.com already signed in to the Pixerate account Swash uses. Swash swaps its key for a one-time link that works once, for 60 seconds, so the key never goes in a URL. If Swash isn't signed in or the link can't be made, the plain page opens and you sign in there. Deleting the account still asks you to sign in again on the website. Settings now keeps Swash's own items (Swash Pro and the writing partner's privacy) apart from the Pixerate Account section, which shows only account-level items: who is signed in, the team, the Support ID, Manage Account, Delete Account… and Sign Out.
+
+### Patch Changes
+
+- 2eb3540: Copyedit now marks every word the spell checker doesn't know as soon as you finish it, with its guesses, since the system's red underlines are hidden while Suggestions are on. Turning Copyedit on offers suggestions for text you typed before, and a pause reviews the paragraph locally even when Pixerate can't be reached. The Edit Text view no longer wipes the system's spelling underlines where they are shown.
+- ebe3eb3: On iOS and iPadOS, folding an iPhone Duo or a slow rebuild of the editor gives the keyboard back even when the device is busy, and a newly opened document keeps the keyboard if the device is busy as it opens.
+- 97e845d: Switching between Formatted and Source on iOS and iPadOS keeps the keyboard even when the device is busy: the new editor gets it once it is on screen, rather than only within a second of the switch. A quick switch back no longer gives the keyboard to the editor that was left.
+- c22f01a: Update PixerateAccount to 0.4.1. When Swash Pro was bought through the App Store but the store couldn't start its session at launch (for example, offline), Pro features such as the fuller writing check stopped working until the app was relaunched. The store now retries the session on its own.
+- ad9a5bf: Folding an iPhone Duo or resizing a window while reading with a hardware keyboard now keeps the same text at the top. Two size-class tests that failed on slow CI runners now open an existing document for reading, put the keyboard away until it stays away, and wait for the layout to settle.
+- bbea13d: The writing partner's pause tier now tells Pixerate it understands "unchanged" answers (`acceptsUnchanged` on `POST /api/agent/text-lead`). When Pixerate answers `unchanged: true` because nothing needs changing, the paragraph keeps its voice settings (a poem stays unpunctuated, disabled rules stay off) and no suggestions are shown, instead of being reset to prose.
+
 ## 1.64.1
 
 ### Patch Changes
