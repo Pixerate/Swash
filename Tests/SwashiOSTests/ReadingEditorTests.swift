@@ -122,17 +122,21 @@ final class ReadingEditorTests: XCTestCase {
 
     func testPartnerAndReadingBothKeepCheckingOffUntilNeitherDoes() throws {
         // The partner's marks standing in for the system's (#315) and reading are separate reasons:
-        // the partner letting go while reading leaves checking off, and entering writing leaves it
-        // off while the partner still has it
+        // the partner letting go while reading leaves checking off, and in writing the partner
+        // alone keeps it off. The partner session owns the flag in the app and resets it as the
+        // document enters writing, so the partner is off here (its session then only ever clears
+        // the flag) and the flag is set again after entering writing.
+        partnerOff()
         let harness = try makeHarness(Self.misspelt)
         let model = DocumentActivityModel(startingIn: .reading)
         harness.controller.activity = model
         harness.textView.partnerHidesSpellingUnderlines = true
         harness.textView.partnerHidesSpellingUnderlines = false
-        XCTAssertEqual(harness.textView.spellCheckingType, .no)
+        XCTAssertEqual(harness.textView.spellCheckingType, .no, "the partner letting go turned checking on while reading")
+        XCTAssertTrue(model.enterWriting(.caret))
+        XCTAssertEqual(harness.textView.spellCheckingType, .default)
         harness.textView.partnerHidesSpellingUnderlines = true
-        model.enterWriting(.caret)
-        XCTAssertEqual(harness.textView.spellCheckingType, .no)
+        XCTAssertEqual(harness.textView.spellCheckingType, .no, "the partner can't keep checking off while writing")
         harness.textView.partnerHidesSpellingUnderlines = false
         XCTAssertEqual(harness.textView.spellCheckingType, .default)
     }
