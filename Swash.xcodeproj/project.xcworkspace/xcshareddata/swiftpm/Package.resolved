@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Pixerate/PixerateAccount",
       "state" : {
-        "revision" : "86c251fdc7c699e5e2a9c817cc153db88c3a3e59",
-        "version" : "0.4.0"
+        "revision" : "89da9000039159a68cf033b7b60a825005b4cca5",
+        "version" : "0.4.1"
       }
     },
     {

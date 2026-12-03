@@ -31,10 +31,23 @@ nonisolated struct PartnerUncertainMark: Equatable, Sendable {
     var original: String { edit.original }
     var confidence: Double { edit.confidence ?? 0.5 }
 
-    /// The fix for `candidates[index]`.
+    /// A word the spell checker doesn't know: the partner marks these itself, because the system's
+    /// red underlines are hidden while Suggestions are on (#315). Not held back by the
+    /// per-paragraph cap, which the system's underlines never had either.
+    var isMisspelling: Bool { edit.isUnknownWord }
+
+    /// Whether there is anything to accept: a misspelling the spell checker has no guess for
+    /// (`qwzxv`) is only marked, to fix by hand, keep or learn.
+    var hasCandidates: Bool { !candidates.isEmpty }
+
+    /// The fix for `candidates[index]`; with no candidates, the text as written.
     func edit(choosing index: Int) -> PartnerEdit {
         var chosen = edit
-        chosen.replacement = candidates[min(max(0, index), candidates.count - 1)]
+        if !candidates.isEmpty {
+            chosen.replacement = candidates[min(max(0, index), candidates.count - 1)]
+        } else {
+            chosen.replacement = edit.original
+        }
         chosen.alternatives = []
         return chosen
     }
@@ -47,6 +60,7 @@ nonisolated struct PartnerUncertainMark: Equatable, Sendable {
             }
             return "“\(original)” could be “\(candidates.first ?? closingMark)”"
         }
+        if candidates.isEmpty { return "“\(original)” isn't a word the spell checker knows" }
         let options = candidates.map { "“\($0)”" }
         let list = options.count <= 1 ? (options.first ?? "") : options.dropLast().joined(separator: ", ") + " or " + options.last!
         return "“\(original)” could be \(list)"
@@ -89,11 +103,12 @@ nonisolated enum PartnerMarks {
     }
 
     /// `marks` with `new` added: kept words aren't marked again, a new mark replaces one it overlaps,
-    /// and each paragraph keeps only its `maxPerParagraph` most confident.
+    /// and each paragraph keeps only its `maxPerParagraph` most confident, besides its misspellings
+    /// (`isMisspelling`), which are all kept.
     static func adding(_ new: [PartnerUncertainMark], to marks: [PartnerUncertainMark], kept: Set<String>,
                        in text: NSString) -> [PartnerUncertainMark] {
         var result = marks
-        for mark in new where !kept.contains(key(for: mark)) && !mark.candidates.isEmpty {
+        for mark in new where !kept.contains(key(for: mark)) && (!mark.candidates.isEmpty || mark.isMisspelling) {
             result.removeAll { NSIntersectionRange($0.range, mark.range).length > 0 || NSEqualRanges($0.range, mark.range) }
             result.append(mark)
         }
@@ -102,8 +117,9 @@ nonisolated enum PartnerMarks {
         var capped: [PartnerUncertainMark] = []
         for (_, group) in byParagraph {
             // Most confident first; among equals, the earlier one
-            let ranked = group.sorted { ($0.confidence, -$0.range.location) > ($1.confidence, -$1.range.location) }
-            capped += ranked.prefix(maxPerParagraph)
+            let ranked = group.filter { !$0.isMisspelling }
+                .sorted { ($0.confidence, -$0.range.location) > ($1.confidence, -$1.range.location) }
+            capped += ranked.prefix(maxPerParagraph) + group.filter(\.isMisspelling)
         }
         return capped.sorted { $0.range.location < $1.range.location }
     }
