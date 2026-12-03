@@ -198,7 +198,7 @@ final class IOSEditorController {
     /// It lasts until `until` and for at least `checks` checks made with the editor in an active
     /// window: on a busy device or CI runner a stalled main thread can make the clock run out in
     /// one check, and a check made while the editor is out of its window (an iPhone Duo folding) or
-    /// the scene isn't active waits rather than ending the guard (GOTCHAS #155). `giveUp` bounds it.
+    /// the scene isn't active waits rather than ending the guard (GOTCHAS #156). `giveUp` bounds it.
     private func keepOpeningFocus(of textView: MarkdownEditingTextView, until: Date, checks: Int, giveUp: Date) {
         guard checks > 0 || Date() < until, Date() < giveUp else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self, weak textView] in
@@ -342,7 +342,7 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
     /// Gives the keyboard back to a reused text view that had it when its old host went away (or
     /// still has it, if the new host was made first). "Had it" means nothing has started editing
     /// since it was taken down, not that it went less than a second ago: on a busy device or CI
-    /// runner the new host can take longer than that to be made (GOTCHAS #155). Only while the
+    /// runner the new host can take longer than that to be made (GOTCHAS #156). Only while the
     /// text view is editable, so a document that went to reading meanwhile doesn't take it.
     func reattached(_ textView: TextView) {
         let hadFocus = textView.isFirstResponder || dismantledWhileFocused == EditingGeneration.current
@@ -356,7 +356,7 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
     /// the old host can take it away after the new one is built. The moment starts when the text
     /// view first has a window, not when this is called: SwiftUI puts a new or reused editor into
     /// the window some time after making it, and on a busy device or CI runner that alone can take
-    /// longer than the moment, which left the editor without the keyboard (GOTCHAS #155). It waits
+    /// longer than the moment, which left the editor without the keyboard (GOTCHAS #156). It waits
     /// for a window for up to `windowWait`, and makes at least `minimumTries` tries once in one, so
     /// a stalled main thread can't use the moment up in a single try. `while` stops it early (the
     /// controller moved on to another editor).
@@ -577,8 +577,9 @@ class MarkdownEditingTextView: UITextView {
         readingAnchorGeometry = geometry
         isAwaitingReadingRestore = false
         // While typing, UIKit scrolls the caret into view as the text reflows, which is what the
-        // person wants to see
-        guard !isFirstLayout, let anchor = readingAnchor, !isFirstResponder else {
+        // person wants to see. Reading with a hardware keyboard also makes the editor first
+        // responder (no caret, GOTCHAS #132), and that keeps the reading position (GOTCHAS #154).
+        guard !isFirstLayout, let anchor = readingAnchor, !(isFirstResponder && !isReading) else {
             recordReadingAnchor()
             return
         }

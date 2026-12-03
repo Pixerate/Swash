@@ -251,7 +251,7 @@ final class IPadViewModeShortcutTests: XCTestCase {
 
     /// SwiftUI puts the new editor into its window some time after making it, and on a busy CI
     /// runner that took longer than the second the handoff used to give the keyboard back in, so
-    /// the Formatted editor came back without it (GOTCHAS #155).
+    /// the Formatted editor came back without it (GOTCHAS #156).
     func testHandoffGivesTheKeyboardToAnEditorThatReachesItsWindowLate() throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let testWindow = UIWindow(windowScene: scene)
@@ -337,7 +337,7 @@ final class IPadViewModeShortcutTests: XCTestCase {
     }
 
     /// The new host took more than a second to be made (a busy device or CI runner): the editor
-    /// still gets the keyboard back (GOTCHAS #155).
+    /// still gets the keyboard back (GOTCHAS #156).
     func testAKeptEditorGetsTheKeyboardBackAfterASlowRebuild() throws {
         let host = try hostInWindow()
         let (retainer, textView) = keptEditor(in: host)

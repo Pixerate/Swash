@@ -45,15 +45,19 @@ final class SizeClassContinuityTests: XCTestCase {
         while !condition(), Date() < deadline { pump(0.1) }
     }
 
-    /// Waits until the editor's styling passes have stopped changing its content height.
+    /// Waits until the editor's styling passes have stopped changing its content height and
+    /// offset, for two samples in a row: one quiet sample on a slow runner can fall before the
+    /// work has started.
     private func settle(_ textView: UIScrollView) {
         let deadline = Date().addingTimeInterval(10)
-        var height = textView.contentSize.height
+        var last = (textView.contentSize.height, textView.contentOffset.y)
+        var stable = 0
         repeat {
             pump(0.3)
-            let current = textView.contentSize.height
-            if abs(current - height) < 0.5 { return }
-            height = current
+            let current = (textView.contentSize.height, textView.contentOffset.y)
+            stable = abs(current.0 - last.0) < 0.5 && abs(current.1 - last.1) < 0.5 ? stable + 1 : 0
+            if stable >= 2 { return }
+            last = current
         } while Date() < deadline
     }
 
@@ -88,12 +92,23 @@ final class SizeClassContinuityTests: XCTestCase {
         // tests start with it down, as if the person had dismissed it, and raise it when they need it
         wait(until: { editor.controller?.activity?.wantsOpeningFocus != true }, timeout: 3)
         XCTAssertFalse(editor.controller?.activity?.wantsOpeningFocus ?? false, "the new document never took focus")
-        if editor.isFirstResponder {
-            // After the moment in which a new editor keeps the focus it took (`keepOpeningFocus`)
-            pump(1.2)
-            _ = editor.resignFirstResponder()
-            pump()
+        // A new editor takes the focus back for a moment after taking it (`keepOpeningFocus`, a
+        // chain of 0.25 s timers), and on a slow CI runner those fire late: put the keyboard away
+        // until it stays away for longer than that, not after a fixed pause (GOTCHAS #154)
+        let deadline = Date().addingTimeInterval(10)
+        var downSince: Date?
+        while Date() < deadline {
+            if editor.isFirstResponder {
+                _ = editor.resignFirstResponder()
+                downSince = nil
+            } else if let since = downSince {
+                if Date().timeIntervalSince(since) > 1.5 { break }
+            } else {
+                downSince = Date()
+            }
+            pump(0.1)
         }
+        XCTAssertFalse(editor.isFirstResponder, "the new document kept taking the keyboard")
         return (host, editor)
     }
 
@@ -261,7 +276,8 @@ final class SizeClassContinuityTests: XCTestCase {
     /// Reading at a new width (an iPhone Duo opening or closing): the same text stays at the top,
     /// not the same pixel offset, which shows other text once the lines rewrap.
     func testReadingPositionFollowsTheTextAcrossWidthChanges() throws {
-        let (_, editor) = try hostDocument()
+        // An existing document opens for reading, with no keyboard to race (GOTCHAS #154)
+        let (_, editor) = try hostDocument(existing: true)
         let window = try XCTUnwrap(window)
         settle(editor)
         editor.setContentOffset(CGPoint(x: 0, y: 600), animated: false)
@@ -272,6 +288,7 @@ final class SizeClassContinuityTests: XCTestCase {
         for width in [CGFloat(420), 800, 360] {
             window.frame.size.width = width
             settle(editor)
+            XCTAssertTrue(editor.isReading, "a width change entered writing at width \(width)")
             assertTopShows(anchor, in: editor, "at width \(width)")
         }
     }
@@ -280,7 +297,8 @@ final class SizeClassContinuityTests: XCTestCase {
     /// pixel offset: moving the view into the new host sets its width to 0 and back, and the
     /// content height it reports (estimated, with non-contiguous layout) differs every time.
     func testReadingPositionSurvivesSizeClassChanges() throws {
-        let (host, original) = try hostDocument()
+        // An existing document opens for reading, with no keyboard to race (GOTCHAS #154)
+        let (host, original) = try hostDocument(existing: true)
         settle(original)
         original.setContentOffset(CGPoint(x: 0, y: 400), animated: false)
         settle(original)
@@ -293,7 +311,10 @@ final class SizeClassContinuityTests: XCTestCase {
             let label = "at size class \(sizeClass.rawValue)"
             let current = try XCTUnwrap(EditorHarness.find(MarkdownEditingTextView.self, in: host.view), "no editor \(label)")
             XCTAssertTrue(current === original, "the editor's text view was rebuilt \(label)")
-            XCTAssertFalse(current.isFirstResponder, "the keyboard came up \(label)")
+            // With a hardware keyboard (as on a Mac's simulator) the reading editor is first
+            // responder, with no caret or keyboard (GOTCHAS #132); it must still be reading
+            XCTAssertTrue(current.isReading, "folding entered writing \(label)")
+            XCTAssertFalse(current.isEditable, "the editor became editable \(label)")
             settle(current)
             assertTopShows(anchor, in: current, label)
         }
