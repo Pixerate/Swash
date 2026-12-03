@@ -27,9 +27,15 @@ final class IOSEditorController {
     /// views ask it and move it into writing; nil only before the document screen first appears.
     var activity: DocumentActivityModel? {
         didSet {
-            // Editable the moment the document enters writing, so a trigger can go on to edit
-            activity?.onEnterWriting(for: self) { [weak self] in self?.textView?.applyActivity() }
+            // Editable the moment the document enters writing, so a trigger can go on to edit, and
+            // the on-device model warms then rather than when the document opened (PR 9)
+            activity?.onEnterWriting(for: self) { [weak self] in
+                self?.textView?.applyActivity()
+                self?.prewarmWritingPartner()
+            }
             textView?.applyActivity()
+            // A document that opens for writing (a new one) warms as it opens
+            if activity?.isWriting == true { prewarmWritingPartner() }
         }
     }
     /// Whether the editors take edits: while the document is being written, or before the document
@@ -59,6 +65,8 @@ final class IOSEditorController {
         textView?.writingPartner?.setPaused(paused, in: textView?.writingPartnerHost)
     }
 
+    /// Warms the writing partner's on-device model, if the document is being written and the
+    /// partner would use it: as it enters writing, and as the scene comes to the front.
     func prewarmWritingPartner() {
         textView?.writingPartner?.prewarmBandleaderIfNeeded(in: textView?.writingPartnerHost)
     }
@@ -311,7 +319,7 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
     /// the old host can take it away after the new one is built. The moment starts when the text
     /// view first has a window, not when this is called: SwiftUI puts a new or reused editor into
     /// the window some time after making it, and on a busy device or CI runner that alone can take
-    /// longer than the moment, which left the editor without the keyboard (GOTCHAS #153). It waits
+    /// longer than the moment, which left the editor without the keyboard (GOTCHAS #155). It waits
     /// for a window for up to `windowWait`, and makes at least `minimumTries` tries once in one, so
     /// a stalled main thread can't use the moment up in a single try. `while` stops it early (the
     /// controller moved on to another editor).
@@ -436,7 +444,8 @@ class MarkdownEditingTextView: UITextView {
                 self?.writingPartner?.prewarmBandleaderIfNeeded(in: self?.writingPartnerHost)
             }
         }
-        writingPartner?.prewarmBandleaderIfNeeded(in: writingPartnerHost)
+        // Opening a document doesn't warm the partner's model: entering writing does (PR 9), and
+        // so does the window becoming key while the document is being written
         claimHardwareKeysWhileReading()
         // A new document's editor takes the keyboard once it's on screen (plan section 1.3)
         if controller?.activity?.wantsOpeningFocus == true {
@@ -1155,6 +1164,43 @@ class MarkdownEditingTextView: UITextView {
             editabilityDidChange()
         }
         installFormattingBar(enabled: formattingRequested && isWriting)
+        applySpellChecking()
+    }
+
+    // MARK: Spelling underlines
+
+    /// Set by the writing partner's host while its marks stand in for the system's underlines (#315).
+    var partnerHidesSpellingUnderlines = false {
+        didSet { if partnerHidesSpellingUnderlines != oldValue { applySpellChecking() } }
+    }
+
+    /// The system's spell checking: off while the document is being read (reading shows no marks on
+    /// the text, READING_AND_WRITING.md principle 3) and while the partner's marks stand in for it,
+    /// on otherwise. Which marks show while writing is decided elsewhere.
+    var wantedSpellCheckingType: UITextSpellCheckingType {
+        isReading || partnerHidesSpellingUnderlines ? .no : .default
+    }
+
+    /// Applies `wantedSpellCheckingType`. UIKit keeps the underlines it has drawn when checking
+    /// goes off, and draws none for text it has already checked when it comes back on, until the
+    /// text is laid out again, so the text is redrawn.
+    func applySpellChecking() {
+        let wanted = wantedSpellCheckingType
+        guard spellCheckingType != wanted else { return }
+        spellCheckingType = wanted
+        redrawSpellingUnderlines()
+    }
+
+    /// Asks UIKit to redraw the text, so underlines go when checking turns off and come back when
+    /// it turns on.
+    func redrawSpellingUnderlines() {
+        if isFirstResponder { reloadInputViews() }
+        let length = textStorage.length
+        // TextKit 1 only: asking a TextKit 2 view for its layout manager would switch it over
+        if length > 0, textLayoutManager == nil {
+            layoutManager.invalidateDisplay(forCharacterRange: NSRange(location: 0, length: length))
+        }
+        setNeedsDisplay()
     }
 
     /// Changes `isEditable` without moving the text: the selection and scroll offset are put back

@@ -2180,6 +2180,53 @@ struct InteractionRunner {
              log("reading-agent-edit-enters-writing", "", "edited=\(edited) writing=\(model.isWriting) text=\(b.text.contains("Some agent words")) focused=\(tv.window?.firstResponder === tv)",
                  "an agent's edit enters writing without focusing the editor",
                  expect: "edited=true writing=true text=true focused=false") }
+        // PR 9: reading shows no spelling or grammar underlines; entering writing turns checking back on
+        do { let md = "Thiss sentense has sevral mispelled wurds in it."
+             // With the partner on and Suggestions on, its marks stand in for the system's (#315)
+             let savedMode = UserDefaults.standard.object(forKey: WritingPartnerDefaults.mode)
+             UserDefaults.standard.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
+             defer {
+                 if let savedMode { UserDefaults.standard.set(savedMode, forKey: WritingPartnerDefaults.mode) }
+                 else { UserDefaults.standard.removeObject(forKey: WritingPartnerDefaults.mode) }
+             }
+             let b = TextBox(md); let (tv, model, _) = makeReadingEditor(b); pump(0.5)
+             func marked() -> Bool {
+                 guard let lm = tv.layoutManager else { return false }
+                 var found = false
+                 let ns = tv.string as NSString
+                 for word in ["Thiss", "sentense", "sevral", "mispelled", "wurds"] {
+                     let r = ns.range(of: word)
+                     guard r.location != NSNotFound else { continue }
+                     if let state = lm.temporaryAttribute(.spellingState, atCharacterIndex: r.location, effectiveRange: nil) as? Int, state != 0 { found = true }
+                 }
+                 return found
+             }
+             let toggle = NSMenuItem(title: "Check Spelling While Typing", action: #selector(NSTextView.toggleContinuousSpellChecking(_:)), keyEquivalent: "")
+             log("reading-spelling-off", "", "spelling=\(tv.isContinuousSpellCheckingEnabled) grammar=\(tv.isGrammarCheckingEnabled) marked=\(marked()) toggle=\((tv as? NSUserInterfaceValidations)?.validateUserInterfaceItem(toggle) ?? true)",
+                 "while reading, the system's spelling and grammar checking is off, nothing is underlined and the menu toggle is disabled",
+                 expect: "spelling=false grammar=false marked=false toggle=false")
+             model.enterWriting(.caret); pump(0.5)
+             log("reading-spelling-back-on-writing", "", "spelling=\(tv.isContinuousSpellCheckingEnabled) toggle=\((tv as? NSUserInterfaceValidations)?.validateUserInterfaceItem(toggle) ?? false)",
+                 "entering writing turns the system's spelling checking back on as it was (grammar keeps the person's choice)",
+                 expect: "spelling=true toggle=true") }
+        // PR 9: an agent's edit enters writing but isn't the person's first edit, so the writing
+        // partner's introduction waits for their own typing
+        do { let defaults = UserDefaults.standard
+             let saved = (defaults.object(forKey: WritingPartnerDefaults.introShown), defaults.object(forKey: WritingPartnerDefaults.mode))
+             WritingPartnerDefaults.setIntroShown(false, defaults)
+             defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+             let b = TextBox(triggerText); let (tv, model, controller) = makeReadingEditor(b); pump(0.3)
+             let coordinator = tv.delegate as! SwashTextView.Coordinator
+             controller.applyAgentEdit(newText: triggerText.replacingOccurrences(of: "plain words", with: "agent words"), actionName: "Agent Edit"); pump(0.3)
+             let afterAgent = coordinator.writingPartner.hasActiveIntroduction
+             tv.window?.makeFirstResponder(tv); caretAfter("Paragraph 1 of the document.", in: tv)
+             tv.insertText(" so", replacementRange: tv.selectedRange()); pump(0.3)
+             log("reading-agent-edit-no-introduction", "", "writing=\(model.isWriting) afterAgent=\(afterAgent) afterTyping=\(coordinator.writingPartner.hasActiveIntroduction)",
+                 "an agent's edit isn't the person's first edit: the partner introduces itself on their own typing",
+                 expect: "writing=true afterAgent=false afterTyping=true")
+             _ = coordinator.writingPartner.dismissIntroduction()
+             if let v = saved.0 { defaults.set(v, forKey: WritingPartnerDefaults.introShown) } else { defaults.removeObject(forKey: WritingPartnerDefaults.introShown) }
+             if let v = saved.1 { defaults.set(v, forKey: WritingPartnerDefaults.mode) } else { defaults.removeObject(forKey: WritingPartnerDefaults.mode) } }
         do { let b = TextBox(triggerText); let (tv, model, _) = makeReadingEditor(b, canWrite: false, onFormatCommand: boldLikeContentView)
              let ns = tv.string as NSString
              _ = click(tv, at: ns.range(of: "words").location + 2)

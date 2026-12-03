@@ -41,8 +41,6 @@ final class IOSWritingPartnerHost: WritingPartnerHost {
     private(set) var isApplyingPartnerEdit = false
 
     private var savedAssists: (autocorrection: UITextAutocorrectionType, predictions: UITextInlinePredictionType)?
-    /// The editor's spell checking, saved while the partner's marks stand in for its underlines (#315).
-    private var savedSpellChecking: UITextSpellCheckingType?
     private let checker = UITextChecker()
     private var overlay: IOSWritingPartnerOverlay?
 
@@ -77,6 +75,7 @@ final class IOSWritingPartnerHost: WritingPartnerHost {
     }
 
     var partnerCanEdit: Bool { textView.map { $0.window != nil && $0.isEditable } ?? false }
+    var partnerIsWriting: Bool { !(textView?.isReading ?? false) }
     var partnerIsOnScreen: Bool { textView?.window != nil }
     var partnerHasMarkedText: Bool { textView?.markedTextRange != nil }
     var partnerUndoManager: UndoManager? { textView?.undoManager }
@@ -121,15 +120,9 @@ final class IOSWritingPartnerHost: WritingPartnerHost {
             textView.inlinePredictionType = saved.predictions
             if textView.isFirstResponder { textView.reloadInputViews() }
         }
-        // With Suggestions on, the partner's marks replace the system's red underlines (#315)
-        let hideUnderlines = suppressed && WritingPartnerDefaults.suggestions()
-        if hideUnderlines, savedSpellChecking == nil {
-            savedSpellChecking = textView.spellCheckingType
-            textView.spellCheckingType = .no
-        } else if !hideUnderlines, let saved = savedSpellChecking {
-            savedSpellChecking = nil
-            textView.spellCheckingType = saved
-        }
+        // With Suggestions on, the partner's marks replace the system's red underlines (#315). The
+        // text view also turns them off while the document is being read (PR 9).
+        textView.partnerHidesSpellingUnderlines = suppressed && WritingPartnerDefaults.suggestions()
     }
 
     /// UIKit has no autocorrection API, so the partner takes the spell checker's first guess, and

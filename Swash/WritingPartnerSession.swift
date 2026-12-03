@@ -593,6 +593,10 @@ final class WritingPartnerSession {
         if hasActiveIntroduction {
             return
         }
+        // Reading: the partner does nothing visible (READING_AND_WRITING.md, principle 6). Edits
+        // reach here only from the person, after a trigger has moved the document into writing, so
+        // this is a backstop: nothing while reading counts as the first edit for the introduction.
+        guard host.partnerIsWriting else { return }
         if !isPaused, !WritingPartnerDefaults.introShown(defaults), effectiveMode != .off {
             hasActiveIntroduction = true
             let privacy = WritingPartnerCopy.privacy(signedIn: WritingPartnerDefaults.provider(defaults) == .pixerate)
@@ -767,6 +771,8 @@ final class WritingPartnerSession {
     /// published and styled the change, and one at a time: while the partner's cursor is playing a
     /// fix, new boundaries wait for it.
     func didChange(in host: any WritingPartnerHost) {
+        // No sweeps, marks or prompts while the document is being read
+        guard host.partnerIsWriting else { return }
         if !marks.isEmpty && marks.contains(where: { $0.edit.rules.contains(.properCapitals) }) {
             let rawText = host.partnerRawText
             let docNS = rawText as NSString
@@ -914,6 +920,7 @@ final class WritingPartnerSession {
 
     /// The caret moved: a block it left may be ready to tidy or punctuate.
     func selectionDidChange(in host: any WritingPartnerHost) {
+        guard host.partnerIsWriting else { return }
         // A caret in one of the partner's marks shows its candidate (#128)
         caretMovedForMarks(in: host)
         if !shortSentenceDirty.isEmpty {
@@ -1749,8 +1756,11 @@ final class WritingPartnerSession {
         }
     }
 
+    /// Warms the on-device model before the partner needs it: as the document enters writing
+    /// (`DocumentActivityModel.onEnterWriting`), opens for writing, or comes to the front while it's
+    /// being written. Never while it's being read (READING_AND_WRITING_PLAN.md, PR 9).
     func prewarmBandleaderIfNeeded(in host: (any WritingPartnerHost)? = nil) {
-        guard let host = host ?? currentHost, host.partnerCanEdit else { return }
+        guard let host = host ?? currentHost, host.partnerCanEdit, host.partnerIsWriting else { return }
         currentHost = host
         // A document opening or coming to the front for writing: only one set of hints from the
         // start, not the system's underlines until the first keystroke (#315)

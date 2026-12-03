@@ -42,6 +42,16 @@ enum SwashSampleDocument {
         ```
         """)
 
+    /// Misspelt words, for reading (no underlines) against writing (the system's underlines and the
+    /// writing partner come back) (READING_AND_WRITING_PLAN.md, PR 9).
+    static let misspelt = SwashDocument(text: """
+        # Notes from the meeting
+
+        We dicsussed the new schedle and agred to meet agian on Tuesday.
+
+        i dont think the recieved figures are final yet.
+        """)
+
     static let tablesAndMath = SwashDocument(text: """
         # Tables & Math
         

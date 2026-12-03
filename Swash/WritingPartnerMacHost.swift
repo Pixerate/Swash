@@ -20,8 +20,14 @@ final class MacWritingPartnerHost: WritingPartnerHost {
     /// The text view's own autocorrect, saved while the partner has it off.
     private var savedAutocorrect: Bool?
     /// The text view's spelling and grammar underlines (the person's Edit › Spelling and Grammar
-    /// choices), saved while the partner's own marks stand in for them (#315).
+    /// choices), saved while they're off: while the partner's own marks stand in for them (#315),
+    /// or while the document is being read.
     private var savedUnderlines: (spelling: Bool, grammar: Bool)?
+    /// Whether the partner's marks stand in for the system's underlines.
+    private var partnerHidesUnderlines = false
+    /// Whether the document is being read: reading shows no marks on the text (READING_AND_WRITING.md,
+    /// principle 3), so the system's checking is off until it enters writing.
+    private(set) var readingHidesUnderlines = false
 
     private init(textView: NSTextView, coordinator: SwashTextView.Coordinator) {
         self.textView = textView
@@ -72,6 +78,7 @@ final class MacWritingPartnerHost: WritingPartnerHost {
     }
 
     var partnerCanEdit: Bool { textView.map { $0.window != nil && $0.isEditable } ?? false }
+    var partnerIsWriting: Bool { MainActor.assumeIsolated { coordinator?.parent.controller?.isWriting ?? true } }
     var partnerIsOnScreen: Bool { textView?.window != nil }
     var partnerHasMarkedText: Bool { textView?.hasMarkedText() ?? false }
     var partnerUndoManager: UndoManager? { textView?.undoManager }
@@ -96,12 +103,27 @@ final class MacWritingPartnerHost: WritingPartnerHost {
         }
         // With Suggestions on, the partner marks what it isn't sure of: the system's red and green
         // underlines would be a second, sometimes contrary, set of hints for the same words (#315)
-        let hideUnderlines = suppressed && WritingPartnerDefaults.suggestions()
-        if hideUnderlines, savedUnderlines == nil {
+        partnerHidesUnderlines = suppressed && WritingPartnerDefaults.suggestions()
+        updateUnderlines()
+    }
+
+    /// Turns the system's spelling and grammar checking off while the document is being read, and
+    /// back to the person's choices as it enters writing (unless the partner's marks stand in for
+    /// them). Turning checking off clears the underlines already drawn.
+    func setReading(_ reading: Bool) {
+        guard reading != readingHidesUnderlines else { return }
+        readingHidesUnderlines = reading
+        updateUnderlines()
+    }
+
+    private func updateUnderlines() {
+        guard let textView else { return }
+        let hide = partnerHidesUnderlines || readingHidesUnderlines
+        if hide, savedUnderlines == nil {
             savedUnderlines = (textView.isContinuousSpellCheckingEnabled, textView.isGrammarCheckingEnabled)
             textView.isContinuousSpellCheckingEnabled = false
             textView.isGrammarCheckingEnabled = false
-        } else if !hideUnderlines, let saved = savedUnderlines {
+        } else if !hide, let saved = savedUnderlines {
             savedUnderlines = nil
             textView.isContinuousSpellCheckingEnabled = saved.spelling
             textView.isGrammarCheckingEnabled = saved.grammar
