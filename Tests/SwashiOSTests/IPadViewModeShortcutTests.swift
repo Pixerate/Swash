@@ -251,7 +251,7 @@ final class IPadViewModeShortcutTests: XCTestCase {
 
     /// SwiftUI puts the new editor into its window some time after making it, and on a busy CI
     /// runner that took longer than the second the handoff used to give the keyboard back in, so
-    /// the Formatted editor came back without it (GOTCHAS #152).
+    /// the Formatted editor came back without it (GOTCHAS #153).
     func testHandoffGivesTheKeyboardToAnEditorThatReachesItsWindowLate() throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let testWindow = UIWindow(windowScene: scene)
