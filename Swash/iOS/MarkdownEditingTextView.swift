@@ -190,7 +190,7 @@ final class IOSEditorController {
     /// It lasts until `until` and for at least `checks` checks made with the editor in an active
     /// window: on a busy device or CI runner a stalled main thread can make the clock run out in
     /// one check, and a check made while the editor is out of its window (an iPhone Duo folding) or
-    /// the scene isn't active waits rather than ending the guard (GOTCHAS #152). `giveUp` bounds it.
+    /// the scene isn't active waits rather than ending the guard (GOTCHAS #153). `giveUp` bounds it.
     private func keepOpeningFocus(of textView: MarkdownEditingTextView, until: Date, checks: Int, giveUp: Date) {
         guard checks > 0 || Date() < until, Date() < giveUp else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self, weak textView] in
@@ -334,7 +334,7 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
     /// Gives the keyboard back to a reused text view that had it when its old host went away (or
     /// still has it, if the new host was made first). "Had it" means nothing has started editing
     /// since it was taken down, not that it went less than a second ago: on a busy device or CI
-    /// runner the new host can take longer than that to be made (GOTCHAS #152). Only while the
+    /// runner the new host can take longer than that to be made (GOTCHAS #153). Only while the
     /// text view is editable, so a document that went to reading meanwhile doesn't take it.
     func reattached(_ textView: TextView) {
         let hadFocus = textView.isFirstResponder || dismantledWhileFocused == EditingGeneration.current
