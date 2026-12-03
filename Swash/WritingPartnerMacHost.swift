@@ -137,6 +137,30 @@ final class MacWritingPartnerHost: WritingPartnerHost {
                                   inSpellDocumentWithTag: textView.spellCheckerDocumentTag)
     }
 
+    func partnerMisspellings(in text: String, range: NSRange) -> [(range: NSRange, guesses: [String])] {
+        guard let textView else { return [] }
+        let checker = NSSpellChecker.shared
+        let tag = textView.spellCheckerDocumentTag
+        let language = checker.language()
+        let ns = text as NSString
+        let end = min(NSMaxRange(range), ns.length)
+        var found: [(range: NSRange, guesses: [String])] = []
+        // Checking from a word's own first letter finds nothing (macOS 15): start one character
+        // before it, and skip anything found before `range`
+        var start = max(0, range.location - 1)
+        while start < end {
+            let missed = checker.checkSpelling(of: text, startingAt: start, language: language, wrap: false,
+                                               inSpellDocumentWithTag: tag, wordCount: nil)
+            guard missed.location != NSNotFound, missed.length > 0, NSMaxRange(missed) <= end, NSMaxRange(missed) > start else { break }
+            if missed.location >= range.location {
+                let guesses = checker.guesses(forWordRange: missed, in: text, language: language, inSpellDocumentWithTag: tag) ?? []
+                found.append((missed, guesses))
+            }
+            start = NSMaxRange(missed)
+        }
+        return found
+    }
+
     func partnerIgnoreSpelling(_ words: [String]) {
         guard let textView, !words.isEmpty else { return }
         let tag = textView.spellCheckerDocumentTag

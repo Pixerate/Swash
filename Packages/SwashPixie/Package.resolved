@@ -1,13 +1,13 @@
 {
-  "originHash" : "11303223951fe0701321d3363902f239eb69fcb366411e8a74b47133da2b4ae2",
+  "originHash" : "24f282cfe251ebe556ce8c3e6bffe2c5a01a7019baee835c72280e9d24dfcd44",
   "pins" : [
     {
       "identity" : "editor",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Pixerate/editor",
       "state" : {
-        "revision" : "6f54d323f93a6e09e5938733ad55833334c9eab5",
-        "version" : "0.82.0"
+        "revision" : "086d85c605de0d2de2b74a303c3aceb9ca24bd48",
+        "version" : "0.91.0"
       }
     },
     {
@@ -15,17 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Pixerate/PixerateAccount",
       "state" : {
-        "revision" : "86c251fdc7c699e5e2a9c817cc153db88c3a3e59",
-        "version" : "0.4.0"
-      }
-    },
-    {
-      "identity" : "pixie",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/Pixerate/pixie.git",
-      "state" : {
-        "revision" : "f971d6ecc44605a70306f04316beb437e324af9b",
-        "version" : "0.9.0"
+        "revision" : "89da9000039159a68cf033b7b60a825005b4cca5",
+        "version" : "0.4.1"
       }
     }
   ],

@@ -775,6 +775,32 @@ do {
     check(customSettings.genre == .prose, "Genre is prose")
     check(customSettings.isPunctuateDisabled == false, "Punctuate is enabled for prose")
     check(customSettings.disabledRules.contains(.sentenceCase), "Disabled rules include sentenceCase")
+
+    // An unchanged answer keeps the paragraph's settings, following it as it grows (Pixerate/pixerate#858)
+    let grown = ParagraphVoiceSettings.keeping(poemSettings, for: NSRange(location: 0, length: 24))
+    check(grown?.genre == .poem && grown?.isPunctuateDisabled == true, "Unchanged keeps the poem's settings")
+    check(grown?.paragraphRange == NSRange(location: 0, length: 24), "Kept settings follow the grown paragraph")
+    check(ParagraphVoiceSettings.keeping(poemSettings, for: NSRange(location: 40, length: 12)) == nil,
+          "Another paragraph's settings aren't kept for this one")
+    check(ParagraphVoiceSettings.keeping(nil, for: NSRange(location: 0, length: 10)) == nil, "No settings, nothing kept")
+}
+
+// 5b. Unchanged answers on the wire (Pixerate/pixerate#858)
+do {
+    let req = JazzTextLeadRequest(paragraph: "roses are red", acceptsUnchanged: true)
+    let reqJSON = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(req))) as? [String: Any]
+    check(reqJSON?["acceptsUnchanged"] as? Bool == true, "Request sends acceptsUnchanged when set")
+    let legacyReqJSON = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(JazzTextLeadRequest(paragraph: "x")))) as? [String: Any]
+    check(legacyReqJSON?["acceptsUnchanged"] == nil, "Request leaves acceptsUnchanged out when unset")
+
+    let unchangedJSON = #"{"genre":"prose","palette":[],"suggestions":[],"why":"","unchanged":true}"#
+    let unchanged = try? JSONDecoder().decode(JazzTextLeadResponse.self, from: Data(unchangedJSON.utf8))
+    check(unchanged?.unchanged == true, "Response decodes unchanged")
+    let fullJSON = #"{"genre":"poem","palette":[{"voice":"punctuate","strength":0}],"why":"Poem"}"#
+    let full = try? JSONDecoder().decode(JazzTextLeadResponse.self, from: Data(fullJSON.utf8))
+    check(full?.unchanged == false, "A response without the marker is applied as usual")
+    let reencoded = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(full!))) as? [String: Any]
+    check(reencoded?["unchanged"] == nil, "unchanged is only encoded when true")
 }
 
 // 6. Session memory tests
@@ -2229,6 +2255,18 @@ do {
     let many = (0..<5).map { mark(10 + $0, $0 * 2, String(rough.substring(with: NSRange(location: $0 * 2, length: 1))), ["z"], confidence: 0.5 + Double($0) / 100) }
     let capped = PartnerMarks.adding(many + [mark(20, 25, "x", ["y"])], to: [], kept: [], in: rough)
     check(capped.map(\.id) == [12, 13, 14, 20], "Each paragraph keeps its \(PartnerMarks.maxPerParagraph) most confident marks: \(capped.map(\.id))")
+    // Words the spell checker doesn't know stand in for the system's hidden underline: all are kept,
+    // and one with no guess is marked with nothing to accept
+    var unknown = (0..<5).map { index -> PartnerUncertainMark in
+        var m = mark(30 + index, index * 2, String(rough.substring(with: NSRange(location: index * 2, length: 1))), ["z"])
+        m.edit.isUnknownWord = true
+        return m
+    }
+    unknown[0].candidates = []
+    let withUnknown = PartnerMarks.adding(many + unknown, to: [], kept: [], in: rough)
+    check(withUnknown.filter(\.isMisspelling).count == 5, "Unknown words aren't held back by the cap: \(withUnknown.map(\.id))")
+    check(unknown[0].edit(choosing: 0).replacement == unknown[0].original && unknown[0].label.contains("isn't a word"),
+          "A misspelling with no guess offers nothing to accept")
     check(PartnerMarks.paragraph(at: 3, in: rough) == NSRange(location: 0, length: 15), "A paragraph ends at a blank line")
     check(PartnerMarks.step(from: nil, by: 1, count: 3) == 0 && PartnerMarks.step(from: 2, by: 1, count: 3) == 0
           && PartnerMarks.step(from: 0, by: -1, count: 3) == 2, "Review steps through the marks in order, wrapping")
@@ -2805,6 +2843,51 @@ do {
     WritingBandleaderFactory.isCopyeditAvailable = { true }
     check(!freeBridge.needsPro(.copyedit), "With Apple Intelligence, Copyedit doesn't need Pro")
     WritingBandleaderFactory.isCopyeditAvailable = savedCopyedit
+}
+
+// Reviewing a paragraph (text typed with Copyedit off, typos the voice couldn't fix): offered, not made
+do {
+    let text = "i cant count the reasons i shoudl stay one bone they all just fasdfe a way.\n\n"
+    let ns = text as NSString
+    let paragraph = NSRange(location: 0, length: ns.range(of: "\n").location)
+    let reviewSpelling: (String, NSRange, String) -> String? = { word, _, _ in ["shoudl": "should"][word] }
+    let unknown: (String, NSRange) -> [(range: NSRange, guesses: [String])] = { text, range in
+        let ns = text as NSString
+        return ["shoudl", "fasdfe"].compactMap { word in
+            let r = ns.range(of: word, options: [], range: range)
+            return r.location == NSNotFound ? nil : (r, word == "fasdfe" ? ["faded", "fasted"] : ["should"])
+        }
+    }
+    let edits = PunctuateVoice.reviewEdits(
+        text: text, range: paragraph, document: MarkdownDocument.parse(text), flavor: .github,
+        caret: ns.length, isActive: { !$0.isTypography }, spellingCorrection: reviewSpelling, misspellings: unknown
+    )
+    let pairs = edits.map { "\($0.original)→\($0.replacement)" }
+    check(pairs.contains("i→I") || pairs.contains("i cant→I can't"), "Review offers the capital I typed before Copyedit was on: \(pairs)")
+    check(pairs.contains { $0.hasSuffix("can't") }, "Review offers the apostrophe in cant: \(pairs)")
+    check(pairs.contains("shoudl→should"), "Review offers the spell checker's correction: \(pairs)")
+    check(edits.first { $0.original == "fasdfe" }.map { $0.replacement == "faded" && $0.alternatives == ["fasted"] } == true,
+          "Review offers an unknown word with the spell checker's guesses: \(pairs)")
+    check(edits.filter { $0.original == "shoudl" }.count == 1, "A word the voice corrects isn't offered twice: \(pairs)")
+    check(edits.allSatisfy { $0.confidence != nil }, "Review edits are ranked for the per-paragraph cap")
+
+    // The word the caret is in is still being typed
+    let typing = "we went to teh"
+    let typingEdits = PunctuateVoice.reviewEdits(
+        text: typing, range: NSRange(location: 0, length: (typing as NSString).length), document: MarkdownDocument.parse(typing),
+        flavor: .github, caret: (typing as NSString).length, isActive: { !$0.isTypography },
+        spellingCorrection: fakeSpelling, misspellings: { _, _ in [(NSRange(location: 11, length: 3), ["the"])] }
+    )
+    check(!typingEdits.contains { $0.original == "teh" }, "Review leaves the word at the caret alone: \(typingEdits.map(\.original))")
+
+    // Code isn't reviewed
+    let code = "Run `fasdfe` now.\n"
+    let codeEdits = PunctuateVoice.reviewEdits(
+        text: code, range: NSRange(location: 0, length: 17), document: MarkdownDocument.parse(code), flavor: .github,
+        caret: nil, isActive: { !$0.isTypography }, spellingCorrection: nil,
+        misspellings: { _, _ in [(NSRange(location: 5, length: 6), ["faded"])] }
+    )
+    check(codeEdits.isEmpty, "Review leaves code alone: \(codeEdits.map(\.original))")
 }
 
 print("\(passes) passed, \(failures) failed")

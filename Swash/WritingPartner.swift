@@ -1007,6 +1007,9 @@ nonisolated struct PartnerEdit: Equatable, Sendable {
     var layer: PartnerEditLayer = .copyedit
     /// Optional explicit raw-Markdown caret offset after committing a coalesced multi-span edit.
     var caretAfter: Int? = nil
+    /// A word the spell checker doesn't know (`PunctuateVoice.unknownWordEdits`): marked in place of
+    /// the system's red underline, which is hidden while Suggestions are on (#315).
+    var isUnknownWord = false
 }
 
 /// Where one of the voice's edits landed in the fixed text, and what it did.
@@ -1041,6 +1044,121 @@ nonisolated extension PunctuateVoice {
             return PartnerEdit(range: before, original: original, replacement: new.substring(with: after),
                                rules: rules, spellingWords: spelling)
         }
+    }
+
+    /// What the voice would have fixed in `range` of `text` had it been typed with the partner on,
+    /// plus words the spell checker doesn't know and couldn't correct, as edits to offer rather than
+    /// make: text typed before Copyedit was turned on, or a typo with no sure correction (`fasdfe`).
+    /// The word the caret is in or touching is left alone: it's still being typed.
+    /// `misspellings` gives the words the spell checker doesn't know in a range, with its guesses.
+    static func reviewEdits(
+        text: String,
+        range paragraphRange: NSRange,
+        document: MarkdownDocument,
+        flavor: MarkdownFlavor,
+        caret: Int?,
+        isActive: (PunctuationRule) -> Bool,
+        spellingCorrection: ((_ word: String, _ range: NSRange, _ text: String) -> String?)?,
+        misspellings: ((_ text: String, _ range: NSRange) -> [(range: NSRange, guesses: [String])])?,
+        tagger: @escaping TextMechanicsTagger = TextMechanics.naturalLanguageTagger
+    ) -> [PartnerEdit] {
+        let raw = text as NSString
+        let range = NSIntersectionRange(paragraphRange, NSRange(location: 0, length: raw.length))
+        guard range.length > 0 else { return [] }
+        let activeWord = caret.flatMap { caret -> NSRange? in
+            guard caret >= range.location, caret <= NSMaxRange(range) else { return nil }
+            return word(around: NSRange(location: caret, length: 0), in: raw)
+        }
+        let isFree = { (edit: NSRange, taken: [NSRange]) -> Bool in
+            if let activeWord, edit.location <= NSMaxRange(activeWord), NSMaxRange(edit) >= activeWord.location { return false }
+            return taken.allSatisfy { NSIntersectionRange($0, edit).length == 0 && !NSEqualRanges($0, edit) }
+        }
+
+        // The voice at each boundary (the line end after the paragraph included), all on the text as
+        // it is: one parse of the document, so a whole document can be reviewed when Copyedit is
+        // turned on. Fixes that overlap one found earlier are dropped.
+        var fixes: [PunctuationEdit] = []
+        let end = min(NSMaxRange(range) + 1, raw.length)
+        var boundary = range.location + 1
+        while boundary < end {
+            defer { boundary += 1 }
+            let c = raw.character(at: boundary)
+            guard isWordBoundary(c) || c == 0x0A, isWordCharacter(raw.character(at: boundary - 1)) else { continue }
+            if let activeWord, boundary <= NSMaxRange(activeWord) { continue }
+            let edits = Self.edits(text: text, boundary: boundary, document: document, flavor: flavor,
+                                   enterEndedLine: c == 0x0A ? true : nil, isActive: isActive,
+                                   spellingCorrection: spellingCorrection, tagger: tagger)
+            for edit in edits where NSMaxRange(edit.range) <= raw.length
+                && NSLocationInRange(edit.range.location, NSRange(location: range.location, length: range.length + 1))
+                && !fixes.contains(where: { NSIntersectionRange($0.range, edit.range).length > 0 || $0.range.location == edit.range.location }) {
+                fixes.append(edit)
+            }
+        }
+        var working = raw
+        var marks: [PartnerMark] = []
+        for edit in fixes.sorted(by: { $0.range.location > $1.range.location }) {
+            let spellingWord = edit.rules.contains(.spelling) ? working.substring(with: edit.range) : nil
+            working = working.replacingCharacters(in: edit.range, with: edit.replacement) as NSString
+            let length = (edit.replacement as NSString).length
+            let delta = length - edit.range.length
+            marks = marks.map { mark in
+                var mark = mark
+                if mark.range.location >= NSMaxRange(edit.range) { mark.range.location += delta }
+                return mark
+            }
+            marks.append(PartnerMark(range: NSRange(location: edit.range.location, length: length), rules: edit.rules,
+                                     spellingWord: spellingWord))
+        }
+        var found: [PartnerEdit] = []
+        for edit in partnerEdits(from: raw, to: working, marks: marks)
+        where !edit.rules.isEmpty && isFree(edit.range, found.map(\.range))
+            // A misspelling that recurs in the document is the person's word, not a typo (#98)
+            && !(edit.rules == [.spelling] && edit.spellingWords.contains { ContextSpelling.recurs($0, in: raw) }) {
+            // Ranked for the per-paragraph cap (`PartnerMarks.maxPerParagraph`): a misspelling the
+            // checker could correct first, then an unknown word, then capitals and apostrophes
+            var edit = edit
+            edit.confidence = edit.rules.contains(.spelling) ? 0.6 : 0.5
+            found.append(edit)
+        }
+
+        // Words the spell checker doesn't know and the voice left alone: offered with its guesses
+        if isActive(.spelling), let misspellings {
+            for edit in unknownWordEdits(text: text, range: range, document: document, misspellings: misspellings)
+            where isFree(edit.range, found.map(\.range)) {
+                found.append(edit)
+            }
+        }
+        return found.sorted { $0.range.location < $1.range.location }
+    }
+
+    /// The words in `range` of `text` the spell checker doesn't know, as edits to offer: its first
+    /// guess as the replacement and up to two more as alternatives. One it has no guess for
+    /// (`qwzxv`) is still offered, with itself as the replacement, so it can be marked. Code,
+    /// identifiers and a misspelling that recurs in the document (the person's word, #98) are skipped.
+    static func unknownWordEdits(
+        text: String,
+        range: NSRange,
+        document: MarkdownDocument,
+        misspellings: (_ text: String, _ range: NSRange) -> [(range: NSRange, guesses: [String])]
+    ) -> [PartnerEdit] {
+        let raw = text as NSString
+        var edits: [PartnerEdit] = []
+        for (wordRange, guesses) in misspellings(text, range) {
+            guard NSMaxRange(wordRange) <= raw.length, wordRange.length > 1,
+                  GrammarVoice.isProseRange(wordRange, in: raw, document: document),
+                  !ProperCapitals.isIdentifierOrDomainToken(wordRange: wordRange, in: raw) else { continue }
+            let original = raw.substring(with: wordRange)
+            guard !ContextSpelling.recurs(original, in: raw) else { continue }
+            var candidates: [String] = []
+            for guess in guesses where guess != original && !guess.contains(" ") && !candidates.contains(guess) {
+                candidates.append(guess)
+            }
+            edits.append(PartnerEdit(range: wordRange, original: original, replacement: candidates.first ?? original,
+                                     rules: [.spelling], spellingWords: [original],
+                                     alternatives: Array(candidates.dropFirst().prefix(2)), confidence: 0.55,
+                                     isUnknownWord: true))
+        }
+        return edits
     }
 
     /// `range` widened to the whole words it touches (a full stop added after a word takes the word).

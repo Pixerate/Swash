@@ -262,7 +262,7 @@ enum SharedTypography {
 
     /// The settings stored in the `domain` of `defaults` itself. A suite's `object(forKey:)` also
     /// searches the process's own domains (launch arguments, its standard defaults), so it would
-    /// see the app's settings in the app and the extension's in the extension (GOTCHAS #155).
+    /// see the app's settings in the app and the extension's in the extension (GOTCHAS #157).
     static func read(from defaults: UserDefaults, domain: String) -> EditorTypography {
         let stored = defaults.persistentDomain(forName: domain) ?? [:]
         return EditorTypography.read { stored[$0] }

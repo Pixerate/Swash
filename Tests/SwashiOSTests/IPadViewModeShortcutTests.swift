@@ -249,6 +249,144 @@ final class IPadViewModeShortcutTests: XCTestCase {
         XCTAssertNil(styledAgain.inputAccessoryView)
     }
 
+    /// SwiftUI puts the new editor into its window some time after making it, and on a busy CI
+    /// runner that took longer than the second the handoff used to give the keyboard back in, so
+    /// the Formatted editor came back without it (GOTCHAS #156).
+    func testHandoffGivesTheKeyboardToAnEditorThatReachesItsWindowLate() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let testWindow = UIWindow(windowScene: scene)
+        self.window = testWindow
+        testWindow.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let host = UIViewController()
+        testWindow.rootViewController = host
+        testWindow.makeKeyAndVisible()
+
+        let controller = IOSEditorController()
+        controller.activity = DocumentActivityModel(startingIn: .writing)
+        let outgoing = MarkdownEditingTextView.makeTextKit1()
+        outgoing.text = "Hello **world**"
+        outgoing.frame = host.view.bounds
+        host.view.addSubview(outgoing)
+        controller.attach(outgoing)
+        XCTAssertTrue(outgoing.becomeFirstResponder())
+
+        let incoming = MarkdownEditingTextView.makeTextKit1()
+        incoming.text = "Hello **world**"
+        incoming.frame = host.view.bounds
+        controller.attach(incoming)
+        // Longer than the old one-second allowance before the editor has a window
+        pump(1.5)
+        XCTAssertFalse(incoming.isFirstResponder)
+        outgoing.removeFromSuperview()
+        host.view.addSubview(incoming)
+        wait { incoming.isFirstResponder }
+        XCTAssertTrue(incoming.isFirstResponder, "the editor didn't get the keyboard once it was in its window")
+        pump(0.5)
+    }
+
+    /// A quick switch back: the editor that was left doesn't take the keyboard when it shows up again.
+    func testHandoffStopsOnceTheControllerHasMovedOn() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let testWindow = UIWindow(windowScene: scene)
+        self.window = testWindow
+        testWindow.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let host = UIViewController()
+        testWindow.rootViewController = host
+        testWindow.makeKeyAndVisible()
+
+        let controller = IOSEditorController()
+        controller.activity = DocumentActivityModel(startingIn: .writing)
+        let first = MarkdownEditingTextView.makeTextKit1()
+        first.frame = host.view.bounds
+        host.view.addSubview(first)
+        controller.attach(first)
+        XCTAssertTrue(first.becomeFirstResponder())
+
+        let left = MarkdownEditingTextView.makeTextKit1()
+        left.frame = host.view.bounds
+        controller.attach(left)
+        controller.attach(first)
+        pump(0.2)
+        host.view.addSubview(left)
+        first.resignFirstResponder()
+        pump(0.5)
+        XCTAssertFalse(left.isFirstResponder, "an editor the controller had moved on from took the keyboard")
+    }
+
+    // MARK: - A kept editor put back in a new host (EditorViewRetainer)
+
+    private func hostInWindow() throws -> UIViewController {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let testWindow = UIWindow(windowScene: scene)
+        self.window = testWindow
+        testWindow.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let host = UIViewController()
+        testWindow.rootViewController = host
+        testWindow.makeKeyAndVisible()
+        return host
+    }
+
+    private func keptEditor(in host: UIViewController) -> (EditorViewRetainer<MarkdownEditingTextView>, MarkdownEditingTextView) {
+        let retainer = EditorViewRetainer<MarkdownEditingTextView>()
+        let textView = MarkdownEditingTextView.makeTextKit1()
+        textView.text = "Hello **world**"
+        textView.frame = host.view.bounds
+        host.view.addSubview(textView)
+        retainer.keep(textView, key: nil)
+        return (retainer, textView)
+    }
+
+    /// The new host took more than a second to be made (a busy device or CI runner): the editor
+    /// still gets the keyboard back (GOTCHAS #156).
+    func testAKeptEditorGetsTheKeyboardBackAfterASlowRebuild() throws {
+        let host = try hostInWindow()
+        let (retainer, textView) = keptEditor(in: host)
+        XCTAssertTrue(textView.becomeFirstResponder())
+        retainer.dismantled(textView)
+        textView.removeFromSuperview()
+        pump(1.5)
+        retainer.reattached(textView)
+        host.view.addSubview(textView)
+        wait { textView.isFirstResponder }
+        XCTAssertTrue(textView.isFirstResponder, "the kept editor didn't get the keyboard back")
+        pump(0.5)
+    }
+
+    /// Something else started editing while the editor was out of its host: it doesn't take the
+    /// keyboard back when it's put back.
+    func testAKeptEditorLeavesTheKeyboardAloneIfSomethingElseEditedMeanwhile() throws {
+        let host = try hostInWindow()
+        let (retainer, textView) = keptEditor(in: host)
+        XCTAssertTrue(textView.becomeFirstResponder())
+        retainer.dismantled(textView)
+        textView.removeFromSuperview()
+        let field = UITextField(frame: CGRect(x: 0, y: 0, width: 200, height: 44))
+        host.view.addSubview(field)
+        XCTAssertTrue(field.becomeFirstResponder())
+        field.resignFirstResponder()
+        retainer.reattached(textView)
+        host.view.addSubview(textView)
+        pump(0.5)
+        XCTAssertFalse(textView.isFirstResponder, "the kept editor took the keyboard after something else had it")
+    }
+
+    /// The new host was made before the old one went: the old one going doesn't leave a note that
+    /// the editor had the keyboard, so the keyboard the person put away later stays away.
+    func testANewHostMadeFirstLeavesNoStaleFocus() throws {
+        let host = try hostInWindow()
+        let (retainer, textView) = keptEditor(in: host)
+        XCTAssertTrue(textView.becomeFirstResponder())
+        retainer.reattached(textView)
+        pump(1.5)
+        retainer.dismantled(textView)
+        XCTAssertTrue(textView.resignFirstResponder())
+        // A later rebuild
+        retainer.dismantled(textView)
+        retainer.reattached(textView)
+        pump(0.5)
+        XCTAssertFalse(textView.isFirstResponder, "a keyboard put away came back on a rebuild")
+    }
+
     func testControllerHandoffWorksWhetherDetachPrecedesOrFollowsAttach() {
         let controller = IOSEditorController()
         let first = MarkdownEditingTextView.makeTextKit1()

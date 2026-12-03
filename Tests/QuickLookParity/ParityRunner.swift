@@ -366,7 +366,7 @@ func checkSharedTypography() -> [String] {
     if shared().font != .system { failures.append("an unknown font didn't fall back to System") }
     // Launch arguments hold numbers as strings
     if EditorTypography.read({ $0 == EditorTypography.Keys.textSize ? "22" : nil }).textSize != 22 { failures.append("a text size given as a string wasn't read") }
-    // The group's own values only: a suite also sees the process's domains (GOTCHAS #155)
+    // The group's own values only: a suite also sees the process's domains (GOTCHAS #157)
     // (registered defaults are in memory, and a suite's lookups fall through to them as well)
     UserDefaults.standard.register(defaults: [EditorTypography.Keys.textSize: 17.0])
     group.removeObject(forKey: EditorTypography.Keys.textSize)

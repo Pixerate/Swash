@@ -17,6 +17,11 @@ import UIKit
 #endif
 import PixerateAccount
 import PixerateStore
+import os
+
+/// Why a pause got no answer from Pixerate. Never the text: only the outcome, so a silent
+/// fallback can be told apart in Console (`subsystem:com.pixerate.Swash category:WritingPartner`).
+nonisolated private let partnerLogger = Logger(subsystem: "com.pixerate.Swash", category: "WritingPartner")
 
 nonisolated final class PixerateWritingBandleader: WritingBandleader, @unchecked Sendable {
     var provider: WritingPartnerProvider { .pixerate }
@@ -68,18 +73,24 @@ nonisolated final class PixerateWritingBandleader: WritingBandleader, @unchecked
             }
         } catch PixerateRefusal.subscriptionRequired {
             // Needs Pixerate Pro: handled quietly, falling back to None
+            partnerLogger.notice("text-lead refused: subscription required")
             return nil
         } catch PixerateRefusal.rateLimited {
             // 429: handled quietly, falling back to None
+            partnerLogger.notice("text-lead refused: rate limited")
             return nil
         } catch PixerateRefusal.signedOut {
-            // Signed out (401 or not signed in): handled quietly, falling back to None
+            // Signed out (401), or neither signed in nor an App Store customer session: Swash Pro can
+            // show as unlocked from the offline fallback with no session to send requests with
+            partnerLogger.notice("text-lead not sent: no Pixerate account or App Store customer session")
             return nil
         } catch PixerateRefusal.featureOff {
             // Feature disabled: handled quietly
+            partnerLogger.notice("text-lead not sent: feature off")
             return nil
         } catch {
             // Any other server or connection failure: fall back quietly to None
+            partnerLogger.notice("text-lead failed: \(String(describing: type(of: error)), privacy: .public)")
             return nil
         }
 
@@ -87,6 +98,7 @@ nonisolated final class PixerateWritingBandleader: WritingBandleader, @unchecked
             let decoder = JSONDecoder()
             return try decoder.decode(JazzTextLeadResponse.self, from: responseData)
         } catch {
+            partnerLogger.notice("text-lead response didn't decode")
             return nil
         }
     }
