@@ -2,8 +2,10 @@
 //  PixerateAccountSettings.swift
 //  Swash
 //
-//  The Swash Pro, Support ID, and optional Pixerate account sections of Settings, shared by the
-//  Mac's Account tab and the iOS Settings sheet (#60, #149).
+//  The Account settings shared by the Mac's Account tab and the iOS Settings sheet (#60, #149),
+//  in two parts kept apart: Swash's own (Swash Pro and the writing partner's privacy), then the
+//  optional Pixerate account, which shows only what pixerate.com/settings/account shows too
+//  (who is signed in, the team, the Support ID) and opens that page, signed in, for the rest.
 //
 
 import SwiftUI
@@ -20,6 +22,8 @@ struct PixerateAccountSections: View {
     @Environment(\.openURL) private var openURL
     @State private var showMovePurchaseAlert = false
     @State private var linkError: String?
+    /// The website path being opened, while its sign-in link is fetched.
+    @State private var openingPath: String?
 
     private var activeStore: PixerateStore { store ?? access.store }
     private var account: PixerateAccountClient { access.account }
@@ -29,14 +33,11 @@ struct PixerateAccountSections: View {
 
     var body: some View {
         Group {
+            // Swash's own
             swashProSection
-            if activeStore.supportId != nil {
-                Section("Support") {
-                    PixerateSupportIDRow(supportId: activeStore.supportId)
-                }
-            }
-            pixerateAccountSection
             privacySection
+            // The Pixerate account, the same as on pixerate.com
+            pixerateAccountSection
         }
         .onAppear {
             activeStore.lastError = nil
@@ -118,6 +119,12 @@ struct PixerateAccountSections: View {
             } else {
                 signedOut
             }
+            if activeStore.supportId != nil {
+                PixerateSupportIDRow(supportId: activeStore.supportId)
+            }
+            if isSignedIn {
+                accountButtons
+            }
             if let error = displayedAccountError {
                 Text(error)
                     .font(.footnote)
@@ -127,15 +134,9 @@ struct PixerateAccountSections: View {
         } header: {
             Text("Pixerate Account")
         } footer: {
-            if isSignedIn {
-                Text("Optional: sign in or create a free Pixerate account to manage your subscription on the web. Deleting your Pixerate account doesn't cancel an App Store subscription.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("Optional: sign in or create a free Pixerate account to manage your subscription on the web.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
+            Text(Self.accountFooter(signedIn: isSignedIn))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
         .alert(
             "This App Store purchase is linked to another Pixerate account. Move it to this account?",
@@ -185,19 +186,63 @@ struct PixerateAccountSections: View {
         } else if let team = account.activeTeam ?? displayedTeams.first {
             LabeledContent("Team", value: team.name)
         }
+    }
+
+    /// Manage and delete open pixerate.com signed in; deleting still asks the person to sign in
+    /// again there.
+    /// One row per button on iOS, where a form row is narrow; one row of buttons on macOS.
+    @ViewBuilder private var accountButtons: some View {
+        #if os(iOS)
+        webPageButton("Manage Account", path: PixerateAccess.accountPagePath)
+        webPageButton("Delete Account…", path: PixerateAccess.deleteAccountPagePath)
+        signOutButton
+        #else
         HStack {
-            Button("Manage account") {
-                openURL(PixerateAccess.manageAccountURL)
-            }
-            Button("Delete account…") {
-                openURL(PixerateAccess.deleteAccountURL)
-            }
+            webPageButton("Manage Account", path: PixerateAccess.accountPagePath)
+            webPageButton("Delete Account…", path: PixerateAccess.deleteAccountPagePath)
             Spacer()
-            Button("Sign Out", role: .destructive) {
-                linkError = nil
-                access.signOut()
+            signOutButton
+        }
+        #endif
+    }
+
+    /// Opens a page of pixerate.com signed in, with a spinner while the link is fetched.
+    private func webPageButton(_ title: String, path: String) -> some View {
+        Button {
+            openWebPage(path)
+        } label: {
+            HStack {
+                Text(title)
+                if openingPath == path {
+                    Spacer()
+                    ProgressView().controlSize(.small)
+                }
             }
         }
+        .disabled(openingPath != nil)
+    }
+
+    private var signOutButton: some View {
+        Button("Sign Out", role: .destructive) {
+            linkError = nil
+            access.signOut()
+        }
+        .disabled(openingPath != nil)
+    }
+
+    private func openWebPage(_ path: String) {
+        openingPath = path
+        Task {
+            let url = await access.webPageURL(path: path)
+            openingPath = nil
+            openURL(url)
+        }
+    }
+
+    static func accountFooter(signedIn: Bool) -> String {
+        signedIn
+            ? "Your account, its teams and subscriptions are on pixerate.com. Deleting the account doesn't cancel App Store subscriptions."
+            : "Optional: sign in or create a free Pixerate account to collaborate and to manage your account on pixerate.com."
     }
 
     private func signInAndLink() async {
@@ -238,7 +283,7 @@ struct PixerateAccountSections: View {
             Label("Copyedit's fixes while you type, and its suggestions from Apple Intelligence, stay on this device and are free. Ghostwrite and suggestions from Pixerate are part of Swash Pro.", systemImage: "sparkles")
             Link("What the writing partner sends", destination: WritingPartnerPrivacy.url)
         } header: {
-            Text("Privacy")
+            Text("Writing Partner Privacy")
         }
         .font(.callout)
     }
