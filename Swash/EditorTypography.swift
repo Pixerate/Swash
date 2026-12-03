@@ -109,11 +109,21 @@ struct EditorTypography: Hashable {
 
     /// The settings saved in `defaults`, with the defaults for anything missing or unreadable.
     static func read(from defaults: UserDefaults) -> EditorTypography {
+        read { defaults.object(forKey: $0) }
+    }
+
+    /// The settings in a set of stored values (such as a defaults domain), with the defaults for
+    /// anything missing or unreadable. Numbers may be stored as strings (launch arguments).
+    static func read(_ value: (String) -> Any?) -> EditorTypography {
         var typography = EditorTypography()
-        if let raw = defaults.string(forKey: Keys.font), let font = TypographyFont(rawValue: raw) { typography.font = font }
-        if defaults.object(forKey: Keys.textSize) != nil { typography.textSize = clampedSize(defaults.double(forKey: Keys.textSize)) }
-        if let raw = defaults.string(forKey: Keys.lineWidth), let width = TypographyLineWidth(rawValue: raw) { typography.lineWidth = width }
-        if let raw = defaults.string(forKey: Keys.theme), let theme = EditorTheme(rawValue: raw) { typography.theme = theme }
+        if let raw = value(Keys.font) as? String, let font = TypographyFont(rawValue: raw) { typography.font = font }
+        if let size = value(Keys.textSize) as? NSNumber {
+            typography.textSize = clampedSize(size.doubleValue)
+        } else if let raw = value(Keys.textSize) as? String, let size = Double(raw) {
+            typography.textSize = clampedSize(size)
+        }
+        if let raw = value(Keys.lineWidth) as? String, let width = TypographyLineWidth(rawValue: raw) { typography.lineWidth = width }
+        if let raw = value(Keys.theme) as? String, let theme = EditorTheme(rawValue: raw) { typography.theme = theme }
         return typography
     }
 
@@ -246,19 +256,29 @@ enum SharedTypography {
 
     /// What Quick Look shows with: the app's settings when they have been shared, else the defaults.
     static var forQuickLook: EditorTypography {
-        suite.map { EditorTypography.read(from: $0) } ?? EditorTypography()
+        guard let groupIdentifier, let suite else { return EditorTypography() }
+        return read(from: suite, domain: groupIdentifier)
     }
 
-    /// Copies the typography keys from `source` into `destination`, removing those `source` lacks,
-    /// and writes only what changed. Returns whether anything did.
+    /// The settings stored in the `domain` of `defaults` itself. A suite's `object(forKey:)` also
+    /// searches the process's own domains (launch arguments, its standard defaults), so it would
+    /// see the app's settings in the app and the extension's in the extension (GOTCHAS #155).
+    static func read(from defaults: UserDefaults, domain: String) -> EditorTypography {
+        let stored = defaults.persistentDomain(forName: domain) ?? [:]
+        return EditorTypography.read { stored[$0] }
+    }
+
+    /// Copies the app's typography settings from `source` into `domain` of `destination`, removing
+    /// those `source` lacks, and writes only what changed. Returns whether anything did.
     @discardableResult
-    static func mirror(from source: UserDefaults, to destination: UserDefaults) -> Bool {
+    static func mirror(from source: UserDefaults, to destination: UserDefaults, domain: String) -> Bool {
+        let stored = destination.persistentDomain(forName: domain) ?? [:]
         var changed = false
         for key in [EditorTypography.Keys.font, EditorTypography.Keys.textSize, EditorTypography.Keys.lineWidth, EditorTypography.Keys.theme] {
-            let value = source.object(forKey: key)
-            let current = destination.object(forKey: key)
-            if let value = value as? NSObject {
-                if (current as? NSObject) != value { destination.set(value, forKey: key); changed = true }
+            let value = source.object(forKey: key) as? NSObject
+            let current = stored[key] as? NSObject
+            if let value {
+                if current != value { destination.set(value, forKey: key); changed = true }
             } else if current != nil {
                 destination.removeObject(forKey: key); changed = true
             }
@@ -270,10 +290,10 @@ enum SharedTypography {
 
     /// The app keeps the group's copy current: now, and whenever its own defaults change.
     static func startMirroring() {
-        guard observer == nil, let suite else { return }
-        mirror(from: .standard, to: suite)
+        guard observer == nil, let groupIdentifier, let suite else { return }
+        mirror(from: .standard, to: suite, domain: groupIdentifier)
         observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main) { _ in
-            mirror(from: .standard, to: suite)
+            mirror(from: .standard, to: suite, domain: groupIdentifier)
         }
     }
 }

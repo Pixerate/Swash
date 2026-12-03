@@ -347,23 +347,31 @@ func checkSharedTypography() -> [String] {
     guard let app = UserDefaults(suiteName: appName), let group = UserDefaults(suiteName: groupName) else { return ["could not make test defaults"] }
     defer { app.removePersistentDomain(forName: appName); group.removePersistentDomain(forName: groupName) }
 
-    if EditorTypography.read(from: group) != EditorTypography() { failures.append("empty group defaults should read as the defaults") }
+    func shared() -> EditorTypography { SharedTypography.read(from: group, domain: groupName) }
+    if shared() != EditorTypography() { failures.append("empty group defaults should read as the defaults") }
     app.set(TypographyFont.serif.rawValue, forKey: EditorTypography.Keys.font)
     app.set(19.0, forKey: EditorTypography.Keys.textSize)
     app.set(TypographyLineWidth.readable.rawValue, forKey: EditorTypography.Keys.lineWidth)
     app.set(EditorTheme.ocean.rawValue, forKey: EditorTypography.Keys.theme)
-    if !SharedTypography.mirror(from: app, to: group) { failures.append("mirroring new settings reported no change") }
+    if !SharedTypography.mirror(from: app, to: group, domain: groupName) { failures.append("mirroring new settings reported no change") }
     let expected = EditorTypography(font: .serif, textSize: 19, lineWidth: .readable, theme: .ocean)
-    if EditorTypography.read(from: group) != expected { failures.append("mirrored settings read back as \(EditorTypography.read(from: group))") }
-    if SharedTypography.mirror(from: app, to: group) { failures.append("mirroring unchanged settings rewrote them") }
+    if shared() != expected { failures.append("mirrored settings read back as \(shared())") }
+    if SharedTypography.mirror(from: app, to: group, domain: groupName) { failures.append("mirroring unchanged settings rewrote them") }
     app.removeObject(forKey: EditorTypography.Keys.theme)
     app.set(99.0, forKey: EditorTypography.Keys.textSize)
-    SharedTypography.mirror(from: app, to: group)
-    let read = EditorTypography.read(from: group)
-    if read.theme != .system { failures.append("a setting reset in the app stayed in the group (\(read.theme))") }
-    if read.textSize != EditorTypography.maxTextSize { failures.append("an out-of-range size wasn't clamped (\(read.textSize))") }
+    SharedTypography.mirror(from: app, to: group, domain: groupName)
+    if shared().theme != .system { failures.append("a setting reset in the app stayed in the group (\(shared().theme))") }
+    if shared().textSize != EditorTypography.maxTextSize { failures.append("an out-of-range size wasn't clamped (\(shared().textSize))") }
     group.set("no-such-font", forKey: EditorTypography.Keys.font)
-    if EditorTypography.read(from: group).font != .system { failures.append("an unknown font didn't fall back to System") }
+    if shared().font != .system { failures.append("an unknown font didn't fall back to System") }
+    // Launch arguments hold numbers as strings
+    if EditorTypography.read({ $0 == EditorTypography.Keys.textSize ? "22" : nil }).textSize != 22 { failures.append("a text size given as a string wasn't read") }
+    // The group's own values only: a suite also sees the process's domains (GOTCHAS #155)
+    // (registered defaults are in memory, and a suite's lookups fall through to them as well)
+    UserDefaults.standard.register(defaults: [EditorTypography.Keys.textSize: 17.0])
+    group.removeObject(forKey: EditorTypography.Keys.textSize)
+    if group.object(forKey: EditorTypography.Keys.textSize) == nil { failures.append("expected the suite to fall through to registered defaults") }
+    if shared().textSize != EditorTypography.defaultTextSize { failures.append("the group read the process's own text size (\(shared().textSize))") }
     // An unsigned process has no group, and Quick Look then shows the defaults
     if SharedTypography.groupIdentifier == nil, SharedTypography.forQuickLook != EditorTypography() {
         failures.append("without an App Group, Quick Look should use the defaults")
