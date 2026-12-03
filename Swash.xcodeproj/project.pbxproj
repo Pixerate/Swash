@@ -1872,7 +1872,7 @@
 			repositoryURL = "https://github.com/Pixerate/PixerateAccount";
 			requirement = {
 				kind = upToNextMinorVersion;
-				minimumVersion = 0.4.1;
+				minimumVersion = 0.5.0;
 			};
 		};
 		0460F1A030045F6A00853817 /* XCRemoteSwiftPackageReference "flair" */ = {

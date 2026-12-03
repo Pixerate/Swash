@@ -96,7 +96,6 @@ final class PixerateAccess {
     }
 
     @ObservationIgnored private let now: @Sendable () -> Date
-    @ObservationIgnored private let session: URLSession
 
     init(
         account: PixerateAccountClient,
@@ -112,7 +111,6 @@ final class PixerateAccess {
         self.account = account
         self.isPreview = isPreview
         self.now = now
-        self.session = session
         if let store {
             self.store = store
         } else {
@@ -249,45 +247,16 @@ final class PixerateAccess {
 
     // MARK: Website
 
-    /// `path` on the Pixerate website, opened signed in as this account when it can be: the app's
-    /// key buys a one-time link to `/auth/handoff` (`POST /api/auth/handoff`) whose code sits in
-    /// the fragment and works once, for 60 seconds, so the key itself never goes in a URL. Signed
-    /// out, or when the server refuses, it's the plain page, where the person can sign in.
+    /// `path` on the Pixerate website, opened signed in as this account when it can be
+    /// (`PixerateAccountClient.webSignInURL`: a one-time, 60-second code in the link's fragment, so
+    /// the key itself never goes in a URL). Signed out, or when the server refuses, it's the plain
+    /// page, where the person can sign in.
     func webPageURL(path: String) async -> URL {
-        let plain = Self.webURL(baseURL: account.baseURL, path: path)
         guard !isPreview, account.isAuthenticated,
-              let body = try? JSONSerialization.data(withJSONObject: ["returnTo": path]),
-              let request = try? account.authorizedRequest(path: "/api/auth/handoff", method: "POST", body: body),
-              case let (data, response)? = await Self.load(request, session: session),
-              let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status),
-              let raw = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["url"] as? String,
-              let url = URL(string: raw),
-              Self.isHandoffURL(url, baseURL: account.baseURL) else {
-            return plain
+              let url = try? await account.webSignInURL(path: path) else {
+            return account.webURL(path: path)
         }
         return url
-    }
-
-    private static func load(_ request: URLRequest, session: URLSession) async -> (Data, URLResponse)? {
-        try? await session.data(for: request)
-    }
-
-    nonisolated static func webURL(baseURL: URL, path: String) -> URL {
-        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
-        components?.path = path
-        components?.query = nil
-        components?.fragment = nil
-        return components?.url ?? baseURL
-    }
-
-    /// Only the website's own handoff page, with its code, is opened, whatever the server says.
-    nonisolated static func isHandoffURL(_ url: URL, baseURL: URL) -> Bool {
-        url.scheme?.lowercased() == baseURL.scheme?.lowercased()
-            && url.host?.lowercased() == baseURL.host?.lowercased()
-            && url.port == baseURL.port
-            && url.path == "/auth/handoff"
-            && url.query == nil
-            && url.fragment?.isEmpty == false
     }
 
     func selectTeam(_ teamId: String) {
