@@ -337,7 +337,7 @@ final class IPadViewModeShortcutTests: XCTestCase {
     }
 
     /// The new host took more than a second to be made (a busy device or CI runner): the editor
-    /// still gets the keyboard back (GOTCHAS #152).
+    /// still gets the keyboard back (GOTCHAS #155).
     func testAKeptEditorGetsTheKeyboardBackAfterASlowRebuild() throws {
         let host = try hostInWindow()
         let (retainer, textView) = keptEditor(in: host)
