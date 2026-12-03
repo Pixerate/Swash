@@ -90,9 +90,15 @@ final class SwashEditorController {
     /// document screen first appears.
     @MainActor var activity: DocumentActivityModel? {
         didSet {
-            // Editable the moment the document enters writing, so a trigger can go on to edit
-            activity?.onEnterWriting(for: self) { [weak self] in self?.applyActivity() }
+            // Editable the moment the document enters writing, so a trigger can go on to edit, and
+            // the on-device model warms then rather than when the document opened (PR 9)
+            activity?.onEnterWriting(for: self) { [weak self] in
+                self?.applyActivity()
+                self?.prewarmWritingPartner()
+            }
             applyActivity()
+            // A document that opens for writing (a new one) warms as it opens
+            if activity?.isWriting == true { prewarmWritingPartner() }
         }
     }
     /// Whether the editor takes edits: while the document is being written, or before the document
@@ -101,10 +107,22 @@ final class SwashEditorController {
 
     /// Makes the editor on screen read-only while the document is being read (selectable, so
     /// selecting, copying, Look Up and Find still work) and editable while it's being written.
+    /// The system's spelling and grammar underlines are off while reading (PR 9).
     @MainActor func applyActivity() {
-        guard let textView, textView.isEditable != isWriting else { return }
+        guard let textView else { return }
+        if activity != nil, let coordinator {
+            MacWritingPartnerHost.host(for: textView, coordinator: coordinator)?.setReading(!isWriting)
+        }
+        guard textView.isEditable != isWriting else { return }
         textView.isEditable = isWriting
         if isWriting { coordinator?.holdCaretCentringForEntry() }
+    }
+
+    /// Warms the writing partner's on-device model, if the document is being written and the
+    /// partner would use it (`WritingPartnerSession.prewarmBandleaderIfNeeded`).
+    @MainActor func prewarmWritingPartner() {
+        guard let textView, let coordinator else { return }
+        coordinator.writingPartner.prewarmBandleaderIfNeeded(in: textView, coordinator: coordinator)
     }
 
     /// Moves the document into writing for a command that edits (a format or insert command, from
@@ -1301,6 +1319,12 @@ class SwashNSTextView: NSTextView {
             guard let coordinator = delegate as? SwashTextView.Coordinator else { return false }
             return !coordinator.writingPartner.marks.isEmpty
         }
+        // Reading shows no underlines (PR 9): the person's spelling and grammar choices apply, and
+        // can be changed, once the document is being written
+        if !isEditable, item.action == #selector(toggleContinuousSpellChecking(_:))
+            || item.action == #selector(toggleGrammarChecking(_:)) {
+            return false
+        }
         // NSTextView disables Paste while it isn't editable; pasting while reading enters writing
         if !isEditable, item.action == #selector(paste(_:)) || item.action == #selector(pasteAsPlainText(_:)) {
             guard acceptsWritingTriggers else { return false }
@@ -1454,9 +1478,8 @@ class SwashNSTextView: NSTextView {
         NotificationCenter.default.addObserver(self, selector: #selector(handleFolderAccessGranted), name: FolderAccessManager.accessGrantedNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleFolderAccessGranted), name: WidgetTrustManager.trustDidChangeNotification, object: nil)
 
-        if window.isKeyWindow, let coordinator = self.delegate as? SwashTextView.Coordinator {
-            coordinator.writingPartner.prewarmBandleaderIfNeeded(in: self, coordinator: coordinator)
-        }
+        // Opening a document doesn't warm the writing partner's model: entering writing does
+        // (`SwashEditorController.activity`), and so does the window becoming key while writing
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
             self?.handleWindowUpdated()
@@ -1806,11 +1829,9 @@ struct SwashTextView: NSViewRepresentable {
         // A different document in this editor: drop the on-device session so one document's
         // paragraphs never reach another's prompts (SWA-30). Saving an untitled document
         // (nil -> URL) is the same document and keeps it.
+        // The next document warms when it enters writing (`SwashEditorController.activity`), not here.
         if baseChanged && context.coordinator.lastBaseURL != nil {
             context.coordinator.writingPartner.documentDidChange()
-            if textView.window?.isKeyWindow == true {
-                context.coordinator.writingPartner.prewarmBandleaderIfNeeded(in: textView, coordinator: context.coordinator)
-            }
         }
         
         // Highlight if the text was updated, if style parameters changed, if baseURL updated, or on first run.

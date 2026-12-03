@@ -56,6 +56,91 @@ final class ReadingEditorTests: XCTestCase {
         XCTAssertNil(textView.inputAccessoryView)
     }
 
+    // MARK: Spelling underlines (READING_AND_WRITING_PLAN.md, PR 9)
+
+    private static let misspelt = "Thiss sentense has sevral mispelled wurds in it."
+
+    /// Whether UIKit has drawn any spelling underlines: it draws them in a private underline view's
+    /// shape layer (`_UITextUnderlineView`, iOS 27.2), so an empty path means nothing is marked. The
+    /// simulator's test host never draws them (the path stays empty with checking on, though
+    /// `UITextChecker` finds the words), so the tests also check `spellCheckingType` (GOTCHAS #152).
+    private func hasSpellingUnderlines(_ textView: UITextView) -> Bool {
+        func search(_ view: UIView) -> Bool {
+            if String(describing: type(of: view)).contains("UnderlineView") {
+                let shapes = (view.layer.sublayers ?? []).compactMap { $0 as? CAShapeLayer }
+                if shapes.contains(where: { ($0.path?.boundingBoxOfPath.width ?? 0) > 0 }) { return true }
+            }
+            return view.subviews.contains(where: search)
+        }
+        return search(textView)
+    }
+
+    /// Turns the writing partner off until the test ends: with Suggestions on, it turns the
+    /// system's checking off itself while writing (#315).
+    private func partnerOff() {
+        let key = WritingPartnerDefaults.mode
+        let saved = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(WritingPartnerMode.off.rawValue, forKey: key)
+        addTeardownBlock {
+            if let saved { UserDefaults.standard.set(saved, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+    }
+
+    func testReadingTurnsSpellCheckingOffAndWritingTurnsItBackOn() throws {
+        partnerOff()
+        let harness = try makeHarness(Self.misspelt)
+        let model = DocumentActivityModel(startingIn: .reading)
+        harness.controller.activity = model
+        harness.pump(0.5)
+        XCTAssertEqual(harness.textView.spellCheckingType, .no, "checking is on while reading")
+        XCTAssertFalse(hasSpellingUnderlines(harness.textView), "a misspelling is marked while reading")
+
+        // A tap in the text enters writing with the keyboard
+        harness.select(raw: NSRange(location: (Self.misspelt as NSString).length, length: 0))
+        XCTAssertTrue(harness.textView.enterWriting(.caret, focus: true))
+        XCTAssertTrue(model.isWriting)
+        XCTAssertEqual(harness.textView.spellCheckingType, .default, "checking didn't come back on entering writing")
+        // SwiftUI updates while writing keep it on
+        harness.setWritingOptions(WritingOptions())
+        XCTAssertEqual(harness.textView.spellCheckingType, .default)
+    }
+
+    func testCheckingGoesOffWhenTheEditorIsHandedADocumentBeingRead() throws {
+        // An editor that was writing before the document screen handed over its model (the model
+        // arrives after the editor is on screen) stops checking once the model says it's reading
+        partnerOff()
+        let harness = try makeHarness(Self.misspelt)
+        harness.textView.becomeFirstResponder()
+        harness.type(" ")
+        XCTAssertEqual(harness.textView.spellCheckingType, .default)
+        harness.textView.resignFirstResponder()
+        harness.controller.activity = DocumentActivityModel(startingIn: .reading)
+        harness.pump()
+        XCTAssertEqual(harness.textView.spellCheckingType, .no)
+        XCTAssertFalse(hasSpellingUnderlines(harness.textView), "underlines drawn before reading are still on screen")
+    }
+
+    func testPartnerAndReadingBothKeepCheckingOffUntilNeitherDoes() throws {
+        // The partner's marks standing in for the system's (#315) and reading are separate reasons:
+        // the partner letting go while reading leaves checking off, and in writing the partner
+        // alone keeps it off. The partner session owns the flag in the app and resets it as the
+        // document enters writing, so the partner is off here (its session then only ever clears
+        // the flag) and the flag is set again after entering writing.
+        partnerOff()
+        let harness = try makeHarness(Self.misspelt)
+        let model = DocumentActivityModel(startingIn: .reading)
+        harness.controller.activity = model
+        harness.textView.partnerHidesSpellingUnderlines = true
+        harness.textView.partnerHidesSpellingUnderlines = false
+        XCTAssertEqual(harness.textView.spellCheckingType, .no, "the partner letting go turned checking on while reading")
+        XCTAssertTrue(model.enterWriting(.caret))
+        XCTAssertEqual(harness.textView.spellCheckingType, .default)
+        harness.textView.partnerHidesSpellingUnderlines = true
+        XCTAssertEqual(harness.textView.spellCheckingType, .no, "the partner can't keep checking off while writing")
+        harness.textView.partnerHidesSpellingUnderlines = false
+        XCTAssertEqual(harness.textView.spellCheckingType, .default)
+    }
+
     func testReadingStillSelectsAndCopies() throws {
         let harness = try makeHarness("Some words to copy while reading.")
         harness.controller.activity = DocumentActivityModel(startingIn: .reading)

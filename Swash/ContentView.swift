@@ -948,7 +948,8 @@ struct ContentView: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(.secondary)
 
-                if isPartnerPaused {
+                // The partner's status is writing-only: reading shows nothing of it (PR 9)
+                if isPartnerPaused && activity.isWriting {
                     Text("•")
                         .font(.system(size: 11))
                         .foregroundColor(.secondary.opacity(0.5))
@@ -970,7 +971,7 @@ struct ContentView: View {
                     .accessibilityIdentifier("WritingPartnerPausedStatusButton")
                 }
 
-                if partnerMarkCount > 0 {
+                if partnerMarkCount > 0 && activity.isWriting {
                     Text("•")
                         .font(.system(size: 11))
                         .foregroundColor(.secondary.opacity(0.5))
@@ -2459,6 +2460,14 @@ private struct WritingPartnerModeIntroductionModifier: ViewModifier {
 /// command moves it into writing (READING_AND_WRITING_PLAN.md section 1.2).
 #Preview("macOS Editor - Reading") {
     @Previewable @State var document = SwashSampleDocument.standard
+    ContentView(document: $document, startingIn: .reading)
+}
+
+/// Reading shows no marks on the text: no spelling or grammar underlines and no writing partner
+/// (READING_AND_WRITING_PLAN.md, PR 9). Click into the text: the system's underlines come back,
+/// and the partner introduces itself at the first keystroke, not before.
+#Preview("macOS Editor - Reading, Misspelt Text") {
+    @Previewable @State var document = SwashSampleDocument.misspelt
     ContentView(document: $document, startingIn: .reading)
 }
 
