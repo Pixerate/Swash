@@ -775,6 +775,32 @@ do {
     check(customSettings.genre == .prose, "Genre is prose")
     check(customSettings.isPunctuateDisabled == false, "Punctuate is enabled for prose")
     check(customSettings.disabledRules.contains(.sentenceCase), "Disabled rules include sentenceCase")
+
+    // An unchanged answer keeps the paragraph's settings, following it as it grows (Pixerate/pixerate#858)
+    let grown = ParagraphVoiceSettings.keeping(poemSettings, for: NSRange(location: 0, length: 24))
+    check(grown?.genre == .poem && grown?.isPunctuateDisabled == true, "Unchanged keeps the poem's settings")
+    check(grown?.paragraphRange == NSRange(location: 0, length: 24), "Kept settings follow the grown paragraph")
+    check(ParagraphVoiceSettings.keeping(poemSettings, for: NSRange(location: 40, length: 12)) == nil,
+          "Another paragraph's settings aren't kept for this one")
+    check(ParagraphVoiceSettings.keeping(nil, for: NSRange(location: 0, length: 10)) == nil, "No settings, nothing kept")
+}
+
+// 5b. Unchanged answers on the wire (Pixerate/pixerate#858)
+do {
+    let req = JazzTextLeadRequest(paragraph: "roses are red", acceptsUnchanged: true)
+    let reqJSON = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(req))) as? [String: Any]
+    check(reqJSON?["acceptsUnchanged"] as? Bool == true, "Request sends acceptsUnchanged when set")
+    let legacyReqJSON = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(JazzTextLeadRequest(paragraph: "x")))) as? [String: Any]
+    check(legacyReqJSON?["acceptsUnchanged"] == nil, "Request leaves acceptsUnchanged out when unset")
+
+    let unchangedJSON = #"{"genre":"prose","palette":[],"suggestions":[],"why":"","unchanged":true}"#
+    let unchanged = try? JSONDecoder().decode(JazzTextLeadResponse.self, from: Data(unchangedJSON.utf8))
+    check(unchanged?.unchanged == true, "Response decodes unchanged")
+    let fullJSON = #"{"genre":"poem","palette":[{"voice":"punctuate","strength":0}],"why":"Poem"}"#
+    let full = try? JSONDecoder().decode(JazzTextLeadResponse.self, from: Data(fullJSON.utf8))
+    check(full?.unchanged == false, "A response without the marker is applied as usual")
+    let reencoded = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(full!))) as? [String: Any]
+    check(reencoded?["unchanged"] == nil, "unchanged is only encoded when true")
 }
 
 // 6. Session memory tests

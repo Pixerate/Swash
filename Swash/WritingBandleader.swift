@@ -594,6 +594,11 @@ nonisolated struct JazzTextLeadRequest: Codable, Sendable, Equatable {
     /// The partner's level (#229). Absent means `copyedit`, which is what a server that predates
     /// the field does.
     var engagementMode: JazzTextEngagementMode?
+    /// Whether this client understands `unchanged` answers (`JazzTextLeadResponse.unchanged`), so the
+    /// server may skip its model call when nothing needs changing (Pixerate/pixerate#858). Only the
+    /// editor's pause tier sends it, since it keeps the paragraph's voice settings on such an answer;
+    /// absent, the server always answers with a full palette.
+    var acceptsUnchanged: Bool?
 
     init(
         paragraph: String,
@@ -604,7 +609,8 @@ nonisolated struct JazzTextLeadRequest: Codable, Sendable, Equatable {
         teamId: String? = nil,
         language: String? = nil,
         feedback: [JazzTextFeedbackItem]? = nil,
-        engagementMode: JazzTextEngagementMode? = nil
+        engagementMode: JazzTextEngagementMode? = nil,
+        acceptsUnchanged: Bool? = nil
     ) {
         self.paragraph = paragraph
         self.before = before
@@ -615,6 +621,7 @@ nonisolated struct JazzTextLeadRequest: Codable, Sendable, Equatable {
         self.language = language
         self.feedback = feedback
         self.engagementMode = engagementMode
+        self.acceptsUnchanged = acceptsUnchanged
     }
 
     enum CodingKeys: String, CodingKey {
@@ -627,6 +634,7 @@ nonisolated struct JazzTextLeadRequest: Codable, Sendable, Equatable {
         case language
         case feedback
         case engagementMode
+        case acceptsUnchanged
     }
 
     init(from decoder: Decoder) throws {
@@ -640,6 +648,7 @@ nonisolated struct JazzTextLeadRequest: Codable, Sendable, Equatable {
         self.language = try container.decodeIfPresent(String.self, forKey: .language)
         self.feedback = try container.decodeIfPresent([JazzTextFeedbackItem].self, forKey: .feedback)
         self.engagementMode = try container.decodeIfPresent(JazzTextEngagementMode.self, forKey: .engagementMode)
+        self.acceptsUnchanged = try container.decodeIfPresent(Bool.self, forKey: .acceptsUnchanged)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -653,6 +662,7 @@ nonisolated struct JazzTextLeadRequest: Codable, Sendable, Equatable {
         try container.encodeIfPresent(language, forKey: .language)
         try container.encodeIfPresent(feedback, forKey: .feedback)
         try container.encodeIfPresent(engagementMode, forKey: .engagementMode)
+        try container.encodeIfPresent(acceptsUnchanged, forKey: .acceptsUnchanged)
     }
 }
 
@@ -664,6 +674,10 @@ nonisolated struct JazzTextLeadResponse: Codable, Sendable, Equatable {
     var vocabulary: [String]?
     var why: String
     var fuelBalance: Int?
+    /// The bandleader has nothing to change (Pixerate/pixerate#858): keep the paragraph's current
+    /// genre, palette and disabled rules and show no suggestions. `genre`, `palette`, `suggestions`
+    /// and `why` are placeholders then. Only sent when the request set `acceptsUnchanged`.
+    var unchanged: Bool
 
     init(
         genre: JazzTextGenre,
@@ -672,7 +686,8 @@ nonisolated struct JazzTextLeadResponse: Codable, Sendable, Equatable {
         grammar: [JazzTextGrammarCorrection] = [],
         vocabulary: [String]? = nil,
         why: String,
-        fuelBalance: Int? = nil
+        fuelBalance: Int? = nil,
+        unchanged: Bool = false
     ) {
         self.genre = genre
         self.palette = palette
@@ -681,6 +696,7 @@ nonisolated struct JazzTextLeadResponse: Codable, Sendable, Equatable {
         self.vocabulary = vocabulary
         self.why = why
         self.fuelBalance = fuelBalance
+        self.unchanged = unchanged
     }
 
     enum CodingKeys: String, CodingKey {
@@ -691,6 +707,7 @@ nonisolated struct JazzTextLeadResponse: Codable, Sendable, Equatable {
         case vocabulary
         case why
         case fuelBalance
+        case unchanged
     }
 
     private struct LossySuggestion: Decodable {
@@ -709,6 +726,7 @@ nonisolated struct JazzTextLeadResponse: Codable, Sendable, Equatable {
         self.vocabulary = try container.decodeIfPresent([String].self, forKey: .vocabulary)
         self.why = try container.decode(String.self, forKey: .why)
         self.fuelBalance = try container.decodeIfPresent(Int.self, forKey: .fuelBalance)
+        self.unchanged = try container.decodeIfPresent(Bool.self, forKey: .unchanged) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -722,6 +740,9 @@ nonisolated struct JazzTextLeadResponse: Codable, Sendable, Equatable {
         try container.encodeIfPresent(vocabulary, forKey: .vocabulary)
         try container.encode(why, forKey: .why)
         try container.encodeIfPresent(fuelBalance, forKey: .fuelBalance)
+        if unchanged {
+            try container.encode(true, forKey: .unchanged)
+        }
     }
 }
 
@@ -1005,6 +1026,22 @@ nonisolated struct ParagraphVoiceSettings: Sendable, Equatable {
             disabledRules: rules,
             paragraphRange: paragraphRange
         )
+    }
+
+    /// The settings to keep when the bandleader answers `unchanged` for the paragraph at
+    /// `paragraphRange`: the current settings, following the paragraph as it grows when they were
+    /// read from it (they overlap it or start where it starts), or `nil` when they belong to another
+    /// paragraph or there are none, so that paragraph's settings aren't applied here.
+    static func keeping(
+        _ current: ParagraphVoiceSettings?,
+        for paragraphRange: NSRange
+    ) -> ParagraphVoiceSettings? {
+        guard var current else { return nil }
+        let sameParagraph = NSIntersectionRange(current.paragraphRange, paragraphRange).length > 0
+            || current.paragraphRange.location == paragraphRange.location
+        guard sameParagraph else { return nil }
+        current.paragraphRange = paragraphRange
+        return current
     }
 
     private static func mapRuleName(_ name: String) -> PunctuationRule? {

@@ -1814,7 +1814,8 @@ final class WritingPartnerSession {
             voices: voices,
             language: detectedLanguage == .english ? nil : detectedLanguage.rawValue,
             feedback: recentFeedback,
-            engagementMode: effectiveMode.engagementMode
+            engagementMode: effectiveMode.engagementMode,
+            acceptsUnchanged: true
         )
 
         leadTask?.cancel()
@@ -1845,8 +1846,13 @@ final class WritingPartnerSession {
         }
     }
 
+    /// `genre` is the genre read for the paragraph at `genreRange`, when the bandleader read one.
     @MainActor
-    private func evaluateShortSentences(in host: any WritingPartnerHost) {
+    private func evaluateShortSentences(
+        in host: any WritingPartnerHost,
+        genre: JazzTextGenre? = nil,
+        genreRange: NSRange? = nil
+    ) {
         let mode = effectiveMode
         guard mode != .off, !isPaused, !hasActiveIntroduction,
               !host.partnerHasMarkedText, host.partnerCanEdit,
@@ -1858,8 +1864,8 @@ final class WritingPartnerSession {
             in: host,
             rawText: rawText,
             caret: selection.location,
-            bandleaderResponse: nil,
-            bandleaderRange: nil,
+            bandleaderGenre: genre,
+            bandleaderRange: genreRange,
             existingRanges: []
         )
         let marking = WritingPartnerDefaults.suggestions(defaults)
@@ -1885,7 +1891,7 @@ final class WritingPartnerSession {
         in host: any WritingPartnerHost,
         rawText: String,
         caret: Int,
-        bandleaderResponse: JazzTextLeadResponse?,
+        bandleaderGenre: JazzTextGenre?,
         bandleaderRange: NSRange?,
         existingRanges: [NSRange]
     ) -> (automatic: [PartnerEdit], suggestions: [PartnerEdit]) {
@@ -1934,10 +1940,10 @@ final class WritingPartnerSession {
                 return false
             }
             let genre: JazzTextGenre
-            if let bandleaderResponse, let bandleaderRange,
+            if let bandleaderGenre, let bandleaderRange,
                edit.range.location >= bandleaderRange.location,
                NSMaxRange(edit.range) <= NSMaxRange(bandleaderRange) {
-                genre = bandleaderResponse.genre
+                genre = bandleaderGenre
                 if genre == .chat || genre == .poem || genre == .notes || genre == .heading || genre == .list {
                     return false
                 }
@@ -1992,6 +1998,28 @@ final class WritingPartnerSession {
         }
     }
 
+    /// The bandleader had nothing to change (`JazzTextLeadResponse.unchanged`, Pixerate/pixerate#858):
+    /// the paragraph keeps the voice settings it had (a poem stays unpunctuated), nothing new is
+    /// offered, and the local voices take the pause as they do when there is no bandleader.
+    @MainActor
+    private func applyUnchangedBandleaderResponse(
+        for paragraph: String,
+        paragraphRange: NSRange,
+        in host: any WritingPartnerHost
+    ) {
+        let kept = ParagraphVoiceSettings.keeping(paragraphVoiceSettings, for: paragraphRange)
+        if let kept {
+            paragraphVoiceSettings = kept
+        }
+        applyLocalProperCapitalsPauseEdits(
+            for: paragraph,
+            paragraphRange: paragraphRange,
+            in: host,
+            voiceSettings: kept
+        )
+        evaluateShortSentences(in: host, genre: kept?.genre, genreRange: kept?.paragraphRange)
+    }
+
     @MainActor
     private func applyBandleaderResponse(
         _ response: JazzTextLeadResponse,
@@ -2001,6 +2029,10 @@ final class WritingPartnerSession {
     ) {
         let mode = effectiveMode
         guard mode != .off, !isPaused, !hasActiveIntroduction else { return }
+        if response.unchanged {
+            applyUnchangedBandleaderResponse(for: paragraph, paragraphRange: paragraphRange, in: host)
+            return
+        }
         let spellingOn = WritingPartnerDefaults.spelling(defaults)
         let rawText = host.partnerRawText
         let flavor = host.partnerFlavor
@@ -2056,7 +2088,7 @@ final class WritingPartnerSession {
             in: host,
             rawText: rawText,
             caret: selection.location,
-            bandleaderResponse: response,
+            bandleaderGenre: response.genre,
             bandleaderRange: paragraphRange,
             existingRanges: plan.automaticEdits.map(\.range) + plan.offeredEdits.map(\.range) + grammarAutomatic.map(\.range) + grammarOffered.map(\.range)
         )
