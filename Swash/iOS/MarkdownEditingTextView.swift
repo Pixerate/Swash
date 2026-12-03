@@ -179,22 +179,30 @@ final class IOSEditorController {
             }
         }
         activity.openingFocusTaken()
-        keepOpeningFocus(of: textView, checks: 4)
+        keepOpeningFocus(of: textView, until: Date().addingTimeInterval(1), checks: 4,
+                         giveUp: Date().addingTimeInterval(10))
     }
 
     /// For a moment after taking opening focus, takes it back if the editor lost it while nothing
     /// else in the window has it: the keyboard process reports a document that just closed giving up
     /// the keyboard (opening a new note over another being written) a moment late, and UIKit then
     /// resigns the new editor too. Something else focused (a field the person tapped) is left alone.
-    private func keepOpeningFocus(of textView: MarkdownEditingTextView, checks: Int) {
-        guard checks > 0 else { return }
+    /// It lasts until `until` and for at least `checks` checks made with the editor in an active
+    /// window: on a busy device or CI runner a stalled main thread can make the clock run out in
+    /// one check, and a check made while the editor is out of its window (an iPhone Duo folding) or
+    /// the scene isn't active waits rather than ending the guard (GOTCHAS #152). `giveUp` bounds it.
+    private func keepOpeningFocus(of textView: MarkdownEditingTextView, until: Date, checks: Int, giveUp: Date) {
+        guard checks > 0 || Date() < until, Date() < giveUp else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self, weak textView] in
-            guard let self, let textView, self.textView === textView, self.isWriting,
-                  let window = textView.window, window.windowScene?.activationState == .foregroundActive else { return }
-            if !textView.isFirstResponder, window.firstResponderView == nil {
-                textView.becomeFirstResponder()
+            guard let self, let textView, self.textView === textView, self.isWriting else { return }
+            var checks = checks
+            if let window = textView.window, window.windowScene?.activationState == .foregroundActive {
+                checks -= 1
+                if !textView.isFirstResponder, window.firstResponderView == nil {
+                    textView.becomeFirstResponder()
+                }
             }
-            self.keepOpeningFocus(of: textView, checks: checks - 1)
+            self.keepOpeningFocus(of: textView, until: until, checks: checks, giveUp: giveUp)
         }
     }
 
@@ -267,19 +275,41 @@ final class IOSEditorController {
     }
 }
 
+/// Counts the times any text view or text field in the app starts editing, so a text view taken
+/// down with the keyboard can tell, when it's put back, whether anything has taken the keyboard
+/// since (`EditorViewRetainer.reattached`).
+@MainActor
+enum EditingGeneration {
+    private(set) static var current = 0
+    private static var observers: [NSObjectProtocol] = []
+
+    static func startCounting() {
+        guard observers.isEmpty else { return }
+        observers = [UITextView.textDidBeginEditingNotification, UITextField.textDidBeginEditingNotification].map {
+            // No queue: counted as it's posted (on the main thread), not afterwards
+            NotificationCenter.default.addObserver(forName: $0, object: nil, queue: nil) { _ in
+                MainActor.assumeIsolated { current &+= 1 }
+            }
+        }
+    }
+}
+
 /// Holds an editor's text view across SwiftUI rebuilding the editor (see
 /// `IOSEditorController.retainedEditor`).
 @MainActor
 final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
     private var textView: TextView?
     private var key: AnyHashable?
-    /// When the text view was taken down while it had the keyboard.
-    private var dismantledWhileFocused: Date?
+    /// The `EditingGeneration` when the text view was taken down while it had the keyboard.
+    private var dismantledWhileFocused: Int?
+    /// Hosts the text view is in: SwiftUI can make the new host before taking down the old one.
+    private var hosts = 0
 
     func keep(_ textView: TextView, key: AnyHashable?) {
         self.textView = textView
         self.key = key
         dismantledWhileFocused = nil
+        hosts = 1
     }
 
     /// The kept text view, once it has one.
@@ -294,17 +324,24 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
     }
 
     func dismantled(_ textView: TextView) {
-        if textView.isFirstResponder { dismantledWhileFocused = Date() }
+        EditingGeneration.startCounting()
+        hosts = max(hosts - 1, 0)
+        // Already in its new host (made first), which took care of the keyboard
+        guard hosts == 0 else { return }
+        if textView.isFirstResponder { dismantledWhileFocused = EditingGeneration.current }
     }
 
     /// Gives the keyboard back to a reused text view that had it when its old host went away (or
-    /// still has it, if the new host was made first).
+    /// still has it, if the new host was made first). "Had it" means nothing has started editing
+    /// since it was taken down, not that it went less than a second ago: on a busy device or CI
+    /// runner the new host can take longer than that to be made (GOTCHAS #152). Only while the
+    /// text view is editable, so a document that went to reading meanwhile doesn't take it.
     func reattached(_ textView: TextView) {
-        let hadFocus = textView.isFirstResponder
-            || dismantledWhileFocused.map { Date().timeIntervalSince($0) < 1 } ?? false
+        let hadFocus = textView.isFirstResponder || dismantledWhileFocused == EditingGeneration.current
         dismantledWhileFocused = nil
+        hosts += 1
         guard hadFocus else { return }
-        Self.restoreFocus(of: textView)
+        Self.restoreFocus(of: textView) { [weak textView] in textView?.isEditable ?? false }
     }
 
     /// Keeps giving the keyboard back for a moment (`duration`) once the text view is in a window:
