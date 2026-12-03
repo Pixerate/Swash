@@ -449,27 +449,36 @@ struct ParityRunner {
         let sharedFailures = checkSharedTypography()
         report += "\n## App Group typography\n\n" + (sharedFailures.isEmpty ? "Mirroring and reading back pass.\n" : sharedFailures.map { "- \($0)\n" }.joined())
 
-        // Expected failures: "<variant> <fixture>#<n>:<kind> <metric>", one per line; # starts a comment
+        // Expected failures: "<variant> <fixture>#<n>:<kind> <metric>", one per line; # starts a comment.
+        // "~ " marks one whose result depends on the macOS version (SwiftUI's line box changed
+        // between 27.0 and 27.2, GOTCHAS #158): it may match or differ without failing the run.
         let expectedText = (try? String(contentsOf: expectedURL, encoding: .utf8)) ?? ""
         var expected = Set<String>()
+        var varies = Set<String>()
         for line in expectedText.components(separatedBy: "\n") where !line.hasPrefix("#") {
             // Block ids contain "#", so a comment starts a line or follows " # "
-            let entry = (line.components(separatedBy: " # ").first ?? line).trimmingCharacters(in: .whitespaces)
-            if !entry.isEmpty { expected.insert(entry) }
+            var entry = (line.components(separatedBy: " # ").first ?? line).trimmingCharacters(in: .whitespaces)
+            if entry.hasPrefix("~ ") {
+                entry = String(entry.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                varies.insert(entry)
+            } else if !entry.isEmpty {
+                expected.insert(entry)
+            }
         }
         let failing = Set(rows.filter { !$0.passed }.map(\.key))
-        let unexpectedFailures = failing.subtracting(expected).sorted()
+        let unexpectedFailures = failing.subtracting(expected).subtracting(varies).sorted()
         let unexpectedPasses = expected.subtracting(failing).sorted()
 
         if updateExpected {
+            // Keeps the "~" entries, and lists every other difference
             let header = expectedText.components(separatedBy: "\n").prefix { $0.hasPrefix("#") || $0.isEmpty }.joined(separator: "\n")
-            let body = failing.sorted().joined(separator: "\n")
-            try? (header.trimmingCharacters(in: .newlines) + "\n\n" + body + "\n").write(to: expectedURL, atomically: true, encoding: .utf8)
-            print("Wrote \(failing.count) expected failures to \(expectedURL.path)")
+            let lines = (failing.subtracting(varies).map { $0 } + varies.map { "~ " + $0 }).sorted { $0.replacingOccurrences(of: "~ ", with: "") < $1.replacingOccurrences(of: "~ ", with: "") }
+            try? (header.trimmingCharacters(in: .newlines) + "\n\n" + lines.joined(separator: "\n") + "\n").write(to: expectedURL, atomically: true, encoding: .utf8)
+            print("Wrote \(lines.count) expected failures to \(expectedURL.path)")
         }
 
         let compared = rows.count
-        let summary = "QUICK LOOK PARITY: \(compared) comparisons, \(compared - failing.count) match, \(failing.count) differ (\(failing.intersection(expected).count) expected)"
+        let summary = "QUICK LOOK PARITY: \(compared) comparisons, \(compared - failing.count) match, \(failing.count) differ (\(failing.intersection(expected).count) expected, \(failing.intersection(varies).count) of \(varies.count) that vary by macOS version)"
         report += "\n## Summary\n\n\(summary)\n"
         try? report.write(to: outURL.appendingPathComponent("report.md"), atomically: true, encoding: .utf8)
         print(summary)
