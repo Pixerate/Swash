@@ -9,11 +9,12 @@ import PixerateMarkdown
 // spacing above the block, and text colour. Not pixels: line breaks and anti-aliasing differ
 // between SwiftUI and TextKit (GOTCHAS #44).
 //
-// Today's differences are listed in expected-failures.txt; PR 11 moves Quick Look onto the
-// TextKit styler and burns them down. A difference that isn't listed fails the run, and so does a
-// listed one that now matches (take it off the list).
+// Since PR 11 Quick Look is the read-only editor too, so both sides are measured the same way and
+// expected-failures.txt should stay empty. A difference that isn't listed fails the run, and so
+// does a listed one that now matches (take it off the list). The runner also snapshots the GFM spec
+// fixtures through Quick Look (`<out>/snapshots`) and times a preview of a file over the 256 KB cap.
 //
-// Usage: ParityRunner <fixtures dir> <expected-failures.txt> <out dir> [--update-expected]
+// Usage: ParityRunner <fixtures dir> <expected-failures.txt> <out dir> <gfm fixtures dir> [--update-expected]
 
 // MARK: - Measuring
 
@@ -124,63 +125,10 @@ func textBlocks(of document: MarkdownDocument, fixture: String) -> [Block] {
 
 // MARK: Quick Look
 
-/// A text element in the Quick Look view, with its frame in the window (measured downwards).
-struct QuickLookText {
-    let text: String
-    let attributes: [NSAttributedString.Key: Any]
-    let frame: CGRect
-    let lines: Int
-}
-
-func quickLookTexts(in root: NSView, windowHeight: CGFloat) -> [QuickLookText] {
-    var views: [NSView] = []
-    var seen = Set<ObjectIdentifier>()
-    func walk(_ view: NSView) {
-        guard seen.insert(ObjectIdentifier(view)).inserted else { return }
-        if view.accessibilityRole() == .staticText { views.append(view) }
-        for child in view.accessibilityChildren() ?? [] { if let child = child as? NSView { walk(child) } }
-        view.subviews.forEach(walk)
-    }
-    walk(root)
-    var texts: [QuickLookText] = []
-    for view in views {
-        let value = (view.accessibilityValue() as? String) ?? ""
-        let length = view.accessibilityNumberOfCharacters()
-        guard length > 0, let attributed = view.accessibilityAttributedString(for: NSRange(location: 0, length: length)) else { continue }
-        var lines = 0
-        var covered = 0
-        while covered < length, lines < 500 {
-            let range = view.accessibilityRange(forLine: lines)
-            if range.length == 0 { break }
-            covered = NSMaxRange(range)
-            lines += 1
-        }
-        let inWindow = view.convert(view.bounds, to: nil)
-        let frame = CGRect(x: inWindow.minX, y: windowHeight - inWindow.maxY, width: inWindow.width, height: inWindow.height)
-        // Attributes of the first visible character (lists and alerts put a marker first)
-        var attributes = attributed.attributes(at: 0, effectiveRange: nil)
-        if let index = attributed.string.firstIndex(where: { !$0.isWhitespace }) {
-            attributes = attributed.attributes(at: attributed.string.utf16.distance(from: attributed.string.startIndex, to: index), effectiveRange: nil)
-        }
-        texts.append(QuickLookText(text: value.isEmpty ? attributed.string : value, attributes: attributes, frame: frame, lines: max(1, lines)))
-    }
-    return texts.sorted { abs($0.frame.minY - $1.frame.minY) > 0.5 ? $0.frame.minY < $1.frame.minY : $0.frame.minX < $1.frame.minX }
-}
-
-func measure(_ text: QuickLookText, appearance: NSAppearance) -> Measured {
-    let font = text.attributes[.font] as? NSFont ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
-    let lineSpacing = (text.attributes[.paragraphStyle] as? NSParagraphStyle)?.lineSpacing ?? 0
-    let color = text.attributes[.foregroundColor] as? NSColor ?? .labelColor
-    // SwiftUI puts `lineSpacing` between lines, not after the last one
-    let lineHeight = (text.frame.height + lineSpacing) / CGFloat(text.lines)
-    return Measured(text: text.text, design: design(of: font), size: font.pointSize, weight: weight(of: font), italic: isItalic(font),
-                    lineHeight: lineHeight, lines: text.lines, top: text.frame.minY, bottom: text.frame.maxY,
-                    color: resolved(color, in: appearance))
-}
-
-/// Renders `markdown` through the Quick Look extension's controller and returns its text elements.
+/// Previews `markdown` through the Quick Look extension's controller, in a window like Quick Look's,
+/// and returns the controller (kept alive in `keep`) once the preview is built.
 @MainActor
-func renderQuickLook(_ markdown: String, typography: EditorTypography, appearance: NSAppearance, width: CGFloat, height: CGFloat, keep: inout [AnyObject]) -> [QuickLookText] {
+func previewInQuickLook(_ markdown: String, typography: EditorTypography, appearance: NSAppearance, width: CGFloat, height: CGFloat, keep: inout [AnyObject]) -> PreviewViewController {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("swash-parity-\(UUID().uuidString).md")
     try? markdown.write(to: url, atomically: true, encoding: .utf8)
     defer { try? FileManager.default.removeItem(at: url) }
@@ -197,10 +145,18 @@ func renderQuickLook(_ markdown: String, typography: EditorTypography, appearanc
     }
     let deadline = Date().addingTimeInterval(10)
     while !finished, Date() < deadline { pump(0.05) }
-    pump(0.5)
+    pump(0.25)
     keep.append(controller); keep.append(window)
-    let texts = quickLookTexts(in: controller.view, windowHeight: window.contentView?.bounds.height ?? height)
-    return texts
+    return controller
+}
+
+/// Quick Look's text view, laid out.
+@MainActor
+func renderQuickLook(_ markdown: String, typography: EditorTypography, appearance: NSAppearance, width: CGFloat, height: CGFloat, keep: inout [AnyObject]) -> NSTextView? {
+    let controller = previewInQuickLook(markdown, typography: typography, appearance: appearance, width: width, height: height, keep: &keep)
+    guard let textView = findTextView(in: controller.view) else { return nil }
+    if let container = textView.textContainer { textView.layoutManager?.ensureLayout(for: container) }
+    return textView
 }
 
 // MARK: Reading (the read-only editor)
@@ -379,6 +335,109 @@ func checkSharedTypography() -> [String] {
     return failures
 }
 
+// MARK: - Snapshots and timing
+
+/// Renders each GFM spec case through Quick Look to a PNG, checking each shows something and
+/// stays read-only.
+@MainActor
+func snapshotGFMFixtures(from directory: URL, to outDirectory: URL, keep: inout [AnyObject]) -> (count: Int, failures: [String]) {
+    struct Fixture: Decodable { struct Case: Decodable { let id: String; let markdown: String }; let cases: [Case] }
+    try? FileManager.default.createDirectory(at: outDirectory, withIntermediateDirectories: true)
+    let files = ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []).filter { $0.hasSuffix(".json") }.sorted()
+    var count = 0
+    var failures: [String] = []
+    NSApp.appearance = NSAppearance(named: .aqua)
+    for file in files {
+        guard let data = try? Data(contentsOf: directory.appendingPathComponent(file)),
+              let fixture = try? JSONDecoder().decode(Fixture.self, from: data) else {
+            failures.append("\(file): couldn't read the GFM fixture"); continue
+        }
+        for item in fixture.cases {
+            var local: [AnyObject] = []
+            let controller = previewInQuickLook(item.markdown, typography: EditorTypography(), appearance: NSAppearance(named: .aqua)!, width: 650, height: 400, keep: &local)
+            guard let textView = findTextView(in: controller.view) else { failures.append("\(item.id): Quick Look showed no text view"); continue }
+            if textView.isEditable { failures.append("\(item.id): Quick Look's text view is editable") }
+            if let container = textView.textContainer { textView.layoutManager?.ensureLayout(for: container) }
+            textView.displayIfNeeded()
+            guard let rep = textView.bitmapImageRepForCachingDisplay(in: textView.bounds) else { failures.append("\(item.id): no snapshot"); continue }
+            textView.cacheDisplay(in: textView.bounds, to: rep)
+            if !showsSomething(rep) { failures.append("\(item.id): the Quick Look snapshot is blank") }
+            try? rep.representation(using: .png, properties: [:])?.write(to: outDirectory.appendingPathComponent("\(item.id).png"))
+            count += 1
+            keep += local
+        }
+    }
+    NSApp.appearance = nil
+    return (count, failures)
+}
+
+/// Whether a snapshot has pixels other than its background (the top-left pixel).
+func showsSomething(_ rep: NSBitmapImageRep) -> Bool {
+    guard rep.pixelsWide > 0, rep.pixelsHigh > 0, let background = rep.colorAt(x: 0, y: 0) else { return false }
+    for y in stride(from: 0, to: rep.pixelsHigh, by: 2) {
+        for x in stride(from: 0, to: rep.pixelsWide, by: 2) {
+            if let color = rep.colorAt(x: x, y: y), !sameColor(color, background) { return true }
+        }
+    }
+    return false
+}
+
+/// The process's memory footprint, in bytes.
+func memoryFootprint() -> UInt64 {
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+    let result = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+    }
+    return result == KERN_SUCCESS ? info.phys_footprint : 0
+}
+
+/// Previews a Markdown file over the 256 KB cap and times it from the request to the laid-out text.
+/// The limit is generous for CI runners; the time and memory go in the report.
+@MainActor
+func timeLargePreview(keep: inout [AnyObject]) -> (summary: String, failures: [String]) {
+    let section = """
+    ## Section heading
+
+    A paragraph with **bold**, *italic*, `code` and a [link](https://example.com), long enough to wrap \
+    across a line or two at the width Quick Look opens at, so layout has real work to do.
+
+    - A list item
+    - Another, with `code`
+      - A nested one
+
+    > A quote with *emphasis*.
+
+    ```swift
+    let answer = 42
+    print(answer)
+    ```
+
+    | Column | Another |
+    | --- | --- |
+    | cell | cell |
+
+
+    """
+    var markdown = ""
+    while markdown.utf8.count <= PreviewViewController.maximumPreviewBytes + 16 * 1024 { markdown += section }
+    let before = memoryFootprint()
+    let start = Date()
+    let controller = previewInQuickLook(markdown, typography: EditorTypography(), appearance: NSAppearance(named: .aqua)!, width: 800, height: 600, keep: &keep)
+    guard let textView = findTextView(in: controller.view), let container = textView.textContainer else {
+        return ("A file over the cap showed no text view.", ["the 256 KB preview showed no text view"])
+    }
+    textView.layoutManager?.ensureLayout(for: container)
+    let seconds = Date().timeIntervalSince(start)
+    let grown = Double(Int64(memoryFootprint()) - Int64(before)) / 1_048_576
+    let shown = textView.string.utf8.count
+    let summary = String(format: "QUICK LOOK 256 KB: %.0f KB file previewed (%.0f KB shown) in %.2f s; memory grew %.0f MB", Double(markdown.utf8.count) / 1024, Double(shown) / 1024, seconds, grown)
+    var failures: [String] = []
+    if seconds > 10 { failures.append(String(format: "previewing a file over the cap took %.1f s", seconds)) }
+    if !textView.string.contains("Open the file in Swash to see all of it") { failures.append("the preview of a file over the cap doesn't say it was cut") }
+    return (summary, failures)
+}
+
 // MARK: - Main
 
 @main @MainActor
@@ -387,13 +446,14 @@ struct ParityRunner {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
         let arguments = CommandLine.arguments
-        guard arguments.count >= 4 else {
-            print("usage: ParityRunner <fixtures dir> <expected-failures.txt> <out dir> [--update-expected]")
+        guard arguments.count >= 5 else {
+            print("usage: ParityRunner <fixtures dir> <expected-failures.txt> <out dir> <gfm fixtures dir> [--update-expected]")
             exit(2)
         }
         let fixturesURL = URL(fileURLWithPath: arguments[1])
         let expectedURL = URL(fileURLWithPath: arguments[2])
         let outURL = URL(fileURLWithPath: arguments[3])
+        let gfmURL = URL(fileURLWithPath: arguments[4])
         let updateExpected = arguments.contains("--update-expected")
         try? FileManager.default.createDirectory(at: outURL, withIntermediateDirectories: true)
 
@@ -407,6 +467,7 @@ struct ParityRunner {
         let width: CGFloat = 720, height: CGFloat = 1600
         var keep: [AnyObject] = []
         var rows: [Row] = []
+        var checkFailures: [String] = []
         var report = "# Quick Look parity\n\nEach text block rendered by Quick Look (`PreviewViewController`) and by reading (the read-only editor). Line height is the distance from one line to the next; spacing is the gap above a block, from the previous block's last line box to its first. ✗ marks a difference.\n"
 
         for variant in variants {
@@ -415,25 +476,18 @@ struct ParityRunner {
             for fixture in fixtures {
                 guard let markdown = try? String(contentsOf: fixturesURL.appendingPathComponent(fixture), encoding: .utf8) else { continue }
                 let blocks = textBlocks(of: MarkdownPreviewView.parse(markdown, flavor: .github), fixture: fixture)
-                let qlTexts = renderQuickLook(markdown, typography: variant.typography, appearance: variant.appearance, width: width, height: height, keep: &keep)
+                let qlView = renderQuickLook(markdown, typography: variant.typography, appearance: variant.appearance, width: width, height: height, keep: &keep)
                 guard let textView = renderReading(markdown, typography: variant.typography, appearance: variant.appearance, width: width, height: height, keep: &keep) else {
                     rows.append(Row(key: "\(variant.name) \(fixture) editor", quickLook: "", reading: "no text view", passed: false))
                     continue
                 }
+                if qlView == nil { checkFailures.append("\(variant.name) \(fixture): Quick Look showed no text view") }
+                if qlView?.isEditable == true { checkFailures.append("\(variant.name) \(fixture): Quick Look's text view is editable") }
                 report += "\n### \(fixture)\n\n| Block | Metric | Quick Look | Reading |\n|---|---|---|---|\n"
-                var cursor = 0
                 var previous: (ql: Measured, reading: Measured)?
                 for block in blocks {
                     guard let reading = measure(block, in: textView, appearance: variant.appearance) else { continue }
-                    let wanted = normalized(reading.text)
-                    var match: Measured?
-                    if let index = qlTexts[cursor...].firstIndex(where: { text in
-                        let candidate = normalized(text.text)
-                        return candidate == wanted || (min(candidate.count, wanted.count) >= 12 && candidate.prefix(24) == wanted.prefix(24))
-                    }) {
-                        match = measure(qlTexts[index], appearance: variant.appearance)
-                        cursor = index + 1
-                    }
+                    let match = qlView.flatMap { measure(block, in: $0, appearance: variant.appearance) }
                     let blockRows = compare(match, reading, previous: previous, key: "\(variant.name) \(block.id)")
                     for row in blockRows {
                         let metric = row.key.split(separator: " ").last.map(String.init) ?? ""
@@ -445,6 +499,16 @@ struct ParityRunner {
             }
         }
         NSApp.appearance = nil
+
+        report += "\n## GFM fixtures through Quick Look\n\n"
+        let snapshots = snapshotGFMFixtures(from: gfmURL, to: outURL.appendingPathComponent("snapshots"), keep: &keep)
+        report += "\(snapshots.count) snapshots in `snapshots/`.\n"
+        checkFailures += snapshots.failures
+
+        let timing = timeLargePreview(keep: &keep)
+        report += "\n## A file over the 256 KB cap\n\n\(timing.summary)\n"
+        print(timing.summary)
+        checkFailures += timing.failures
 
         let sharedFailures = checkSharedTypography()
         report += "\n## App Group typography\n\n" + (sharedFailures.isEmpty ? "Mirroring and reading back pass.\n" : sharedFailures.map { "- \($0)\n" }.joined())
@@ -483,8 +547,9 @@ struct ParityRunner {
         try? report.write(to: outURL.appendingPathComponent("report.md"), atomically: true, encoding: .utf8)
         print(summary)
         print("Report: \(outURL.appendingPathComponent("report.md").path)")
-        var ok = sharedFailures.isEmpty
+        var ok = sharedFailures.isEmpty && checkFailures.isEmpty
         if !sharedFailures.isEmpty { print("APP GROUP FAILURES:\n" + sharedFailures.joined(separator: "\n")) }
+        if !checkFailures.isEmpty { print("QUICK LOOK FAILURES:\n" + checkFailures.joined(separator: "\n")) }
         if !updateExpected {
             if !unexpectedFailures.isEmpty {
                 ok = false
