@@ -115,6 +115,8 @@ struct SwashApp: App {
 
     init() {
         ApplicationIcon.install(updateDockIcon: false)
+        // Quick Look follows Settings › Appearance through the App Group
+        SharedTypography.startMirroring()
         // Pixie's chat in document windows (View › Show Pixie), in builds that have her: the
         // open-source build's `SwashPixie` is a stub (docs/RELEASING.md).
         if SwashPixie.isAvailable {

@@ -10,6 +10,7 @@
 import SwiftUI
 #if os(macOS)
 import AppKit
+import Security
 #else
 import UIKit
 #endif
@@ -102,15 +103,27 @@ struct EditorTypography: Hashable {
         static let theme = "typographyTheme"
     }
 
-    /// The settings saved in the standard defaults (the app's own; extensions without an app group
-    /// see only the defaults).
-    static var current: EditorTypography {
-        let defaults = UserDefaults.standard
+    /// The settings saved in the standard defaults (the app's own; the Quick Look extension reads
+    /// the copy in the App Group instead: `SharedTypography`).
+    static var current: EditorTypography { read(from: .standard) }
+
+    /// The settings saved in `defaults`, with the defaults for anything missing or unreadable.
+    static func read(from defaults: UserDefaults) -> EditorTypography {
+        read { defaults.object(forKey: $0) }
+    }
+
+    /// The settings in a set of stored values (such as a defaults domain), with the defaults for
+    /// anything missing or unreadable. Numbers may be stored as strings (launch arguments).
+    static func read(_ value: (String) -> Any?) -> EditorTypography {
         var typography = EditorTypography()
-        if let raw = defaults.string(forKey: Keys.font), let font = TypographyFont(rawValue: raw) { typography.font = font }
-        if defaults.object(forKey: Keys.textSize) != nil { typography.textSize = clampedSize(defaults.double(forKey: Keys.textSize)) }
-        if let raw = defaults.string(forKey: Keys.lineWidth), let width = TypographyLineWidth(rawValue: raw) { typography.lineWidth = width }
-        if let raw = defaults.string(forKey: Keys.theme), let theme = EditorTheme(rawValue: raw) { typography.theme = theme }
+        if let raw = value(Keys.font) as? String, let font = TypographyFont(rawValue: raw) { typography.font = font }
+        if let size = value(Keys.textSize) as? NSNumber {
+            typography.textSize = clampedSize(size.doubleValue)
+        } else if let raw = value(Keys.textSize) as? String, let size = Double(raw) {
+            typography.textSize = clampedSize(size)
+        }
+        if let raw = value(Keys.lineWidth) as? String, let width = TypographyLineWidth(rawValue: raw) { typography.lineWidth = width }
+        if let raw = value(Keys.theme) as? String, let theme = EditorTheme(rawValue: raw) { typography.theme = theme }
         return typography
     }
 
@@ -211,6 +224,77 @@ struct EditorTypography: Hashable {
     var previewAccent: Color { theme.accent.map { Color(platformColor: $0) } ?? .accentColor }
     var previewBackground: Color {
         theme.background.map { Color(platformColor: $0) } ?? Color(PlatformColor.windowBackgroundColor).opacity(0.8)
+    }
+}
+
+// MARK: - Sharing with the Quick Look extension
+
+/// Settings › Appearance, shared with the Quick Look extension through the App Group, so Quick Look
+/// follows it too (GOTCHAS #43). The app mirrors `EditorTypography.Keys` into the group's defaults
+/// whenever they change; the extension reads them back with `EditorTypography.read(from:)`, which
+/// falls back to `EditorTypography()` for anything missing.
+enum SharedTypography {
+    /// The App Group, without its Team ID prefix on the Mac (`$(TeamIdentifierPrefix)com.pixerate.Swash`).
+    static let groupName = "com.pixerate.Swash"
+
+    /// The App Group this process is signed with, or nil (an unsigned build, or a test runner).
+    /// On the Mac the group carries the Team ID prefix, which is only known once signed, so it is
+    /// read from the process's own entitlements.
+    static let groupIdentifier: String? = {
+        #if os(macOS)
+        guard let task = SecTaskCreateFromSelf(nil),
+              let groups = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil) as? [String]
+        else { return nil }
+        return groups.first { $0 == groupName || $0.hasSuffix("." + groupName) }
+        #else
+        return nil
+        #endif
+    }()
+
+    /// The group's defaults, or nil without a group.
+    static let suite: UserDefaults? = groupIdentifier.flatMap { UserDefaults(suiteName: $0) }
+
+    /// What Quick Look shows with: the app's settings when they have been shared, else the defaults.
+    static var forQuickLook: EditorTypography {
+        guard let groupIdentifier, let suite else { return EditorTypography() }
+        return read(from: suite, domain: groupIdentifier)
+    }
+
+    /// The settings stored in the `domain` of `defaults` itself. A suite's `object(forKey:)` also
+    /// searches the process's own domains (launch arguments, its standard defaults), so it would
+    /// see the app's settings in the app and the extension's in the extension (GOTCHAS #157).
+    static func read(from defaults: UserDefaults, domain: String) -> EditorTypography {
+        let stored = defaults.persistentDomain(forName: domain) ?? [:]
+        return EditorTypography.read { stored[$0] }
+    }
+
+    /// Copies the app's typography settings from `source` into `domain` of `destination`, removing
+    /// those `source` lacks, and writes only what changed. Returns whether anything did.
+    @discardableResult
+    static func mirror(from source: UserDefaults, to destination: UserDefaults, domain: String) -> Bool {
+        let stored = destination.persistentDomain(forName: domain) ?? [:]
+        var changed = false
+        for key in [EditorTypography.Keys.font, EditorTypography.Keys.textSize, EditorTypography.Keys.lineWidth, EditorTypography.Keys.theme] {
+            let value = source.object(forKey: key) as? NSObject
+            let current = stored[key] as? NSObject
+            if let value {
+                if current != value { destination.set(value, forKey: key); changed = true }
+            } else if current != nil {
+                destination.removeObject(forKey: key); changed = true
+            }
+        }
+        return changed
+    }
+
+    private static var observer: NSObjectProtocol?
+
+    /// The app keeps the group's copy current: now, and whenever its own defaults change.
+    static func startMirroring() {
+        guard observer == nil, let groupIdentifier, let suite else { return }
+        mirror(from: .standard, to: suite, domain: groupIdentifier)
+        observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main) { _ in
+            mirror(from: .standard, to: suite, domain: groupIdentifier)
+        }
     }
 }
 

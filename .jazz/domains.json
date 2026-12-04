@@ -57,7 +57,8 @@
         "Swash/DocumentExporter.swift",
         "Swash/ExportCommands.swift",
         "SwashQuickLookExtension",
-        "SwashThumbnailExtension"
+        "SwashThumbnailExtension",
+        "Tests/QuickLookParity"
       ],
       "labels": ["rendering", "export"]
     },

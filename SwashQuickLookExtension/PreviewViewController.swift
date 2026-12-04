@@ -15,6 +15,10 @@ class PreviewViewController: NSViewController, QLPreviewingController {
     /// Quick Look shows at most this much of a file, so pressing Space on a huge file stays instant.
     static let maximumPreviewBytes = 256 * 1024
 
+    /// The typography to show with; nil reads Settings › Appearance from the App Group
+    /// (`SharedTypography`), falling back to the defaults. The parity suite sets it.
+    var typography: EditorTypography?
+
     override func loadView() {
         self.view = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     }
@@ -22,12 +26,13 @@ class PreviewViewController: NSViewController, QLPreviewingController {
     func preparePreviewOfFile(at url: URL, completionHandler handler: @escaping (Error?) -> Void) {
         // Reading, decoding and parsing happen off the main thread; only the view is built on it.
         // Math and Mermaid show as source: the extension doesn't bundle the WebKit renderer.
+        let typography = self.typography ?? SharedTypography.forQuickLook
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 let content = try Self.previewText(of: url)
                 let document = MarkdownPreviewView.parse(content, flavor: .github)
                 DispatchQueue.main.async {
-                    let previewView = MarkdownPreviewView(text: content, flavor: .github, baseURL: url.deletingLastPathComponent(), preparsed: document)
+                    let previewView = MarkdownPreviewView(text: content, flavor: .github, baseURL: url.deletingLastPathComponent(), typography: typography, preparsed: document)
                     let hostingController = NSHostingController(rootView: previewView)
 
                     self.addChild(hostingController)
