@@ -2,7 +2,7 @@
 
 Swash is used to read documents as well as to write them. This document records the design principles for how the app tells the two apart and what each looks like. It's the reference for decisions about view modes, focus aids, toolbars and the writing partner.
 
-**Status:** agreed direction, not yet implemented. Where the app differs today, the "Today" notes say how.
+**Status:** built, through PRs 1–11 of [the plan](READING_AND_WRITING_PLAN.md). The "Today" notes describe the app before that work; they stay to explain the reasoning.
 
 ## The problem
 
