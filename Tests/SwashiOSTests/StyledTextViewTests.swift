@@ -1588,7 +1588,7 @@ final class StyledTextViewTests: XCTestCase {
         }
 
         // Wait for 750ms debounce (plus buffer)
-        e.pump(0.85)
+        e.waitForInsertAffordance()
 
         let button = try XCTUnwrap(e.textView.insertAffordanceButton, "Affordance button must exist after debounce")
         XCTAssertFalse(button.isHidden, "Affordance button should be visible")
@@ -1622,7 +1622,7 @@ final class StyledTextViewTests: XCTestCase {
         _ = e.textView.becomeFirstResponder()
         e.pump(0.1)
         e.select(raw: NSRange(location: 0, length: 0))
-        e.pump(0.85)
+        e.waitForInsertAffordance()
 
         let button = try XCTUnwrap(e.textView.insertAffordanceButton)
         XCTAssertFalse(button.isHidden)
@@ -1641,7 +1641,7 @@ final class StyledTextViewTests: XCTestCase {
 
         // Move to empty line and wait for affordance
         e.select(raw: NSRange(location: 6, length: 0))
-        e.pump(0.85)
+        e.waitForInsertAffordance()
 
         let button = try XCTUnwrap(e.textView.insertAffordanceButton)
         XCTAssertFalse(button.isHidden)
@@ -1658,7 +1658,7 @@ final class StyledTextViewTests: XCTestCase {
         e.pump(0.1)
 
         e.select(raw: NSRange(location: 6, length: 0))
-        e.pump(0.85)
+        e.waitForInsertAffordance()
 
         let button = try XCTUnwrap(e.textView.insertAffordanceButton)
         XCTAssertFalse(button.isHidden)
@@ -1750,7 +1750,7 @@ final class StyledTextViewTests: XCTestCase {
         _ = e.textView.becomeFirstResponder()
         e.pump(0.1)
         e.select(raw: NSRange(location: 0, length: 0))
-        e.pump(0.85)
+        e.waitForInsertAffordance()
 
         let button = try XCTUnwrap(e.textView.insertAffordanceButton)
         XCTAssertFalse(button.isHidden)
@@ -1788,7 +1788,7 @@ final class StyledTextViewTests: XCTestCase {
         }
 
         // Wait for debounce reveal
-        e.pump(0.85)
+        e.waitForInsertAffordance()
 
         let button = try XCTUnwrap(e.textView.insertAffordanceButton)
         XCTAssertFalse(button.isHidden)
@@ -1814,7 +1814,7 @@ final class StyledTextViewTests: XCTestCase {
 
         // Caret on the empty line (offset 6)
         e.select(raw: NSRange(location: 6, length: 0))
-        e.pump(0.85)
+        e.waitForInsertAffordance()
 
         let button = try XCTUnwrap(e.textView.insertAffordanceButton)
         XCTAssertFalse(button.isHidden)

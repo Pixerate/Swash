@@ -97,6 +97,15 @@ final class EditorHarness {
         window.layoutIfNeeded()
     }
 
+    /// Pumps until the empty-line Insert affordance shows, up to `timeout`. Its timer
+    /// (`insertAffordanceDelay`, 0.75 s) can fire late on a busy CI runner, so a fixed pump past
+    /// the delay isn't enough (GOTCHAS #156).
+    func waitForInsertAffordance(timeout: TimeInterval = 5) {
+        let deadline = Date().addingTimeInterval(timeout)
+        pump(0.8)
+        while Date() < deadline, textView.insertAffordanceButton?.isHidden ?? true { pump(0.05) }
+    }
+
     /// Pumps after an edit until its styling pass has run. The pass is queued on the main queue,
     /// which a slow CI simulator can take longer than a fixed pump to reach, leaving the storage
     /// unstyled when a test reads it (GOTCHAS #114).
