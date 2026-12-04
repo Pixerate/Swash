@@ -23,29 +23,44 @@ class PreviewViewController: NSViewController, QLPreviewingController {
         self.view = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     }
 
+    /// The editor showing the file, kept so it lives as long as the preview.
+    private(set) var editorController: SwashEditorController?
+
     func preparePreviewOfFile(at url: URL, completionHandler handler: @escaping (Error?) -> Void) {
-        // Reading, decoding and parsing happen off the main thread; only the view is built on it.
-        // Math and Mermaid show as source: the extension doesn't bundle the WebKit renderer.
+        // Quick Look shows the file as reading does: the read-only editor, styled by
+        // `MarkdownEditorStyler` (reading and writing plan, PR 11). It can't enter writing
+        // (`canWrite: false`), so a click or a key selects rather than edits. The file is read off
+        // the main thread; the editor is built and styled on it. Math and Mermaid show as source:
+        // the extension doesn't bundle the WebKit renderer (`RichContentRenderer.isAvailable`).
         let typography = self.typography ?? SharedTypography.forQuickLook
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 let content = try Self.previewText(of: url)
-                let document = MarkdownPreviewView.parse(content, flavor: .github)
                 DispatchQueue.main.async {
-                    let previewView = MarkdownPreviewView(text: content, flavor: .github, baseURL: url.deletingLastPathComponent(), typography: typography, preparsed: document)
-                    let hostingController = NSHostingController(rootView: previewView)
-
-                    self.addChild(hostingController)
-                    hostingController.view.frame = self.view.bounds
-                    hostingController.view.autoresizingMask = [.width, .height]
-                    self.view.addSubview(hostingController.view)
-
+                    self.showEditor(content: content, baseURL: url.deletingLastPathComponent(), typography: typography)
                     handler(nil)
                 }
             } catch {
                 handler(error)
             }
         }
+    }
+
+    private func showEditor(content: String, baseURL: URL, typography: EditorTypography) {
+        let controller = SwashEditorController()
+        controller.activity = DocumentActivityModel(canWrite: false, startingIn: .reading)
+        editorController = controller
+        // Read-only: nothing is written back (bindings that ignore what they're given)
+        let editor = SwashTextView(text: Binding(get: { content }, set: { _ in }),
+                                   selectedRange: Binding(get: { nil }, set: { _ in }),
+                                   selectionRect: Binding(get: { nil }, set: { _ in }),
+                                   isStyled: true, flavor: .github, baseURL: baseURL, controller: controller,
+                                   typography: typography)
+        let hostingController = NSHostingController(rootView: editor)
+        addChild(hostingController)
+        hostingController.view.frame = view.bounds
+        hostingController.view.autoresizingMask = [.width, .height]
+        view.addSubview(hostingController.view)
     }
 
     /// The start of the file as text, cut at a line break when it is longer than the limit, with a
