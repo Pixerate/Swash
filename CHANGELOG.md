@@ -1,5 +1,11 @@
 # swash
 
+## 1.65.1
+
+### Patch Changes
+
+- db356c2: iOS: a keyboard put away just after the editor moved between hosts (a fold, a mode switch) no longer comes back when the editor is rebuilt on a busy device.
+
 ## 1.65.0
 
 ### Minor Changes
