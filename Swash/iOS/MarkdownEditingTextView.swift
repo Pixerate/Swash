@@ -312,6 +312,10 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
     private var dismantledWhileFocused: Int?
     /// Hosts the text view is in: SwiftUI can make the new host before taking down the old one.
     private var hosts = 0
+    /// Counts rebuilds (a reattach, or the last host going). A focus restore stops once there's
+    /// been another: on a busy device or CI runner it can still be retrying when the person puts
+    /// the keyboard away and the editor is rebuilt, and gave the keyboard back (GOTCHAS #159).
+    private var rebuilds = 0
 
     func keep(_ textView: TextView, key: AnyHashable?) {
         self.textView = textView
@@ -336,6 +340,7 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
         hosts = max(hosts - 1, 0)
         // Already in its new host (made first), which took care of the keyboard
         guard hosts == 0 else { return }
+        rebuilds += 1
         if textView.isFirstResponder { dismantledWhileFocused = EditingGeneration.current }
     }
 
@@ -348,8 +353,12 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
         let hadFocus = textView.isFirstResponder || dismantledWhileFocused == EditingGeneration.current
         dismantledWhileFocused = nil
         hosts += 1
+        rebuilds += 1
         guard hadFocus else { return }
-        Self.restoreFocus(of: textView) { [weak textView] in textView?.isEditable ?? false }
+        let rebuild = rebuilds
+        Self.restoreFocus(of: textView) { [weak self, weak textView] in
+            (textView?.isEditable ?? false) && self?.rebuilds == rebuild
+        }
     }
 
     /// Keeps giving the keyboard back for a moment (`duration`) once the text view is in a window:

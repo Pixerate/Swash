@@ -387,6 +387,23 @@ final class IPadViewModeShortcutTests: XCTestCase {
         XCTAssertFalse(textView.isFirstResponder, "a keyboard put away came back on a rebuild")
     }
 
+    /// As above, but the person puts the keyboard away while the first reattach is still giving it
+    /// back (a busy device or CI runner, where its retries run late): the next rebuild stops those
+    /// retries, so the keyboard stays away (GOTCHAS #159).
+    func testARestoreStillRunningStopsAtTheNextRebuild() throws {
+        let host = try hostInWindow()
+        let (retainer, textView) = keptEditor(in: host)
+        XCTAssertTrue(textView.becomeFirstResponder())
+        retainer.reattached(textView)
+        pump(0.2)
+        retainer.dismantled(textView)
+        XCTAssertTrue(textView.resignFirstResponder())
+        retainer.dismantled(textView)
+        retainer.reattached(textView)
+        pump(1.5)
+        XCTAssertFalse(textView.isFirstResponder, "a restore from an earlier rebuild brought the keyboard back")
+    }
+
     func testControllerHandoffWorksWhetherDetachPrecedesOrFollowsAttach() {
         let controller = IOSEditorController()
         let first = MarkdownEditingTextView.makeTextKit1()
