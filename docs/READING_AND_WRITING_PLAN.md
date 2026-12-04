@@ -2,7 +2,7 @@
 
 How to build principles 1, 2, 3, 5 and 6 of [READING_AND_WRITING.md](READING_AND_WRITING.md) (PR #290) on macOS and iOS. Principle 4 (Source/Formatted in both states, no Split) is separate work; this plan assumes Split is removed first or alongside, and says where the two meet.
 
-**Status:** proposal for review. No production code has changed.
+**Status:** built. PRs 1–11 are merged (#293, #303, #338, #339, #349, #355, #359, #360, #362, #365, #369, #372 and #373). The items marked out of scope below are still open.
 
 ## Where things stand
 
