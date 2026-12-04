@@ -227,6 +227,40 @@ final class ReadingEditorTests: XCTestCase {
         XCTAssertEqual(host.view.frame.height, readingFrame.height, accuracy: 0.5)
     }
 
+    /// With typewriter scrolling on, the top inset is half the editor's height, so the keyboard
+    /// coming up as the document enters writing moves the text: the table moves with its text
+    /// instead of staying where the text used to be, over the paragraphs before it (GOTCHAS #162).
+    func testTablesMoveWithTheTextWhenTypewriterInsetsChange() throws {
+        let markdown = "Intro paragraph.\n\n## Tasks\n\n- [ ] One\n- [x] Two\n\n## Table\n\n| Name | Value |\n| --- | --- |\n| One | 1 |\n| Two | 2 |\n\nAfter the table."
+        let harness = try makeHarness(markdown)
+        harness.pump(0.3)
+        guard let table = tableAttachment(in: harness), let host = table.host else {
+            return XCTFail("no hosted table")
+        }
+        let textView = harness.textView
+        func expectedTop() -> CGFloat {
+            let range = (harness.storage.string as NSString).range(of: "\u{FFFC}")
+            let glyphs = textView.layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            return textView.layoutManager.boundingRect(forGlyphRange: glyphs, in: textView.textContainer).minY
+                + textView.textContainerInset.top
+        }
+        XCTAssertEqual(host.view.frame.minY, expectedTop(), accuracy: 0.5, "the fixture's table isn't on its text")
+        let topBefore = textView.textContainerInset.top
+
+        harness.setWritingOptions(WritingOptions(typewriter: true))
+        harness.pump(0.3)
+        XCTAssertGreaterThan(textView.textContainerInset.top, topBefore + 100, "typewriter didn't change the top inset")
+        XCTAssertEqual(host.view.frame.minY, expectedTop(), accuracy: 0.5, "the table stayed where the text used to be")
+
+        // The keyboard shrinks the editor: only the height changes, so nothing restyles
+        let insetBefore = textView.textContainerInset.top
+        harness.window.frame.size.height = 450
+        harness.window.layoutIfNeeded()
+        harness.pump(0.3)
+        XCTAssertLessThan(textView.textContainerInset.top, insetBefore - 100, "the half-screen inset didn't follow the height")
+        XCTAssertEqual(host.view.frame.minY, expectedTop(), accuracy: 0.5, "the table stayed where the text was before the keyboard")
+    }
+
     private func tableAttachment(in harness: EditorHarness) -> TableTextAttachment? {
         var found: TableTextAttachment?
         harness.storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: harness.storage.length)) { value, _, stop in
