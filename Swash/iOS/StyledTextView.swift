@@ -1258,6 +1258,15 @@ final class StyledUITextView: MarkdownEditingTextView {
     /// Set when the text or its layout changed, so the next layout pass repositions the overlays.
     private var needsOverlayLayout = true
 
+    /// The overlays are placed in text-container coordinates plus this inset, so a new inset moves
+    /// them too: typewriter scrolling's half-screen top inset following the keyboard as the
+    /// document enters writing would otherwise leave tables where the text used to be (GOTCHAS #162).
+    override var textContainerInset: UIEdgeInsets {
+        didSet {
+            if textContainerInset != oldValue { setNeedsOverlayLayout() }
+        }
+    }
+
     func setNeedsOverlayLayout() {
         needsOverlayLayout = true
         setNeedsLayout()
