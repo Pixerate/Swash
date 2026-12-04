@@ -305,25 +305,6 @@ enum EditingGeneration {
 /// Holds an editor's text view across SwiftUI rebuilding the editor (see
 /// `IOSEditorController.retainedEditor`).
 @MainActor
-/// The `EditorViewRetainer.restoreFocus` loops still giving the keyboard back, per text view. Tests
-/// wait for a text view's loops to end rather than for a fixed time, since on a slow runner a loop
-/// can outlast any fixed pause; per text view, since loops left over from earlier tests end at
-/// their own times (GOTCHAS #156).
-enum EditorFocusRestores {
-    private static var running: [ObjectIdentifier: Int] = [:]
-
-    static func isRestoring(_ textView: UITextView) -> Bool {
-        running[ObjectIdentifier(textView), default: 0] > 0
-    }
-
-    fileprivate static func started(_ id: ObjectIdentifier) { running[id, default: 0] += 1 }
-
-    fileprivate static func ended(_ id: ObjectIdentifier) {
-        let count = running[id, default: 1] - 1
-        running[id] = count > 0 ? count : nil
-    }
-}
-
 final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
     private var textView: TextView?
     private var key: AnyHashable?
@@ -331,6 +312,10 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
     private var dismantledWhileFocused: Int?
     /// Hosts the text view is in: SwiftUI can make the new host before taking down the old one.
     private var hosts = 0
+    /// Counts rebuilds (a reattach, or the last host going). A focus restore stops once there's
+    /// been another: on a busy device or CI runner it can still be retrying when the person puts
+    /// the keyboard away and the editor is rebuilt, and gave the keyboard back (GOTCHAS #159).
+    private var rebuilds = 0
 
     func keep(_ textView: TextView, key: AnyHashable?) {
         self.textView = textView
@@ -355,6 +340,7 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
         hosts = max(hosts - 1, 0)
         // Already in its new host (made first), which took care of the keyboard
         guard hosts == 0 else { return }
+        rebuilds += 1
         if textView.isFirstResponder { dismantledWhileFocused = EditingGeneration.current }
     }
 
@@ -367,8 +353,12 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
         let hadFocus = textView.isFirstResponder || dismantledWhileFocused == EditingGeneration.current
         dismantledWhileFocused = nil
         hosts += 1
+        rebuilds += 1
         guard hadFocus else { return }
-        Self.restoreFocus(of: textView) { [weak textView] in textView?.isEditable ?? false }
+        let rebuild = rebuilds
+        Self.restoreFocus(of: textView) { [weak self, weak textView] in
+            (textView?.isEditable ?? false) && self?.rebuilds == rebuild
+        }
     }
 
     /// Keeps giving the keyboard back for a moment (`duration`) once the text view is in a window:
@@ -386,20 +376,18 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
         minimumTries: Int = 10,
         while stillWanted: @escaping @MainActor () -> Bool = { true }
     ) {
-        let id = ObjectIdentifier(textView)
-        EditorFocusRestores.started(id)
-        scheduleRestore(of: textView, id: id, duration: duration, minimumTries: minimumTries,
+        scheduleRestore(of: textView, duration: duration, minimumTries: minimumTries,
                         giveUpWithoutWindow: Date().addingTimeInterval(windowWait),
                         inWindowUntil: nil, tries: 0, stillWanted: stillWanted)
     }
 
     private static func scheduleRestore(
-        of textView: TextView, id: ObjectIdentifier, duration: TimeInterval, minimumTries: Int,
+        of textView: TextView, duration: TimeInterval, minimumTries: Int,
         giveUpWithoutWindow: Date, inWindowUntil: Date?, tries: Int,
         stillWanted: @escaping @MainActor () -> Bool
     ) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak textView] in
-            guard let textView, stillWanted() else { EditorFocusRestores.ended(id); return }
+            guard let textView, stillWanted() else { return }
             var deadline = inWindowUntil
             var tries = tries
             if textView.window != nil {
@@ -407,14 +395,14 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
                 deadline = until
                 tries += 1
                 if !textView.isFirstResponder { textView.restoreFocusAfterMove() }
-                guard Date() < until || tries < minimumTries else { EditorFocusRestores.ended(id); return }
+                guard Date() < until || tries < minimumTries else { return }
             } else if let until = deadline {
                 // Out of its window again after being in one (taken down meanwhile)
-                guard Date() < until else { EditorFocusRestores.ended(id); return }
+                guard Date() < until else { return }
             } else {
-                guard Date() < giveUpWithoutWindow else { EditorFocusRestores.ended(id); return }
+                guard Date() < giveUpWithoutWindow else { return }
             }
-            scheduleRestore(of: textView, id: id, duration: duration, minimumTries: minimumTries,
+            scheduleRestore(of: textView, duration: duration, minimumTries: minimumTries,
                             giveUpWithoutWindow: giveUpWithoutWindow, inWindowUntil: deadline,
                             tries: tries, stillWanted: stillWanted)
         }
