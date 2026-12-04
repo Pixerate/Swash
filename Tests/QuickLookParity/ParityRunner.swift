@@ -392,10 +392,12 @@ func memoryFootprint() -> UInt64 {
     return result == KERN_SUCCESS ? info.phys_footprint : 0
 }
 
-/// Previews a Markdown file over the 256 KB cap and times it from the request to the laid-out text.
-/// The limit is generous for CI runners; the time and memory go in the report.
+/// Previews a Markdown file over the 256 KB cap and times it from the request to the laid-out text,
+/// with and without a small table in every section (each table is an attachment, which is most of
+/// the cost). The limits leave room for CI runners, which take about four times as long as an
+/// M-series Mac; the times and memory go in the report.
 @MainActor
-func timeLargePreview(keep: inout [AnyObject]) -> (summary: String, failures: [String]) {
+func timeLargePreview(tables: Bool, limit: TimeInterval, keep: inout [AnyObject]) -> (summary: String, failures: [String]) {
     let section = """
     ## Section heading
 
@@ -413,6 +415,9 @@ func timeLargePreview(keep: inout [AnyObject]) -> (summary: String, failures: [S
     print(answer)
     ```
 
+
+    """
+    let table = """
     | Column | Another |
     | --- | --- |
     | cell | cell |
@@ -420,20 +425,20 @@ func timeLargePreview(keep: inout [AnyObject]) -> (summary: String, failures: [S
 
     """
     var markdown = ""
-    while markdown.utf8.count <= PreviewViewController.maximumPreviewBytes + 16 * 1024 { markdown += section }
+    while markdown.utf8.count <= PreviewViewController.maximumPreviewBytes + 16 * 1024 { markdown += section + (tables ? table : "") }
     let before = memoryFootprint()
     let start = Date()
     let controller = previewInQuickLook(markdown, typography: EditorTypography(), appearance: NSAppearance(named: .aqua)!, width: 800, height: 600, keep: &keep)
     guard let textView = findTextView(in: controller.view), let container = textView.textContainer else {
-        return ("A file over the cap showed no text view.", ["the 256 KB preview showed no text view"])
+        return ("A file over the cap showed no text view.", ["the 256 KB preview (tables: \(tables)) showed no text view"])
     }
     textView.layoutManager?.ensureLayout(for: container)
     let seconds = Date().timeIntervalSince(start)
     let grown = Double(Int64(memoryFootprint()) - Int64(before)) / 1_048_576
     let shown = textView.string.utf8.count
-    let summary = String(format: "QUICK LOOK 256 KB: %.0f KB file previewed (%.0f KB shown) in %.2f s; memory grew %.0f MB", Double(markdown.utf8.count) / 1024, Double(shown) / 1024, seconds, grown)
+    let summary = String(format: "QUICK LOOK 256 KB%@: %.0f KB file previewed (%.0f KB shown) in %.2f s (limit %.0f s); memory grew %.0f MB", tables ? " with tables" : "", Double(markdown.utf8.count) / 1024, Double(shown) / 1024, seconds, limit, grown)
     var failures: [String] = []
-    if seconds > 10 { failures.append(String(format: "previewing a file over the cap took %.1f s", seconds)) }
+    if seconds > limit { failures.append(String(format: "previewing a file over the cap%@ took %.1f s (limit %.0f s)", tables ? " with tables" : "", seconds, limit)) }
     if !textView.string.contains("Open the file in Swash to see all of it") { failures.append("the preview of a file over the cap doesn't say it was cut") }
     return (summary, failures)
 }
@@ -505,10 +510,13 @@ struct ParityRunner {
         report += "\(snapshots.count) snapshots in `snapshots/`.\n"
         checkFailures += snapshots.failures
 
-        let timing = timeLargePreview(keep: &keep)
-        report += "\n## A file over the 256 KB cap\n\n\(timing.summary)\n"
-        print(timing.summary)
-        checkFailures += timing.failures
+        report += "\n## A file over the 256 KB cap\n\n"
+        for (tables, limit) in [(false, 10.0), (true, 30.0)] {
+            let timing = timeLargePreview(tables: tables, limit: limit, keep: &keep)
+            report += "- \(timing.summary)\n"
+            print(timing.summary)
+            checkFailures += timing.failures
+        }
 
         let sharedFailures = checkSharedTypography()
         report += "\n## App Group typography\n\n" + (sharedFailures.isEmpty ? "Mirroring and reading back pass.\n" : sharedFailures.map { "- \($0)\n" }.joined())
