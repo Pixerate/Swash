@@ -1126,9 +1126,16 @@ final class TableAttachmentCell: NSTextAttachmentCell {
     
     @MainActor private func height(forWidth width: CGFloat) -> CGFloat {
         if let measured = measured, measured.data == tableData, measured.width == width { return measured.height }
-        let view = makeHostingView()
-        view.frame.size.width = width
-        let height = ceil(max(44, view.fittingSize.height))
+        let fitting: CGFloat
+        if let hostingView {
+            hostingView.frame.size.width = width
+            fitting = hostingView.fittingSize.height
+        } else {
+            // Not drawn yet: measure in the shared view, so a document's tables don't each keep
+            // a SwiftUI view from layout alone. Only the tables that are drawn get one.
+            fitting = TableMeasurer.height(of: makeRootView(), width: width)
+        }
+        let height = ceil(max(44, fitting))
         measured = (tableData, width, height)
         return height
     }
@@ -1209,6 +1216,28 @@ final class TableAttachmentCell: NSTextAttachmentCell {
             if hv.frame != cellFrame {
                 hv.frame = cellFrame
             }
+        }
+    }
+}
+
+/// Measures tables that haven't been drawn, in one hosting view. Laying out a document asks every
+/// table for its height; when each built its own SwiftUI view for that, a file with hundreds of
+/// tables held hundreds of views it might never show (Quick Look took 3 s and 465 MB for a 272 KB
+/// file with about 450 tables, GOTCHAS #161). Each table gets a new identity (`id`), so the
+/// `@State` the table copies its rows into isn't carried over from the one measured before.
+@MainActor private enum TableMeasurer {
+    private static let view = NSHostingView(rootView: AnyView(EmptyView()))
+    private static var generation = 0
+
+    static func height(of table: InteractiveTableView, width: CGFloat) -> CGFloat {
+        generation += 1
+        // A document's layout measures every table in one pass: drain what each leaves behind
+        return autoreleasepool {
+            view.rootView = AnyView(table.id(generation))
+            view.frame.size.width = width
+            let height = view.fittingSize.height
+            view.rootView = AnyView(EmptyView())
+            return height
         }
     }
 }

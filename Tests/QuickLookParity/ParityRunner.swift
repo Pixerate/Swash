@@ -345,6 +345,7 @@ func snapshotGFMFixtures(from directory: URL, to outDirectory: URL, keep: inout 
     try? FileManager.default.createDirectory(at: outDirectory, withIntermediateDirectories: true)
     let files = ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []).filter { $0.hasSuffix(".json") }.sorted()
     var count = 0
+    var tablesChecked = 0
     var failures: [String] = []
     NSApp.appearance = NSAppearance(named: .aqua)
     for file in files {
@@ -362,12 +363,23 @@ func snapshotGFMFixtures(from directory: URL, to outDirectory: URL, keep: inout 
             guard let rep = textView.bitmapImageRepForCachingDisplay(in: textView.bounds) else { failures.append("\(item.id): no snapshot"); continue }
             textView.cacheDisplay(in: textView.bounds, to: rep)
             if !showsSomething(rep) { failures.append("\(item.id): the Quick Look snapshot is blank") }
+            // Tables are measured in a shared view before they're drawn (GOTCHAS #161): the room
+            // the text leaves for each must be what its own view needs
+            for table in textView.subviews.compactMap({ $0 as? TableHostingView<InteractiveTableView> }) {
+                let needed = ceil(max(44, table.fittingSize.height))
+                if abs(table.frame.height - needed) > 0.5 {
+                    failures.append("\(item.id): a table was given \(table.frame.height) pt but needs \(needed) pt")
+                }
+                tablesChecked += 1
+            }
             try? rep.representation(using: .png, properties: [:])?.write(to: outDirectory.appendingPathComponent("\(item.id).png"))
             count += 1
             keep += local
         }
     }
     NSApp.appearance = nil
+    if tablesChecked == 0 { failures.append("no drawn tables were found to check their heights") }
+    print("QUICK LOOK TABLES: \(tablesChecked) drawn tables checked against their own views' heights")
     return (count, failures)
 }
 
@@ -392,12 +404,14 @@ func memoryFootprint() -> UInt64 {
     return result == KERN_SUCCESS ? info.phys_footprint : 0
 }
 
-/// Previews a Markdown file over the 256 KB cap and times it from the request to the laid-out text,
-/// with and without a small table in every section (each table is an attachment, which is most of
-/// the cost). The limits leave room for CI runners, which take about four times as long as an
-/// M-series Mac; the times and memory go in the report.
+/// Previews a Markdown file over the 256 KB cap, with and without a small table in every section
+/// (each table is an attachment, which is most of the cost), and reports when it's shown (the
+/// first screen laid out; TextKit lays out the rest in the background), when all of it is laid
+/// out, and how much memory that took. The time limit, on the full layout, leaves room for CI
+/// runners, which take about four times as long as an M-series Mac. The memory limit catches each
+/// table keeping its own SwiftUI view again (GOTCHAS #161).
 @MainActor
-func timeLargePreview(tables: Bool, limit: TimeInterval, keep: inout [AnyObject]) -> (summary: String, failures: [String]) {
+func timeLargePreview(tables: Bool, limit: TimeInterval, memoryLimit: Double = 200, keep: inout [AnyObject]) -> (summary: String, failures: [String]) {
     let section = """
     ## Section heading
 
@@ -432,13 +446,15 @@ func timeLargePreview(tables: Bool, limit: TimeInterval, keep: inout [AnyObject]
     guard let textView = findTextView(in: controller.view), let container = textView.textContainer else {
         return ("A file over the cap showed no text view.", ["the 256 KB preview (tables: \(tables)) showed no text view"])
     }
+    let shownAfter = Date().timeIntervalSince(start)
     textView.layoutManager?.ensureLayout(for: container)
     let seconds = Date().timeIntervalSince(start)
     let grown = Double(Int64(memoryFootprint()) - Int64(before)) / 1_048_576
     let shown = textView.string.utf8.count
-    let summary = String(format: "QUICK LOOK 256 KB%@: %.0f KB file previewed (%.0f KB shown) in %.2f s (limit %.0f s); memory grew %.0f MB", tables ? " with tables" : "", Double(markdown.utf8.count) / 1024, Double(shown) / 1024, seconds, limit, grown)
+    let summary = String(format: "QUICK LOOK 256 KB%@: %.0f KB file (%.0f KB shown) shown after %.2f s, laid out in %.2f s (limit %.0f s); memory grew %.0f MB (limit %.0f MB)", tables ? " with tables" : "", Double(markdown.utf8.count) / 1024, Double(shown) / 1024, shownAfter, seconds, limit, grown, memoryLimit)
     var failures: [String] = []
-    if seconds > limit { failures.append(String(format: "previewing a file over the cap%@ took %.1f s (limit %.0f s)", tables ? " with tables" : "", seconds, limit)) }
+    if seconds > limit { failures.append(String(format: "laying out a file over the cap%@ took %.1f s (limit %.0f s)", tables ? " with tables" : "", seconds, limit)) }
+    if grown > memoryLimit { failures.append(String(format: "previewing a file over the cap%@ took %.0f MB (limit %.0f MB)", tables ? " with tables" : "", grown, memoryLimit)) }
     if !textView.string.contains("Open the file in Swash to see all of it") { failures.append("the preview of a file over the cap doesn't say it was cut") }
     return (summary, failures)
 }
