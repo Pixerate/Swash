@@ -63,7 +63,7 @@ expect("I dont know ", "I don't know ")
 expect("It doesnt matter, ", "It doesn't matter, ")
 expect("Dont go ", "Don't go ")
 expect("DONT STOP ", "DON'T STOP ")
-expect("Well im here ", "Well I'm here ")
+expect("Well im here ", "Well, I'm here ")
 expect("Its fine, well see ", "It's fine, well see ") // predicate adjective before comma
 expect("its really interesting ", "It's really interesting ")
 expect("I think its a good day ", "I think it's a good day ")
@@ -190,8 +190,8 @@ expect("I checked the trace. Where did the worker stall\n", "I checked the trace
 expect("He said \"done.\" When does the next job start\n", "He said \"done.\" When does the next job start?\n")
 expect("It was i. Where did everyone go\n", "It was I. Where did everyone go?\n")
 // 4-word minimum applies to the final sentence
-expect("How does this work? Yes it does\n", "How does this work? Yes it does\n")
-expect("How does this work? Yes it really does\n", "How does this work? Yes it really does.\n")
+expect("How does this work? Yes, it does\n", "How does this work? Yes, it does\n")
+expect("How does this work? Yes, it really does\n", "How does this work? Yes, it really does.\n")
 expect("How does this work? It watches the the\n", "How does this work? It watches the\n")
 
 // Mid-line non-terminal .?! preservation (abbreviations, decimals, ellipses, initials, code, links)
@@ -2888,6 +2888,46 @@ do {
         misspellings: { _, _ in [(NSRange(location: 5, length: 6), ["faded"])] }
     )
     check(codeEdits.isEmpty, "Review leaves code alone: \(codeEdits.map(\.original))")
+}
+
+// Clause commas before and, or, so, yet, and for (#262, SWA-103)
+do {
+    check(PunctuationRule.clauseCommaAnd.title == "Commas before “and”", "Rule title: Commas before “and”")
+    check(PunctuationRule.clauseCommaOr.title == "Commas before “or”", "Rule title: Commas before “or”")
+    check(PunctuationRule.clauseCommaSo.title == "Commas before “so”", "Rule title: Commas before “so”")
+    check(PunctuationRule.clauseCommaYet.title == "Commas before “yet”", "Rule title: Commas before “yet”")
+    check(PunctuationRule.clauseCommaFor.title == "Commas before “for”", "Rule title: Commas before “for”")
+    check(WritingPartnerStats.schemaRuleKey(for: .clauseCommaAnd) == "clause-comma-and", "Schema key: clause-comma-and")
+    check(WritingPartnerStats.schemaRuleKey(for: .clauseCommaOr) == "clause-comma-or", "Schema key: clause-comma-or")
+    check(WritingPartnerStats.schemaRuleKey(for: .clauseCommaSo) == "clause-comma-so", "Schema key: clause-comma-so")
+    check(WritingPartnerStats.schemaRuleKey(for: .clauseCommaYet) == "clause-comma-yet", "Schema key: clause-comma-yet")
+    check(WritingPartnerStats.schemaRuleKey(for: .clauseCommaFor) == "clause-comma-for", "Schema key: clause-comma-for")
+
+    expect("I finished the early draft and I sent ", "I finished the early draft, and I sent ")
+    expect("You can stay right here or you can come ", "You can stay right here, or you can come ")
+    expect("It was late so we went ", "It was late, so we went ")
+    expect("He tried hard yet he missed ", "He tried hard, yet he missed ")
+    expect("We stayed indoors for the storm was ", "We stayed indoors, for the storm was ")
+
+    // Cases that must not fire
+    expect("I bought apples and pears ", "I bought apples and pears ")
+    expect("She went home and slept ", "She went home and slept ")
+    expect("I ran and I won ", "I ran and I won ")
+    expect("I waited for the bus ", "I waited for the bus ")
+    expect("I don't need an account or an internet connection to get ", "I don't need an account or an internet connection to get ")
+
+    // Per-conjunction ⌘Z learning: undoing clauseCommaAnd stops "and" while keeping "or"/"so"/"yet"/"for"/"but" active
+    var stats = WritingPartnerStats()
+    stats.undone(.clauseCommaAnd)
+    stats.undone(.clauseCommaAnd)
+    check(stats.hasUsed(.clauseCommaAnd) && !stats.isActive(.clauseCommaAnd),
+          "Undoing clauseCommaAnd twice disables only clauseCommaAnd")
+    check(stats.isActive(.clauseComma) && stats.isActive(.clauseCommaOr) && stats.isActive(.clauseCommaSo)
+          && stats.isActive(.clauseCommaYet) && stats.isActive(.clauseCommaFor),
+          "Other clause-comma conjunctions stay active after undoing clauseCommaAnd")
+    let (afterUndo, undoRules) = type("I finished the early draft and I sent ", isActive: { !$0.isTypography && stats.isActive($0) })
+    check(afterUndo == "I finished the early draft and I sent " && !undoRules.contains(.clauseCommaAnd),
+          "Disabled clauseCommaAnd no longer inserts a comma before and: \(afterUndo)")
 }
 
 print("\(passes) passed, \(failures) failed")
