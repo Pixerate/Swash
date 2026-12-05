@@ -406,6 +406,53 @@ enum Stripper {
             }
         }
 
+        // 2b. Strip opening-word, direct-address, and greeting commas in prose (non-Slack)
+        if flavor != .slack && words.count >= 2 {
+            let greetingOpeners: Set<String> = ["hi", "hello", "hey"]
+            let openingSingleOpeners: Set<String> = [
+                "yes", "no", "well", "oh", "ok", "sure", "thanks",
+                "however", "meanwhile", "therefore", "furthermore", "moreover", "nevertheless"
+            ]
+            let openingTwoWordOpeners: Set<String> = [
+                "of course", "in fact", "for example", "for instance", "in addition"
+            ]
+            func isSentenceStart(_ wordLocation: Int) -> Bool {
+                var idx = wordLocation
+                while idx > 0 && (ns.character(at: idx - 1) == 0x20 || ns.character(at: idx - 1) == 0x09) {
+                    idx -= 1
+                }
+                if idx == 0 { return true }
+                let ch = ns.character(at: idx - 1)
+                return ch == 0x0A || ch == 0x2E || ch == 0x3F || ch == 0x21
+            }
+
+            for i in 0..<(words.count - 1) {
+                let current = words[i]
+                let next = words[i + 1]
+                let betweenStart = NSMaxRange(current.range)
+                let betweenLength = next.range.location - betweenStart
+                guard betweenLength == 2,
+                      ns.substring(with: NSRange(location: betweenStart, length: 2)) == ", " else { continue }
+                let commaRange = NSRange(location: betweenStart, length: 1)
+                guard !isProtected(commaRange),
+                      TextMechanics.isProse(current.range, ns: ns, document: document),
+                      TextMechanics.isProse(next.range, ns: ns, document: document) else { continue }
+
+                let lower = current.text.lowercased()
+                let isSingleSentenceStart = isSentenceStart(current.range.location)
+                let isTwoWordSentenceStart = i >= 1 && isSentenceStart(words[i - 1].range.location)
+                    && openingTwoWordOpeners.contains("\(words[i - 1].text.lowercased()) \(lower)")
+
+                if isSingleSentenceStart && greetingOpeners.contains(lower) && next.text.first?.isUppercase == true {
+                    rawEdits.append(RawEdit(range: commaRange, originalText: ",", replacement: "", rules: [.greetingComma]))
+                } else if (isSingleSentenceStart && openingSingleOpeners.contains(lower))
+                    || isTwoWordSentenceStart
+                    || (isSingleSentenceStart && current.text.first?.isUppercase == true && next.text.lowercased() == "please") {
+                    rawEdits.append(RawEdit(range: commaRange, originalText: ",", replacement: "", rules: [.openingComma]))
+                }
+            }
+        }
+
         // 3. Strip terminal punctuation (.?!) at line ends of prose paragraphs (non-Slack)
         if flavor != .slack {
             for pos in 0..<ns.length where ns.character(at: pos) == 0x0A {
@@ -946,7 +993,7 @@ nonisolated enum Scorer {
                         isRestored = finalNorm.first == origNorm.first
                     case .contraction, .spelling:
                         isRestored = finalNorm.lowercased() == origNorm.lowercased()
-                    case .pronounI, .capitals, .properCapitals, .terminalPunctuation, .clauseComma, .runOnSentences, .curlyQuotes, .dashes, .ellipses,
+                    case .pronounI, .capitals, .properCapitals, .terminalPunctuation, .clauseComma, .openingComma, .greetingComma, .runOnSentences, .curlyQuotes, .dashes, .ellipses,
                          .doubledWords, .aAndAn, .agreementAndTense, .missingWords,
                          .formatLists, .formatHeadings, .formatSpacing, .formatSpans, .formatEmphasis, .formatTasks, .formatTables, .formatLinks, .formatTitleLines,
                          .unmatchedMarks:
@@ -968,7 +1015,7 @@ nonisolated enum Scorer {
                         isWrong = finalNorm.first != origNorm.first
                     case .contraction, .spelling:
                         isWrong = finalNorm.lowercased() != origNorm.lowercased()
-                    case .pronounI, .capitals, .properCapitals, .terminalPunctuation, .clauseComma, .runOnSentences, .curlyQuotes, .dashes, .ellipses,
+                    case .pronounI, .capitals, .properCapitals, .terminalPunctuation, .clauseComma, .openingComma, .greetingComma, .runOnSentences, .curlyQuotes, .dashes, .ellipses,
                          .doubledWords, .aAndAn, .agreementAndTense, .missingWords,
                          .formatLists, .formatHeadings, .formatSpacing, .formatSpans, .formatEmphasis, .formatTasks, .formatTables, .formatLinks, .formatTitleLines,
                          .unmatchedMarks:
