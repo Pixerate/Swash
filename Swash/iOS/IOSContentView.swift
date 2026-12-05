@@ -392,10 +392,8 @@ struct IOSContentView: View {
         Menu {
             IOSWritingAidsMenuItems(aids: activity.aidsBinding)
             Divider()
-            Button {
+            Button("Exit Distraction-Free Writing") {
                 exitDistractionFree()
-            } label: {
-                Label("Exit Distraction-Free Writing", systemImage: "arrow.down.right.and.arrow.up.left")
             }
         } label: {
             Image(systemName: "arrow.down.right.and.arrow.up.left")
