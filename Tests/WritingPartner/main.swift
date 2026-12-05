@@ -135,6 +135,19 @@ expect("[its easy](https://example.com/wont/lets) ", "[its easy](https://example
 expect("iPhone is here ", "iPhone is here ")
 expect("Ask McDonalds now ", "Ask McDonalds now ")
 
+// SWA-106 / #265: it's -> its before a noun (typing tier)
+expect("the dog wagged it's tail ", "The dog wagged its tail ")
+expect("the dog wagged it’s tail ", "The dog wagged its tail ")
+expect("It's colour is red ", "Its colour is red ")
+expect("in it's own way ", "In its own way ")
+expect("the dog wagged it's tail ", "the dog wagged its tail ", flavor: .slack)
+expect("it's time to go ", "It's time to go ")
+expect("it's Sarah ", "It's Sarah ")
+expect("it's raining ", "It's raining ")
+expect("it's a good day ", "It's a good day ")
+expect("See `the dog wagged it's tail` ", "See `the dog wagged it's tail` ")
+expect("the dog wagged it's tail ", "The dog wagged it's tail ", tagger: emptyTagger)
+
 // Capitals at the start of sentences
 expect("hello world. this is it ", "Hello world. This is it ")
 expect("Really? yes! ok ", "Really? Yes! OK ")
@@ -2888,6 +2901,93 @@ do {
         misspellings: { _, _ in [(NSRange(location: 5, length: 6), ["faded"])] }
     )
     check(codeEdits.isEmpty, "Review leaves code alone: \(codeEdits.map(\.original))")
+}
+
+// MARK: - ApostrophePause (stray plural apostrophes & missing possessives, #265)
+do {
+    let strayText = "We have apple's for sale from the 1990's and old CD's."
+    let strayEdits = ApostrophePause.pauseEdits(
+        paragraph: strayText,
+        paragraphRange: NSRange(location: 0, length: (strayText as NSString).length),
+        documentText: strayText,
+        caret: (strayText as NSString).length,
+        flavor: .github,
+        mode: .copyedit,
+        isActive: { !$0.isTypography }
+    )
+    check(strayEdits.map(\.original) == ["apple's", "1990's", "CD's"],
+          "Stray plural apostrophes detected: \(strayEdits.map(\.original))")
+    check(strayEdits.map(\.replacement) == ["apples", "1990s", "CDs"],
+          "Stray plural apostrophes fixed: \(strayEdits.map(\.replacement))")
+    check(strayEdits.allSatisfy { $0.rules == [.contraction] && ($0.confidence ?? 0) >= GrammarVoice.autoConfidenceThreshold },
+          "Stray plural apostrophes are high-confidence .contraction edits")
+
+    // Following noun means it's a possessive, not a stray plural apostrophe
+    let possessiveText = "The CEO's office has 1990's fashion and the apple's skin is red."
+    let possessiveKept = ApostrophePause.pauseEdits(
+        paragraph: possessiveText,
+        paragraphRange: NSRange(location: 0, length: (possessiveText as NSString).length),
+        documentText: possessiveText,
+        caret: (possessiveText as NSString).length,
+        flavor: .github,
+        mode: .copyedit,
+        isActive: { !$0.isTypography }
+    )
+    check(possessiveKept.isEmpty,
+          "Possessives before nouns are not stripped as stray plurals: \(possessiveKept.map(\.original))")
+
+    // Missing possessives: low-confidence suggestion
+    let missingText = "I found the dogs bone under the porch."
+    let missingEdits = ApostrophePause.pauseEdits(
+        paragraph: missingText,
+        paragraphRange: NSRange(location: 0, length: (missingText as NSString).length),
+        documentText: missingText,
+        caret: (missingText as NSString).length,
+        flavor: .github,
+        mode: .copyedit,
+        isActive: { !$0.isTypography }
+    )
+    check(missingEdits.map(\.original) == ["dogs"] && missingEdits.map(\.replacement) == ["dog's"],
+          "Missing possessive detected with straight quote when curly quotes off: \(missingEdits)")
+    check(missingEdits.allSatisfy { $0.rules == [.contraction] && ($0.confidence ?? 1) < GrammarVoice.autoConfidenceThreshold },
+          "Missing possessive is low-confidence suggestion")
+
+    let missingCurlyEdits = ApostrophePause.pauseEdits(
+        paragraph: missingText,
+        paragraphRange: NSRange(location: 0, length: (missingText as NSString).length),
+        documentText: missingText,
+        caret: (missingText as NSString).length,
+        flavor: .github,
+        mode: .copyedit,
+        isActive: { _ in true }
+    )
+    check(missingCurlyEdits.map(\.replacement) == ["dog’s"] && missingCurlyEdits.first?.rules == [.contraction, .curlyQuotes],
+          "Missing possessive uses curly apostrophe when curlyQuotes is active")
+
+    // Negative cases: plural noun + verb, compound noun, protected code, caret word
+    let negativeText = "The dogs bark at the settings page and `apple's`."
+    let negativeEdits = ApostrophePause.pauseEdits(
+        paragraph: negativeText,
+        paragraphRange: NSRange(location: 0, length: (negativeText as NSString).length),
+        documentText: negativeText,
+        caret: (negativeText as NSString).length,
+        flavor: .github,
+        mode: .copyedit,
+        isActive: { !$0.isTypography }
+    )
+    check(negativeEdits.isEmpty, "Plural noun + verb, compound noun, and code stay untouched: \(negativeEdits.map(\.original))")
+
+    let caretText = "I bought CD's"
+    let caretEdits = ApostrophePause.pauseEdits(
+        paragraph: caretText,
+        paragraphRange: NSRange(location: 0, length: (caretText as NSString).length),
+        documentText: caretText,
+        caret: (caretText as NSString).length,
+        flavor: .github,
+        mode: .copyedit,
+        isActive: { !$0.isTypography }
+    )
+    check(caretEdits.isEmpty, "Word at the caret is not edited on pause: \(caretEdits.map(\.original))")
 }
 
 print("\(passes) passed, \(failures) failed")
