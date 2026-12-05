@@ -1,5 +1,16 @@
 # swash
 
+## 1.66.0
+
+### Minor Changes
+
+- 3c0011d: iPhone and iPad: tapping the writing partner switch opens a sheet (a form sheet on iPad) with a card for each mode and its animated sample, the current mode checked. Choosing a mode applies it and closes the sheet; Ghostwrite opens Swash Pro when you don't have it, and a mode that can't run says why. Pause for This Document (only while the partner is on) and Writing Partner Edits are in the sheet too. With Reduce Motion on, the samples show their finished text. Folding the iPhone Duo with a sheet open no longer puts the keyboard over it.
+- efb50d2: iPhone and iPad: the document toolbar now matches the Mac's default. It shows the writing partner switch (while writing) and Share, with a chevron that opens a More menu for everything else. When there's room, as on iPad, New Document, Undo / Redo and Find join them in the bar. Find is a single button, and the find bar offers Find & Replace. The More menu shows text only, and writing-only items appear only while writing.
+
+### Patch Changes
+
+- ec75491: On iPhone and iPad, a table no longer jumps over the text above it when you tap into a document to start writing with typewriter scrolling on.
+
 ## 1.65.6
 
 ### Patch Changes
