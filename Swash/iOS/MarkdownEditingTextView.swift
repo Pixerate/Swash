@@ -405,6 +405,9 @@ final class EditorViewRetainer<TextView: MarkdownEditingTextView> {
             var deadline = inWindowUntil
             var tries = tries
             if textView.window != nil {
+                // A sheet over the editor keeps the keyboard down: UIKit gives it back when the
+                // sheet goes, and taking it now puts the keyboard over the sheet (GOTCHAS #165)
+                guard !textView.isCoveredByPresentation else { return }
                 let until = deadline ?? Date().addingTimeInterval(duration)
                 deadline = until
                 tries += 1
@@ -1776,6 +1779,24 @@ class MarkdownEditingTextView: UITextView {
     func insertImageMarkdown(alt: String, url: String, at location: Int) {
         let edit = MarkdownEditingCommands.insertBlock(.image, imageAlt: alt, imageURL: url, text: markdownText, at: location)
         applyMarkdownEdit(edit, actionName: "Insert Image")
+    }
+
+    /// Whether a sheet or other presentation is up over this text view: one presented from its
+    /// view controller or any of that controller's parents.
+    var isCoveredByPresentation: Bool {
+        var responder: UIResponder? = self
+        while let next = responder?.next {
+            if let viewController = next as? UIViewController {
+                var controller: UIViewController? = viewController
+                while let current = controller {
+                    if let presented = current.presentedViewController, !presented.isBeingDismissed { return true }
+                    controller = current.parent
+                }
+                return false
+            }
+            responder = next
+        }
+        return false
     }
 
     private func nearestPresentingViewController() -> UIViewController? {
