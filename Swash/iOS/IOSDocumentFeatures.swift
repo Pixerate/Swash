@@ -1388,15 +1388,20 @@ struct IOSWritingAidsMenuItems: View {
                 }
             }
         ))
-        // The unit only matters while Focus Mode is on (#381). A menu-style picker is a "Focus On"
-        // submenu with the current unit as its subtitle, where an inline one would drop its title.
+        // The unit only matters while Focus Mode is on (#381). A "Focus On" submenu with the current
+        // unit as its subtitle, where an inline picker would drop its title and show two bare items.
         if aids.wrappedValue.focusMode {
-            Picker("Focus On", selection: aids.focusUnit) {
-                ForEach(FocusUnit.allCases) { unit in
-                    Text(unit.title).tag(unit)
+            Menu {
+                Picker("Focus On", selection: aids.focusUnit) {
+                    ForEach(FocusUnit.allCases) { unit in
+                        Text(unit.title).tag(unit)
+                    }
                 }
+                .pickerStyle(.inline)
+            } label: {
+                Text("Focus On")
+                Text(aids.wrappedValue.focusUnit.title)
             }
-            .pickerStyle(.menu)
         }
         Toggle("Typewriter Scrolling", isOn: aids.typewriter)
     }
