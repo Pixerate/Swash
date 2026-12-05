@@ -1,5 +1,11 @@
 # swash
 
+## 1.66.1
+
+### Patch Changes
+
+- 680c743: iPhone and iPad: the distraction-free control's menu (touch and hold) is text only, like the More menu: Focus Mode, Typewriter Scrolling and Exit Distraction-Free Writing no longer show icons.
+
 ## 1.66.0
 
 ### Minor Changes
