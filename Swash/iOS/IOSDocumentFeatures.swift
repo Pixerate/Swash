@@ -110,10 +110,13 @@ struct IOSTypographySettingsSections: View {
         }
 
         Section {
-            Toggle("Start with Focus Mode", isOn: $focusMode)
-            Picker("Focus On", selection: $focusUnit) {
-                ForEach(FocusUnit.allCases) { unit in
-                    Text(unit.title).tag(unit)
+            Toggle("Start with Focus Mode", isOn: $focusMode.animation())
+            // Only a choice while Focus Mode is on (#381)
+            if focusMode {
+                Picker("Focus On", selection: $focusUnit) {
+                    ForEach(FocusUnit.allCases) { unit in
+                        Text(unit.title).tag(unit)
+                    }
                 }
             }
             Toggle("Start with Typewriter Scrolling", isOn: $typewriterScrolling)
@@ -1385,10 +1388,15 @@ struct IOSWritingAidsMenuItems: View {
                 }
             }
         ))
-        Picker("Focus On", selection: aids.focusUnit) {
-            ForEach(FocusUnit.allCases) { unit in
-                Text(unit.title).tag(unit)
+        // The unit only matters while Focus Mode is on (#381). A menu-style picker is a "Focus On"
+        // submenu with the current unit as its subtitle, where an inline one would drop its title.
+        if aids.wrappedValue.focusMode {
+            Picker("Focus On", selection: aids.focusUnit) {
+                ForEach(FocusUnit.allCases) { unit in
+                    Text(unit.title).tag(unit)
+                }
             }
+            .pickerStyle(.menu)
         }
         Toggle("Typewriter Scrolling", isOn: aids.typewriter)
     }
@@ -1867,6 +1875,15 @@ extension View {
         IOSWritingAidsMenuItems(aids: $aids)
         Divider()
         Button("Exit Distraction-Free Writing") {}
+    }
+    .padding()
+}
+
+#Preview("iOS Writing Aids - Focus Mode Off", traits: .sizeThatFitsLayout) {
+    // No "Focus On" choice until Focus Mode is on (#381)
+    @Previewable @State var aids = WritingAids(focusMode: false, typewriter: false)
+    Menu("Writing") {
+        IOSWritingAidsMenuItems(aids: $aids)
     }
     .padding()
 }

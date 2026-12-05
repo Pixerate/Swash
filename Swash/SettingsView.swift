@@ -671,10 +671,13 @@ struct WritingAidsSettingsSection: View {
 
     var body: some View {
         Section {
-            Toggle("Start with Focus Mode", isOn: $focusMode)
-            Picker("Focus on", selection: $focusUnit) {
-                ForEach(FocusUnit.allCases) { unit in
-                    Text(unit.title).tag(unit)
+            Toggle("Start with Focus Mode", isOn: $focusMode.animation())
+            // Only a choice while Focus Mode is on (#381)
+            if focusMode {
+                Picker("Focus On", selection: $focusUnit) {
+                    ForEach(FocusUnit.allCases) { unit in
+                        Text(unit.title).tag(unit)
+                    }
                 }
             }
             Toggle("Start with Typewriter Scrolling", isOn: $typewriterScrolling)
