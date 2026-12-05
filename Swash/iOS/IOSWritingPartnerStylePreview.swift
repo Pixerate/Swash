@@ -152,6 +152,9 @@ final class IOSWritingPartnerStylePreviewView: UIView {
             self.stages = nil
             self.draw()
         }
+        // Reduce Motion shows a still frame, the partner's change made (#379)
+        NotificationCenter.default.addObserver(self, selector: #selector(reduceMotionChanged),
+                                               name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -169,7 +172,7 @@ final class IOSWritingPartnerStylePreviewView: UIView {
         link = nil
         start = CACurrentMediaTime() * 1000
         draw()
-        guard window != nil, script.plays else { return }
+        guard window != nil, script.plays, !UIAccessibility.isReduceMotionEnabled else { return }
         let link = CADisplayLink(target: self, selector: #selector(tick))
         link.add(to: .main, forMode: .common)
         self.link = link
@@ -182,6 +185,8 @@ final class IOSWritingPartnerStylePreviewView: UIView {
     }
 
     @objc private func tick() { draw() }
+
+    @objc private func reduceMotionChanged() { restart() }
 
     private func width(_ text: String) -> CGFloat {
         (text as NSString).size(withAttributes: [.font: font]).width
@@ -215,7 +220,10 @@ final class IOSWritingPartnerStylePreviewView: UIView {
         let caret = { (x: CGFloat) in FlairTreatmentCaret(x: Double(x), y: Double(origin.y), height: Double(lineHeight)) }
 
         var time = CACurrentMediaTime() * 1000 - start
-        if time > writingDuration + typeEnd + Self.hold {
+        if reduceMotion {
+            // A still frame: the sample as the partner leaves it
+            time = writingDuration + typeEnd + Self.hold
+        } else if time > writingDuration + typeEnd + Self.hold {
             start = CACurrentMediaTime() * 1000
             time = 0
         }

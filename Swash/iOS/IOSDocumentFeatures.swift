@@ -1021,6 +1021,10 @@ final class IOSDocumentFeaturesModel {
     var showingOutlineSheet = false
     /// Writing Partner Edits (#229): the partner's edit layers for this document.
     var showingPartnerEdits = false
+    /// The writing partner's mode picker (#379), from the toolbar's partner switch.
+    var showingPartnerModes = false
+    /// Writing Partner Edits, chosen in the mode picker: shown once the picker has gone.
+    var showsPartnerEditsAfterModes = false
     /// Swash Pro paywall sheet when choosing a Pro-gated partner mode (#268, #269).
     var showingProPaywall = false
     /// A partner mode being introduced, the first time it's chosen from the Writing menu (#314).
@@ -1176,11 +1180,9 @@ struct IOSDocumentToolbar: ToolbarContent {
         }
         if isWriting {
             ToolbarItem(placement: .primaryAction) {
-                IOSWritingPartnerToolbarMenu(
-                    isPaused: partnerPaused,
-                    onShowEdits: { model.showingPartnerEdits = true },
-                    onShowPaywall: { model.showingProPaywall = true }
-                )
+                IOSWritingPartnerToolbarButton(isPaused: partnerPaused.wrappedValue) {
+                    model.showingPartnerModes = true
+                }
             }
         }
         ToolbarItem(placement: .primaryAction) {
@@ -1337,52 +1339,26 @@ struct IOSDocumentMoreMenuContent: View {
     }
 }
 
-/// The toolbar's writing partner switch (#269, #377): the mode, with pause and the partner's
-/// edits for this document. Shown only while the document is being written.
-struct IOSWritingPartnerToolbarMenu: View {
+/// The toolbar's writing partner switch (#269, #377, #379): the mode, or paused, and a tap opens
+/// the mode picker with each mode's sample. Shown only while the document is being written.
+struct IOSWritingPartnerToolbarButton: View {
     var proBridge: WritingPartnerProBridge = .shared
     var previewMode: WritingPartnerMode? = nil
     @AppStorage(WritingPartnerDefaults.mode) private var storedMode: WritingPartnerMode = .copyedit
-    var isPaused: Binding<Bool>
-    var onShowEdits: () -> Void
-    var onShowPaywall: () -> Void
+    var isPaused: Bool
+    var action: () -> Void
 
-    private var activeStoredMode: WritingPartnerMode { previewMode ?? storedMode }
-    private var effectiveMode: WritingPartnerMode { proBridge.effectiveMode(for: activeStoredMode) }
+    private var effectiveMode: WritingPartnerMode { proBridge.effectiveMode(for: previewMode ?? storedMode) }
     private var symbolName: String {
-        (effectiveMode != .off && isPaused.wrappedValue) ? WritingPartnerMode.pausedSymbolName : effectiveMode.symbolName
+        (effectiveMode != .off && isPaused) ? WritingPartnerMode.pausedSymbolName : effectiveMode.symbolName
     }
     private var accessibilityValue: String {
         if effectiveMode == .off { return "Off" }
-        return isPaused.wrappedValue ? "\(effectiveMode.title), Paused" : effectiveMode.title
+        return isPaused ? "\(effectiveMode.title), Paused" : effectiveMode.title
     }
 
     var body: some View {
-        Menu {
-            ForEach(WritingPartnerMode.allCases) { mode in
-                Toggle(isOn: Binding(
-                    get: { effectiveMode == mode },
-                    set: { isOn in
-                        guard isOn else { return }
-                        proBridge.selectMode(mode, onPaywall: onShowPaywall)
-                    }
-                )) {
-                    WritingPartnerModeMenuLabel(mode: mode, needsPro: proBridge.needsPro(mode))
-                }
-            }
-            if activeStoredMode == .ghostwrite && !proBridge.isSubscribed && proBridge.hasLoadedEntitlements {
-                Text("Ghostwrite comes back with Swash Pro")
-                    .foregroundStyle(.secondary)
-            }
-            if effectiveMode != .off {
-                Section {
-                    Toggle("Pause Writing Partner", isOn: isPaused)
-                }
-            }
-            Section {
-                Button("Writing Partner Edits", action: onShowEdits)
-            }
-        } label: {
+        Button(action: action) {
             Label {
                 Text("Writing Partner")
             } icon: {
@@ -1445,6 +1421,7 @@ struct IOSDocumentFeatures: ViewModifier {
     @Bindable var model: IOSDocumentFeaturesModel
     let text: String
     let editor: IOSEditorController
+    var partnerPaused: Binding<Bool>
     @AppStorage(WritingPartnerDefaults.mode) private var storedPartnerMode: WritingPartnerMode = .copyedit
     @Environment(\.scenePhase) private var scenePhase
 
@@ -1481,6 +1458,18 @@ struct IOSDocumentFeatures: ViewModifier {
                 }
             }
             .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $model.showingPartnerModes, onDismiss: {
+            // One sheet at a time: the edits open once the picker has gone
+            if model.showsPartnerEditsAfterModes {
+                model.showsPartnerEditsAfterModes = false
+                model.showingPartnerEdits = true
+            }
+        }) {
+            IOSWritingPartnerModePicker(isPaused: partnerPaused, onShowEdits: {
+                model.showsPartnerEditsAfterModes = true
+                model.showingPartnerModes = false
+            }, onDone: { model.showingPartnerModes = false })
         }
         .sheet(isPresented: $model.showingPartnerEdits) {
             WritingPartnerEditsView(load: { editor.partnerLayerEdits() },
@@ -1847,28 +1836,16 @@ extension View {
     )
 }
 
-#Preview("iOS Partner Switch - Off") {
-    @Previewable @State var paused = false
-    IOSWritingPartnerToolbarMenu(proBridge: .preview(isSubscribed: false), previewMode: .off,
-                                 isPaused: $paused, onShowEdits: {}, onShowPaywall: {})
+#Preview("iOS Partner Switch - Off", traits: .sizeThatFitsLayout) {
+    IOSWritingPartnerToolbarButton(proBridge: .preview(isSubscribed: false), previewMode: .off, isPaused: false) {}
 }
 
-#Preview("iOS Partner Switch - Copyedit (Free)") {
-    @Previewable @State var paused = false
-    IOSWritingPartnerToolbarMenu(proBridge: .preview(isSubscribed: false), previewMode: .copyedit,
-                                 isPaused: $paused, onShowEdits: {}, onShowPaywall: {})
+#Preview("iOS Partner Switch - Copyedit, Paused", traits: .sizeThatFitsLayout) {
+    IOSWritingPartnerToolbarButton(proBridge: .preview(isSubscribed: false), previewMode: .copyedit, isPaused: true) {}
 }
 
-#Preview("iOS Partner Switch - Ghostwrite (Pro)") {
-    @Previewable @State var paused = true
-    IOSWritingPartnerToolbarMenu(proBridge: .preview(isSubscribed: true), previewMode: .ghostwrite,
-                                 isPaused: $paused, onShowEdits: {}, onShowPaywall: {})
-}
-
-#Preview("iOS Partner Switch - Ghostwrite Fallback (No Pro)") {
-    @Previewable @State var paused = false
-    IOSWritingPartnerToolbarMenu(proBridge: .preview(isSubscribed: false), previewMode: .ghostwrite,
-                                 isPaused: $paused, onShowEdits: {}, onShowPaywall: {})
+#Preview("iOS Partner Switch - Ghostwrite (Pro)", traits: .sizeThatFitsLayout) {
+    IOSWritingPartnerToolbarButton(proBridge: .preview(isSubscribed: true), previewMode: .ghostwrite, isPaused: false) {}
 }
 
 #Preview("iOS More Menu - Compact, Writing", traits: .sizeThatFitsLayout) {

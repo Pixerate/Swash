@@ -100,7 +100,7 @@ struct IOSContentView: View {
                 }
             }
         }
-        .modifier(IOSDocumentFeatures(model: features, text: document.text, editor: editor))
+        .modifier(IOSDocumentFeatures(model: features, text: document.text, editor: editor, partnerPaused: $partnerPaused))
         .sheet(isPresented: $showingSettings) {
             IOSSettingsView()
         }
