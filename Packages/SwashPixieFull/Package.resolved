@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Pixerate/editor",
       "state" : {
-        "revision" : "6f54d323f93a6e09e5938733ad55833334c9eab5",
-        "version" : "0.82.0"
+        "revision" : "6871a8f4d7206f60cf7164ecdda0d0a1adef0495",
+        "version" : "0.121.1"
       }
     },
     {

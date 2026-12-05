@@ -1062,6 +1062,20 @@ nonisolated struct ParagraphVoiceSettings: Sendable, Equatable {
             return .properCapitals
         case "clause-comma", "clausecomma":
             return .clauseComma
+        case "clause-comma-and", "clausecommaand":
+            return .clauseCommaAnd
+        case "clause-comma-or", "clausecommaor":
+            return .clauseCommaOr
+        case "clause-comma-so", "clausecommaso":
+            return .clauseCommaSo
+        case "clause-comma-yet", "clausecommayet":
+            return .clauseCommaYet
+        case "clause-comma-for", "clausecommafor":
+            return .clauseCommaFor
+        case "opening-comma", "openingcomma":
+            return .openingComma
+        case "greeting-comma", "greetingcomma":
+            return .greetingComma
         case "doubled-words", "doubledwords", "doubled-word", "doubledword":
             return .doubledWords
         case "a-and-an", "aandan", "article", "articles":
