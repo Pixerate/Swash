@@ -8,25 +8,25 @@
 
 /* Begin PBXBuildFile section */
 		0460136230045F6A00853817 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; platformFilters = (macos, ); productRef = 0460136130045F6A00853817 /* Sparkle */; };
+		0460137130045F6800853817 /* SwashQuickLookExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 0460137030045F6800853817 /* SwashQuickLookExtension.appex */; platformFilters = (macos, ); settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		0460138130045F6800853817 /* SwashShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 0460138030045F6800853817 /* SwashShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		0460139130045F6800853817 /* SwashThumbnailExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 0460139030045F6800853817 /* SwashThumbnailExtension.appex */; platformFilters = (macos, ); settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		046013A130045F6800853817 /* SwashWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 046013A030045F6800853817 /* SwashWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		046013C230045F6A00853817 /* PixerateMarkdown in Frameworks */ = {isa = PBXBuildFile; productRef = 046013C130045F6A00853817 /* PixerateMarkdown */; };
 		046013C430045F6A00853817 /* PixerateMarkdown in Frameworks */ = {isa = PBXBuildFile; productRef = 046013C330045F6A00853817 /* PixerateMarkdown */; };
-		046013CA30045F6A00853817 /* PixerateMarkdown in Frameworks */ = {isa = PBXBuildFile; productRef = 046013C930045F6A00853817 /* PixerateMarkdown */; };
 		046013C630045F6A00853817 /* PixerateCore in Frameworks */ = {isa = PBXBuildFile; productRef = 046013C530045F6A00853817 /* PixerateCore */; };
-		046013CC30045F6A00853817 /* PixerateCoreUI in Frameworks */ = {isa = PBXBuildFile; productRef = 046013CB30045F6A00853817 /* PixerateCoreUI */; };
 		046013C830045F6A00853817 /* PixerateCore in Frameworks */ = {isa = PBXBuildFile; productRef = 046013C730045F6A00853817 /* PixerateCore */; };
-		0460F1A630045F6A00853817 /* FlairEffects in Frameworks */ = {isa = PBXBuildFile; productRef = 0460F1A530045F6A00853817 /* FlairEffects */; };
-		0460F1A830045F6A00853817 /* FlairEffects in Frameworks */ = {isa = PBXBuildFile; productRef = 0460F1A730045F6A00853817 /* FlairEffects */; };
-		0460B1A330045F6A00853817 /* SwashPixie in Frameworks */ = {isa = PBXBuildFile; platformFilters = (macos, ); productRef = 0460B1A130045F6A00853817 /* SwashPixie */; };
+		046013CA30045F6A00853817 /* PixerateMarkdown in Frameworks */ = {isa = PBXBuildFile; productRef = 046013C930045F6A00853817 /* PixerateMarkdown */; };
+		046013CC30045F6A00853817 /* PixerateCoreUI in Frameworks */ = {isa = PBXBuildFile; productRef = 046013CB30045F6A00853817 /* PixerateCoreUI */; };
+		046013E230045F6A00853817 /* PixerateStickers in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = 046013E130045F6A00853817 /* PixerateStickers */; };
+		046013E430045F6A00853817 /* PixerateStickers in Frameworks */ = {isa = PBXBuildFile; productRef = 046013E330045F6A00853817 /* PixerateStickers */; };
 		046013F230045F6A00853817 /* PixerateAccount in Frameworks */ = {isa = PBXBuildFile; productRef = 046013F130045F6A00853817 /* PixerateAccount */; };
 		046013F430045F6A00853817 /* PixerateStore in Frameworks */ = {isa = PBXBuildFile; productRef = 046013F330045F6A00853817 /* PixerateStore */; };
-		0460137130045F6800853817 /* SwashQuickLookExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 0460137030045F6800853817 /* SwashQuickLookExtension.appex */; platformFilters = (macos, ); settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		0460138130045F6800853817 /* SwashShareExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 0460138030045F6800853817 /* SwashShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		0460139130045F6800853817 /* SwashThumbnailExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 0460139030045F6800853817 /* SwashThumbnailExtension.appex */; platformFilters = (macos, ); settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		046013A130045F6800853817 /* SwashWidgetExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 046013A030045F6800853817 /* SwashWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		0460AE0430045F6A00853817 /* MacAppKitExtras in Frameworks */ = {isa = PBXBuildFile; productRef = 0460AE0230045F6A00853817 /* MacAppKitExtras */; };
 		0460AE0530045F6A00853817 /* MacAppKitExtras in Frameworks */ = {isa = PBXBuildFile; productRef = 0460AE0330045F6A00853817 /* MacAppKitExtras */; };
-		046013E230045F6A00853817 /* PixerateStickers in Frameworks */ = {isa = PBXBuildFile; platformFilters = (ios, ); productRef = 046013E130045F6A00853817 /* PixerateStickers */; };
-		046013E430045F6A00853817 /* PixerateStickers in Frameworks */ = {isa = PBXBuildFile; productRef = 046013E330045F6A00853817 /* PixerateStickers */; };
+		0460B1A330045F6A00853817 /* SwashPixie in Frameworks */ = {isa = PBXBuildFile; platformFilters = (macos, ); productRef = 0460B1A130045F6A00853817 /* SwashPixie */; };
+		0460F1A630045F6A00853817 /* FlairEffects in Frameworks */ = {isa = PBXBuildFile; productRef = 0460F1A530045F6A00853817 /* FlairEffects */; };
+		0460F1A830045F6A00853817 /* FlairEffects in Frameworks */ = {isa = PBXBuildFile; productRef = 0460F1A730045F6A00853817 /* FlairEffects */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -58,13 +58,6 @@
 			remoteGlobalIDString = 046013A330045F6800853817;
 			remoteInfo = SwashWidgetExtension;
 		};
-		0460F50730045F6800853817 /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = 0460133830045F6800853817 /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = 0460133F30045F6800853817;
-			remoteInfo = Swash;
-		};
 		046013D230045F6800853817 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 0460133830045F6800853817 /* Project object */;
@@ -72,21 +65,28 @@
 			remoteGlobalIDString = 046013D330045F6800853817;
 			remoteInfo = SwashStickers;
 		};
+		0460F50730045F6800853817 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0460133830045F6800853817 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0460133F30045F6800853817;
+			remoteInfo = Swash;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
-		0460137530045F6800853817 /* Embed App Extensions */ = {
+		0460137530045F6800853817 /* Embed Foundation Extensions */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
 			dstPath = "";
 			dstSubfolderSpec = 13;
 			files = (
-				0460137130045F6800853817 /* SwashQuickLookExtension.appex in Embed App Extensions */,
-				0460138130045F6800853817 /* SwashShareExtension.appex in Embed App Extensions */,
-				0460139130045F6800853817 /* SwashThumbnailExtension.appex in Embed App Extensions */,
-				046013A130045F6800853817 /* SwashWidgetExtension.appex in Embed App Extensions */,
+				0460137130045F6800853817 /* SwashQuickLookExtension.appex in Embed Foundation Extensions */,
+				0460138130045F6800853817 /* SwashShareExtension.appex in Embed Foundation Extensions */,
+				0460139130045F6800853817 /* SwashThumbnailExtension.appex in Embed Foundation Extensions */,
+				046013A130045F6800853817 /* SwashWidgetExtension.appex in Embed Foundation Extensions */,
 			);
-			name = "Embed App Extensions";
+			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -97,8 +97,8 @@
 		0460138030045F6800853817 /* SwashShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SwashShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		0460139030045F6800853817 /* SwashThumbnailExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SwashThumbnailExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		046013A030045F6800853817 /* SwashWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SwashWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		0460F50130045F6800853817 /* SwashiOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SwashiOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		046013D030045F6800853817 /* SwashStickers.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SwashStickers.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		0460F50130045F6800853817 /* SwashiOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SwashiOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -107,14 +107,10 @@
 			membershipExceptions = (
 				"Info-iOS.plist",
 				Info.plist,
-				"Swash-iOS.entitlements",
-				Swash.entitlements,
 				Swash.storekit,
 			);
 			platformFiltersByRelativePath = {
-				Settings.bundle = (
-					ios,
-				);
+				Settings.bundle = (ios, );
 			};
 			target = 0460133F30045F6800853817 /* Swash */;
 		};
@@ -124,7 +120,10 @@
 				DefaultAppManager.swift,
 				"Info-iOS.plist",
 				Info.plist,
-				"Rendering/KaTeX-LICENSE.txt",
+				PixerateAccess.swift,
+				PixerateAccountSettings.swift,
+				PixerateWritingBandleader.swift,
+				PixieDocument.swift,
 				"Rendering/KaTeX_AMS-Regular.woff2",
 				"Rendering/KaTeX_Caligraphic-Bold.woff2",
 				"Rendering/KaTeX_Caligraphic-Regular.woff2",
@@ -145,23 +144,18 @@
 				"Rendering/KaTeX_Size3-Regular.woff2",
 				"Rendering/KaTeX_Size4-Regular.woff2",
 				"Rendering/KaTeX_Typewriter-Regular.woff2",
-				"Rendering/Mermaid-LICENSE.txt",
-				"Rendering/VENDOR-VERSIONS.txt",
+				"Rendering/KaTeX-LICENSE.txt",
 				"Rendering/katex-mhchem.min.js",
 				Rendering/katex.min.css,
 				Rendering/katex.min.js,
+				"Rendering/Mermaid-LICENSE.txt",
 				Rendering/mermaid.min.js,
 				"Rendering/swash-render.html",
-				PixieDocument.swift,
-				PixerateAccess.swift,
-				PixerateAccountSettings.swift,
-				PixerateWritingBandleader.swift,
+				"Rendering/VENDOR-VERSIONS.txt",
 				ServicesProvider.swift,
 				Settings.bundle,
 				SettingsView.swift,
 				SparkleUpdater.swift,
-				"Swash-iOS.entitlements",
-				Swash.entitlements,
 				Swash.sdef,
 				Swash.storekit,
 				SwashApp.swift,
@@ -174,7 +168,6 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Info.plist,
-				SwashQuickLookExtension.entitlements,
 			);
 			target = 0460137330045F6800853817 /* SwashQuickLookExtension */;
 		};
@@ -182,7 +175,6 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Info.plist,
-				"SwashShareExtension-iOS.entitlements",
 			);
 			target = 0460138330045F6800853817 /* SwashShareExtension */;
 		};
@@ -251,17 +243,17 @@
 			path = SwashWidgetExtension;
 			sourceTree = "<group>";
 		};
-		0460F50230045F6800853817 /* SwashiOSTests */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = Tests/SwashiOSTests;
-			sourceTree = "<group>";
-		};
 		046013D630045F6800853817 /* SwashStickers */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				046013DE30045F6800853817 /* Exceptions for "SwashStickers" folder in "SwashStickers" target */,
 			);
 			path = SwashStickers;
+			sourceTree = "<group>";
+		};
+		0460F50230045F6800853817 /* Tests/SwashiOSTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Tests/SwashiOSTests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -303,18 +295,18 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		0460F50530045F6800853817 /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 		046013D930045F6800853817 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				046013E430045F6A00853817 /* PixerateStickers in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0460F50530045F6800853817 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -330,7 +322,7 @@
 				0460139630045F6800853817 /* SwashThumbnailExtension */,
 				046013A630045F6800853817 /* SwashWidgetExtension */,
 				046013D630045F6800853817 /* SwashStickers */,
-				0460F50230045F6800853817 /* SwashiOSTests */,
+				0460F50230045F6800853817 /* Tests/SwashiOSTests */,
 				0460134130045F6800853817 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -360,7 +352,7 @@
 				0460133C30045F6800853817 /* Sources */,
 				0460133D30045F6800853817 /* Frameworks */,
 				0460133E30045F6800853817 /* Resources */,
-				0460137530045F6800853817 /* Embed App Extensions */,
+				0460137530045F6800853817 /* Embed Foundation Extensions */,
 				046013D530045F6800853817 /* Embed Sticker Pack (App Store Builds Only) */,
 				0460AA0030045F6A00853817 /* Strip Sparkle Keys (App Store Builds) */,
 			);
@@ -448,7 +440,6 @@
 			buildConfigurationList = 0460139A30045F6800853817 /* Build configuration list for PBXNativeTarget "SwashThumbnailExtension" */;
 			buildPhases = (
 				0460139830045F6800853817 /* Sources */,
-				0460139930045F6800853817 /* Frameworks */,
 				0460139B30045F6800853817 /* Resources */,
 			);
 			buildRules = (
@@ -468,7 +459,6 @@
 			buildConfigurationList = 046013AA30045F6800853817 /* Build configuration list for PBXNativeTarget "SwashWidgetExtension" */;
 			buildPhases = (
 				046013A830045F6800853817 /* Sources */,
-				046013A930045F6800853817 /* Frameworks */,
 				046013AB30045F6800853817 /* Resources */,
 			);
 			buildRules = (
@@ -482,27 +472,6 @@
 			productName = SwashWidgetExtension;
 			productReference = 046013A030045F6800853817 /* SwashWidgetExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
-		};
-		0460F50330045F6800853817 /* SwashiOSTests */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = 0460F50930045F6800853817 /* Build configuration list for PBXNativeTarget "SwashiOSTests" */;
-			buildPhases = (
-				0460F50430045F6800853817 /* Sources */,
-				0460F50530045F6800853817 /* Frameworks */,
-				0460F50630045F6800853817 /* Resources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-				0460F50830045F6800853817 /* PBXTargetDependency */,
-			);
-			fileSystemSynchronizedGroups = (
-				0460F50230045F6800853817 /* SwashiOSTests */,
-			);
-			name = SwashiOSTests;
-			productName = SwashiOSTests;
-			productReference = 0460F50130045F6800853817 /* SwashiOSTests.xctest */;
-			productType = "com.apple.product-type.bundle.unit-test";
 		};
 		046013D330045F6800853817 /* SwashStickers */ = {
 			isa = PBXNativeTarget;
@@ -527,6 +496,27 @@
 			productReference = 046013D030045F6800853817 /* SwashStickers.appex */;
 			productType = "com.apple.product-type.app-extension.messages";
 		};
+		0460F50330045F6800853817 /* SwashiOSTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0460F50930045F6800853817 /* Build configuration list for PBXNativeTarget "SwashiOSTests" */;
+			buildPhases = (
+				0460F50430045F6800853817 /* Sources */,
+				0460F50530045F6800853817 /* Frameworks */,
+				0460F50630045F6800853817 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				0460F50830045F6800853817 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				0460F50230045F6800853817 /* Tests/SwashiOSTests */,
+			);
+			name = SwashiOSTests;
+			productName = SwashiOSTests;
+			productReference = 0460F50130045F6800853817 /* SwashiOSTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -535,7 +525,7 @@
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
 				LastSwiftUpdateCheck = 2630;
-				LastUpgradeCheck = 2630;
+				LastUpgradeCheck = 2720;
 				TargetAttributes = {
 					0460133F30045F6800853817 = {
 						CreatedOnToolsVersion = 26.3;
@@ -631,14 +621,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		0460F50630045F6800853817 /* Resources */ = {
+		046013DB30045F6800853817 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		046013DB30045F6800853817 /* Resources */ = {
+		0460F50630045F6800853817 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -744,14 +734,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		0460F50430045F6800853817 /* Sources */ = {
+		046013D830045F6800853817 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		046013D830045F6800853817 /* Sources */ = {
+		0460F50430045F6800853817 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -787,18 +777,16 @@
 			target = 046013A330045F6800853817 /* SwashWidgetExtension */;
 			targetProxy = 046013A230045F6800853817 /* PBXContainerItemProxy */;
 		};
+		046013D430045F6800853817 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			platformFilter = ios;
+			target = 046013D330045F6800853817 /* SwashStickers */;
+			targetProxy = 046013D230045F6800853817 /* PBXContainerItemProxy */;
+		};
 		0460F50830045F6800853817 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 0460133F30045F6800853817 /* Swash */;
 			targetProxy = 0460F50730045F6800853817 /* PBXContainerItemProxy */;
-		};
-		046013D430045F6800853817 /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			platformFilters = (
-				ios,
-			);
-			target = 046013D330045F6800853817 /* SwashStickers */;
-			targetProxy = 046013D230045F6800853817 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -813,6 +801,8 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 27;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = EK8GWWN3WL;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_PREVIEWS = YES;
 				"ENABLE_USER_SCRIPT_SANDBOXING[sdk=iphone*]" = NO;
@@ -863,6 +853,8 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 27;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = EK8GWWN3WL;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_PREVIEWS = YES;
 				"ENABLE_USER_SCRIPT_SANDBOXING[sdk=iphone*]" = NO;
@@ -937,6 +929,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
+				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -961,6 +954,7 @@
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = macosx;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 			};
@@ -1000,6 +994,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
+				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -1017,6 +1012,7 @@
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = macosx;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
 			};
 			name = Release;
@@ -1024,13 +1020,14 @@
 		0460137C30045F6800853817 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = SwashQuickLookExtension/SwashQuickLookExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 27;
+				DEAD_CODE_STRIPPING = YES;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
-				CODE_SIGN_ENTITLEMENTS = SwashQuickLookExtension/SwashQuickLookExtension.entitlements;
 				INFOPLIST_FILE = SwashQuickLookExtension/Info.plist;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1038,11 +1035,12 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../Contents/Frameworks",
 				);
-				MARKETING_VERSION = 1.66.1;
 				LM_SKIP_METADATA_EXTRACTION = YES;
+				MARKETING_VERSION = 1.66.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.QuickLookExtension;
 				PRODUCT_MODULE_NAME = SwashQuickLookExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
 				SKIP_INSTALL = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -1056,13 +1054,14 @@
 		0460137D30045F6800853817 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = SwashQuickLookExtension/SwashQuickLookExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 27;
+				DEAD_CODE_STRIPPING = YES;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
-				CODE_SIGN_ENTITLEMENTS = SwashQuickLookExtension/SwashQuickLookExtension.entitlements;
 				INFOPLIST_FILE = SwashQuickLookExtension/Info.plist;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1070,11 +1069,12 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../Contents/Frameworks",
 				);
-				MARKETING_VERSION = 1.66.1;
 				LM_SKIP_METADATA_EXTRACTION = YES;
+				MARKETING_VERSION = 1.66.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.QuickLookExtension;
 				PRODUCT_MODULE_NAME = SwashQuickLookExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
 				SKIP_INSTALL = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -1088,86 +1088,90 @@
 		0460138C30045F6800853817 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "SwashShareExtension/SwashShareExtension-iOS.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 27;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = EK8GWWN3WL;
 				ENABLE_APP_SANDBOX = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SwashShareExtension/Info.plist;
-				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "SwashShareExtension/SwashShareExtension-iOS.entitlements";
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				"LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]" = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@executable_path/../../Frameworks",
-				);
-				SDKROOT = auto;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
-				SUPPORTS_MACCATALYST = NO;
-				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				TARGETED_DEVICE_FAMILY = "1,2";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 					"@executable_path/../../Contents/Frameworks",
 				);
-				MARKETING_VERSION = 1.66.1;
+				"LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]" = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
 				LM_SKIP_METADATA_EXTRACTION = YES;
+				MARKETING_VERSION = 1.66.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.ShareExtension;
 				PRODUCT_MODULE_NAME = SwashShareExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = auto;
 				SKIP_INSTALL = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
 		0460138D30045F6800853817 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "SwashShareExtension/SwashShareExtension-iOS.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 27;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = EK8GWWN3WL;
 				ENABLE_APP_SANDBOX = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SwashShareExtension/Info.plist;
-				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "SwashShareExtension/SwashShareExtension-iOS.entitlements";
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				"LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]" = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@executable_path/../../Frameworks",
-				);
-				SDKROOT = auto;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
-				SUPPORTS_MACCATALYST = NO;
-				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				TARGETED_DEVICE_FAMILY = "1,2";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 					"@executable_path/../../Contents/Frameworks",
 				);
-				MARKETING_VERSION = 1.66.1;
+				"LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]" = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
 				LM_SKIP_METADATA_EXTRACTION = YES;
+				MARKETING_VERSION = 1.66.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.ShareExtension;
 				PRODUCT_MODULE_NAME = SwashShareExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = auto;
 				SKIP_INSTALL = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -1177,6 +1181,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 27;
+				DEAD_CODE_STRIPPING = YES;
 				ENABLE_APP_SANDBOX = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SwashThumbnailExtension/Info.plist;
@@ -1186,8 +1191,8 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../Contents/Frameworks",
 				);
-				MARKETING_VERSION = 1.66.1;
 				LM_SKIP_METADATA_EXTRACTION = YES;
+				MARKETING_VERSION = 1.66.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.ThumbnailExtension;
 				PRODUCT_MODULE_NAME = SwashThumbnailExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1207,6 +1212,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 27;
+				DEAD_CODE_STRIPPING = YES;
 				ENABLE_APP_SANDBOX = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SwashThumbnailExtension/Info.plist;
@@ -1216,8 +1222,8 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../Contents/Frameworks",
 				);
-				MARKETING_VERSION = 1.66.1;
 				LM_SKIP_METADATA_EXTRACTION = YES;
+				MARKETING_VERSION = 1.66.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.ThumbnailExtension;
 				PRODUCT_MODULE_NAME = SwashThumbnailExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1237,38 +1243,40 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 27;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = EK8GWWN3WL;
 				ENABLE_APP_SANDBOX = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SwashWidgetExtension/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				"LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]" = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@executable_path/../../Frameworks",
-				);
-				SDKROOT = auto;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
-				SUPPORTS_MACCATALYST = NO;
-				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				TARGETED_DEVICE_FAMILY = "1,2";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 					"@executable_path/../../Contents/Frameworks",
 				);
+				"LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]" = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
 				MARKETING_VERSION = 1.66.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.WidgetExtension;
 				PRODUCT_MODULE_NAME = SwashWidgetExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = auto;
 				SKIP_INSTALL = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -1278,30 +1286,335 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 27;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = EK8GWWN3WL;
 				ENABLE_APP_SANDBOX = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SwashWidgetExtension/Info.plist;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../Contents/Frameworks",
+				);
 				"LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]" = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
+				MARKETING_VERSION = 1.66.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.WidgetExtension;
+				PRODUCT_MODULE_NAME = SwashWidgetExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = auto;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		046013DC30045F6800853817 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "iMessage App Icon";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 27;
+				DEVELOPMENT_TEAM = EK8GWWN3WL;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = SwashStickers/Info.plist;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				LM_SKIP_METADATA_EXTRACTION = YES;
+				MARKETING_VERSION = 1.66.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.Stickers;
+				PRODUCT_MODULE_NAME = SwashStickers;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		046013DD30045F6800853817 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "iMessage App Icon";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 27;
+				DEVELOPMENT_TEAM = EK8GWWN3WL;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = SwashStickers/Info.plist;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				LM_SKIP_METADATA_EXTRACTION = YES;
+				MARKETING_VERSION = 1.66.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.Stickers;
+				PRODUCT_MODULE_NAME = SwashStickers;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		0460AA0130045F6A00853817 /* Release-AppStore */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.7;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = macosx;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = "Release-AppStore";
+		};
+		0460AA0230045F6A00853817 /* Release-AppStore */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "Swash/Swash-AppStore.entitlements";
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "Swash/Swash-iOS.entitlements";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 27;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = EK8GWWN3WL;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				ENABLE_USER_SELECTED_FILES = readwrite;
+				EXCLUDED_SOURCE_FILE_NAMES = (
+					SparkleUpdater.swift,
+					Sparkle,
+					Sparkle.framework,
+				);
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Swash/Info.plist;
+				"INFOPLIST_FILE[sdk=iphone*]" = "Swash/Info-iOS.plist";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				"LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]" = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.66.1;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-Wl,-dead_strip_dylibs",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = auto;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "APP_STORE $(inherited)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = "Release-AppStore";
+		};
+		0460AA0330045F6A00853817 /* Release-AppStore */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = SwashQuickLookExtension/SwashQuickLookExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 27;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = SwashQuickLookExtension/Info.plist;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 					"@executable_path/../../Contents/Frameworks",
 				);
+				LM_SKIP_METADATA_EXTRACTION = YES;
 				MARKETING_VERSION = 1.66.1;
-				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.WidgetExtension;
-				PRODUCT_MODULE_NAME = SwashWidgetExtension;
+				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.QuickLookExtension;
+				PRODUCT_MODULE_NAME = SwashQuickLookExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = "Release-AppStore";
+		};
+		0460AA0430045F6A00853817 /* Release-AppStore */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "SwashShareExtension/SwashShareExtension-iOS.entitlements";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 27;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = EK8GWWN3WL;
+				ENABLE_APP_SANDBOX = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = SwashShareExtension/Info.plist;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../Contents/Frameworks",
+				);
+				"LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]" = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				LM_SKIP_METADATA_EXTRACTION = YES;
+				MARKETING_VERSION = 1.66.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.ShareExtension;
+				PRODUCT_MODULE_NAME = SwashShareExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = auto;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = "Release-AppStore";
+		};
+		0460AA0530045F6A00853817 /* Release-AppStore */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 27;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_APP_SANDBOX = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = SwashThumbnailExtension/Info.plist;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../Contents/Frameworks",
+				);
+				LM_SKIP_METADATA_EXTRACTION = YES;
+				MARKETING_VERSION = 1.66.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.ThumbnailExtension;
+				PRODUCT_MODULE_NAME = SwashThumbnailExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -1311,7 +1624,112 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 			};
-			name = Release;
+			name = "Release-AppStore";
+		};
+		0460AA0630045F6A00853817 /* Release-AppStore */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 27;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = EK8GWWN3WL;
+				ENABLE_APP_SANDBOX = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = SwashWidgetExtension/Info.plist;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../Contents/Frameworks",
+				);
+				"LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]" = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.66.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.WidgetExtension;
+				PRODUCT_MODULE_NAME = SwashWidgetExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = auto;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = "Release-AppStore";
+		};
+		0460AA0730045F6A00853817 /* Release-AppStore */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 1.66.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.SwashiOSTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Swash.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Swash";
+			};
+			name = "Release-AppStore";
+		};
+		0460AA0830045F6A00853817 /* Release-AppStore */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "iMessage App Icon";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 27;
+				DEVELOPMENT_TEAM = EK8GWWN3WL;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = SwashStickers/Info.plist;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				LM_SKIP_METADATA_EXTRACTION = YES;
+				MARKETING_VERSION = 1.66.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.Stickers;
+				PRODUCT_MODULE_NAME = SwashStickers;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = "Release-AppStore";
 		};
 		0460F50A30045F6800853817 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -1362,397 +1780,6 @@
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Swash.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Swash";
 			};
 			name = Release;
-		};
-		046013DC30045F6800853817 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = "iMessage App Icon";
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 27;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = SwashStickers/Info.plist;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@executable_path/../../Frameworks",
-				);
-				LM_SKIP_METADATA_EXTRACTION = YES;
-				MARKETING_VERSION = 1.66.1;
-				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.Stickers;
-				PRODUCT_MODULE_NAME = SwashStickers;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SKIP_INSTALL = YES;
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SUPPORTS_MACCATALYST = NO;
-				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
-				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Debug;
-		};
-		046013DD30045F6800853817 /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = "iMessage App Icon";
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 27;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = SwashStickers/Info.plist;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@executable_path/../../Frameworks",
-				);
-				LM_SKIP_METADATA_EXTRACTION = YES;
-				MARKETING_VERSION = 1.66.1;
-				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.Stickers;
-				PRODUCT_MODULE_NAME = SwashStickers;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SKIP_INSTALL = YES;
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SUPPORTS_MACCATALYST = NO;
-				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
-				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Release;
-		};
-		0460AA0230045F6A00853817 /* Release-AppStore */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CODE_SIGN_ENTITLEMENTS = Swash/Swash-AppStore.entitlements;
-				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "Swash/Swash-iOS.entitlements";
-				CODE_SIGN_STYLE = Automatic;
-				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 27;
-				ENABLE_APP_SANDBOX = YES;
-				ENABLE_PREVIEWS = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = NO;
-				ENABLE_USER_SELECTED_FILES = readwrite;
-				EXCLUDED_SOURCE_FILE_NAMES = (
-					SparkleUpdater.swift,
-					Sparkle,
-					Sparkle.framework,
-				);
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = Swash/Info.plist;
-				"INFOPLIST_FILE[sdk=iphone*]" = "Swash/Info-iOS.plist";
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/../Frameworks",
-				);
-				"LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]" = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-				);
-				MARKETING_VERSION = 1.66.1;
-				OTHER_LDFLAGS = "$(inherited) -Wl,-dead_strip_dylibs";
-				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				REGISTER_APP_GROUPS = YES;
-				SDKROOT = auto;
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
-				SUPPORTS_MACCATALYST = NO;
-				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "APP_STORE $(inherited)";
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
-				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = "Release-AppStore";
-		};
-		0460AA0130045F6A00853817 /* Release-AppStore */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ALWAYS_SEARCH_USER_PATHS = NO;
-				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
-				CLANG_ANALYZER_NONNULL = YES;
-				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
-				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
-				CLANG_ENABLE_MODULES = YES;
-				CLANG_ENABLE_OBJC_ARC = YES;
-				CLANG_ENABLE_OBJC_WEAK = YES;
-				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
-				CLANG_WARN_BOOL_CONVERSION = YES;
-				CLANG_WARN_COMMA = YES;
-				CLANG_WARN_CONSTANT_CONVERSION = YES;
-				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
-				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
-				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
-				CLANG_WARN_EMPTY_BODY = YES;
-				CLANG_WARN_ENUM_CONVERSION = YES;
-				CLANG_WARN_INFINITE_RECURSION = YES;
-				CLANG_WARN_INT_CONVERSION = YES;
-				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
-				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
-				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
-				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
-				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
-				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
-				CLANG_WARN_STRICT_PROTOTYPES = YES;
-				CLANG_WARN_SUSPICIOUS_MOVE = YES;
-				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
-				CLANG_WARN_UNREACHABLE_CODE = YES;
-				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
-				COPY_PHASE_STRIP = NO;
-				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				ENABLE_NS_ASSERTIONS = NO;
-				ENABLE_STRICT_OBJC_MSGSEND = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = YES;
-				GCC_C_LANGUAGE_STANDARD = gnu17;
-				GCC_NO_COMMON_BLOCKS = YES;
-				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
-				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
-				GCC_WARN_UNDECLARED_SELECTOR = YES;
-				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
-				GCC_WARN_UNUSED_FUNCTION = YES;
-				GCC_WARN_UNUSED_VARIABLE = YES;
-				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MACOSX_DEPLOYMENT_TARGET = 15.7;
-				MTL_ENABLE_DEBUG_INFO = NO;
-				MTL_FAST_MATH = YES;
-				SDKROOT = macosx;
-				SWIFT_COMPILATION_MODE = wholemodule;
-			};
-			name = "Release-AppStore";
-		};
-		0460AA0330045F6A00853817 /* Release-AppStore */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CODE_SIGN_STYLE = Automatic;
-				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 27;
-				ENABLE_APP_SANDBOX = YES;
-				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
-				GENERATE_INFOPLIST_FILE = NO;
-				CODE_SIGN_ENTITLEMENTS = SwashQuickLookExtension/SwashQuickLookExtension.entitlements;
-				INFOPLIST_FILE = SwashQuickLookExtension/Info.plist;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/../Frameworks",
-					"@executable_path/../../Contents/Frameworks",
-				);
-				MARKETING_VERSION = 1.66.1;
-				LM_SKIP_METADATA_EXTRACTION = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.QuickLookExtension;
-				PRODUCT_MODULE_NAME = SwashQuickLookExtension;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SKIP_INSTALL = YES;
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
-				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-			};
-			name = "Release-AppStore";
-		};
-		0460AA0430045F6A00853817 /* Release-AppStore */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CODE_SIGN_STYLE = Automatic;
-				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 27;
-				ENABLE_APP_SANDBOX = YES;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = SwashShareExtension/Info.plist;
-				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "SwashShareExtension/SwashShareExtension-iOS.entitlements";
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				"LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]" = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@executable_path/../../Frameworks",
-				);
-				SDKROOT = auto;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
-				SUPPORTS_MACCATALYST = NO;
-				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/../Frameworks",
-					"@executable_path/../../Contents/Frameworks",
-				);
-				MARKETING_VERSION = 1.66.1;
-				LM_SKIP_METADATA_EXTRACTION = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.ShareExtension;
-				PRODUCT_MODULE_NAME = SwashShareExtension;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SKIP_INSTALL = YES;
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
-				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-			};
-			name = "Release-AppStore";
-		};
-		0460AA0530045F6A00853817 /* Release-AppStore */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CODE_SIGN_STYLE = Automatic;
-				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 27;
-				ENABLE_APP_SANDBOX = YES;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = SwashThumbnailExtension/Info.plist;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/../Frameworks",
-					"@executable_path/../../Contents/Frameworks",
-				);
-				MARKETING_VERSION = 1.66.1;
-				LM_SKIP_METADATA_EXTRACTION = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.ThumbnailExtension;
-				PRODUCT_MODULE_NAME = SwashThumbnailExtension;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SKIP_INSTALL = YES;
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
-				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-			};
-			name = "Release-AppStore";
-		};
-		0460AA0630045F6A00853817 /* Release-AppStore */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CODE_SIGN_STYLE = Automatic;
-				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 27;
-				ENABLE_APP_SANDBOX = YES;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = SwashWidgetExtension/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				"LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]" = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@executable_path/../../Frameworks",
-				);
-				SDKROOT = auto;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
-				SUPPORTS_MACCATALYST = NO;
-				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/../Frameworks",
-					"@executable_path/../../Contents/Frameworks",
-				);
-				MARKETING_VERSION = 1.66.1;
-				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.WidgetExtension;
-				PRODUCT_MODULE_NAME = SwashWidgetExtension;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SKIP_INSTALL = YES;
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
-				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-			};
-			name = "Release-AppStore";
-		};
-		0460AA0730045F6A00853817 /* Release-AppStore */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.66.1;
-				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.SwashiOSTests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				STRING_CATALOG_GENERATE_SYMBOLS = NO;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SUPPORTS_MACCATALYST = NO;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
-				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Swash.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Swash";
-			};
-			name = "Release-AppStore";
-		};
-		0460AA0830045F6A00853817 /* Release-AppStore */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = "iMessage App Icon";
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 27;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = SwashStickers/Info.plist;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@executable_path/../../Frameworks",
-				);
-				LM_SKIP_METADATA_EXTRACTION = YES;
-				MARKETING_VERSION = 1.66.1;
-				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.Swash.Stickers;
-				PRODUCT_MODULE_NAME = SwashStickers;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SKIP_INSTALL = YES;
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SUPPORTS_MACCATALYST = NO;
-				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
-				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = "Release-AppStore";
 		};
 /* End XCBuildConfiguration section */
 
@@ -1817,16 +1844,6 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		0460F50930045F6800853817 /* Build configuration list for PBXNativeTarget "SwashiOSTests" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				0460F50A30045F6800853817 /* Debug */,
-				0460F50B30045F6800853817 /* Release */,
-				0460AA0730045F6A00853817 /* Release-AppStore */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
 		046013DA30045F6800853817 /* Build configuration list for PBXNativeTarget "SwashStickers" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -1837,16 +1854,26 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		0460F50930045F6800853817 /* Build configuration list for PBXNativeTarget "SwashiOSTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0460F50A30045F6800853817 /* Debug */,
+				0460F50B30045F6800853817 /* Release */,
+				0460AA0730045F6A00853817 /* Release-AppStore */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		0460AE0130045F6A00853817 /* XCLocalSwiftPackageReference "Packages/MacAppKitExtras" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = Packages/MacAppKitExtras;
-		};
 		046013E030045F6A00853817 /* XCLocalSwiftPackageReference "Packages/PixerateStickers" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/PixerateStickers;
+		};
+		0460AE0130045F6A00853817 /* XCLocalSwiftPackageReference "Packages/MacAppKitExtras" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/MacAppKitExtras;
 		};
 		0460B1A030045F6A00853817 /* XCLocalSwiftPackageReference "Packages/SwashPixie" */ = {
 			isa = XCLocalSwiftPackageReference;
@@ -1895,16 +1922,6 @@
 			package = 0460136030045F6A00853817 /* XCRemoteSwiftPackageReference "Sparkle" */;
 			productName = Sparkle;
 		};
-		0460AE0230045F6A00853817 /* MacAppKitExtras */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 0460AE0130045F6A00853817 /* XCLocalSwiftPackageReference "Packages/MacAppKitExtras" */;
-			productName = MacAppKitExtras;
-		};
-		0460AE0330045F6A00853817 /* MacAppKitExtras */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 0460AE0130045F6A00853817 /* XCLocalSwiftPackageReference "Packages/MacAppKitExtras" */;
-			productName = MacAppKitExtras;
-		};
 		046013C130045F6A00853817 /* PixerateMarkdown */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor" */;
@@ -1915,10 +1932,25 @@
 			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor" */;
 			productName = PixerateMarkdown;
 		};
+		046013C530045F6A00853817 /* PixerateCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor" */;
+			productName = PixerateCore;
+		};
+		046013C730045F6A00853817 /* PixerateCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor" */;
+			productName = PixerateCore;
+		};
 		046013C930045F6A00853817 /* PixerateMarkdown */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor" */;
 			productName = PixerateMarkdown;
+		};
+		046013CB30045F6A00853817 /* PixerateCoreUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor" */;
+			productName = PixerateCoreUI;
 		};
 		046013E130045F6A00853817 /* PixerateStickers */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -1930,21 +1962,6 @@
 			package = 046013E030045F6A00853817 /* XCLocalSwiftPackageReference "Packages/PixerateStickers" */;
 			productName = PixerateStickers;
 		};
-		046013C530045F6A00853817 /* PixerateCore */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor" */;
-			productName = PixerateCore;
-		};
-		046013CB30045F6A00853817 /* PixerateCoreUI */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor" */;
-			productName = PixerateCoreUI;
-		};
-		046013C730045F6A00853817 /* PixerateCore */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor" */;
-			productName = PixerateCore;
-		};
 		046013F130045F6A00853817 /* PixerateAccount */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 046013F030045F6A00853817 /* XCRemoteSwiftPackageReference "PixerateAccount" */;
@@ -1955,6 +1972,21 @@
 			package = 046013F030045F6A00853817 /* XCRemoteSwiftPackageReference "PixerateAccount" */;
 			productName = PixerateStore;
 		};
+		0460AE0230045F6A00853817 /* MacAppKitExtras */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 0460AE0130045F6A00853817 /* XCLocalSwiftPackageReference "Packages/MacAppKitExtras" */;
+			productName = MacAppKitExtras;
+		};
+		0460AE0330045F6A00853817 /* MacAppKitExtras */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 0460AE0130045F6A00853817 /* XCLocalSwiftPackageReference "Packages/MacAppKitExtras" */;
+			productName = MacAppKitExtras;
+		};
+		0460B1A130045F6A00853817 /* SwashPixie */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 0460B1A030045F6A00853817 /* XCLocalSwiftPackageReference "Packages/SwashPixie" */;
+			productName = SwashPixie;
+		};
 		0460F1A530045F6A00853817 /* FlairEffects */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 0460F1A030045F6A00853817 /* XCRemoteSwiftPackageReference "flair" */;
@@ -1964,11 +1996,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 0460F1A030045F6A00853817 /* XCRemoteSwiftPackageReference "flair" */;
 			productName = FlairEffects;
-		};
-		0460B1A130045F6A00853817 /* SwashPixie */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 0460B1A030045F6A00853817 /* XCLocalSwiftPackageReference "Packages/SwashPixie" */;
-			productName = SwashPixie;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
