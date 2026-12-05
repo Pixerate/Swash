@@ -63,7 +63,7 @@ expect("I dont know ", "I don't know ")
 expect("It doesnt matter, ", "It doesn't matter, ")
 expect("Dont go ", "Don't go ")
 expect("DONT STOP ", "DON'T STOP ")
-expect("Well im here ", "Well I'm here ")
+expect("Well im here ", "Well, I'm here ")
 expect("Its fine, well see ", "It's fine, well see ") // predicate adjective before comma
 expect("its really interesting ", "It's really interesting ")
 expect("I think its a good day ", "I think it's a good day ")
@@ -190,8 +190,8 @@ expect("I checked the trace. Where did the worker stall\n", "I checked the trace
 expect("He said \"done.\" When does the next job start\n", "He said \"done.\" When does the next job start?\n")
 expect("It was i. Where did everyone go\n", "It was I. Where did everyone go?\n")
 // 4-word minimum applies to the final sentence
-expect("How does this work? Yes it does\n", "How does this work? Yes it does\n")
-expect("How does this work? Yes it really does\n", "How does this work? Yes it really does.\n")
+expect("How does this work? Yes it does\n", "How does this work? Yes, it does\n")
+expect("How does this work? Yes it really does\n", "How does this work? Yes, it really does.\n")
 expect("How does this work? It watches the the\n", "How does this work? It watches the\n")
 
 // Mid-line non-terminal .?! preservation (abbreviations, decimals, ellipses, initials, code, links)
@@ -2888,6 +2888,92 @@ do {
         misspellings: { _, _ in [(NSRange(location: 5, length: 6), ["faded"])] }
     )
     check(codeEdits.isEmpty, "Review leaves code alone: \(codeEdits.map(\.original))")
+}
+
+// Opening words, conjunctive adverbs, direct address, and greetings (#260)
+do {
+    // Interjections and answer words
+    expect("Yes that's right ", "Yes, that's right ")
+    expect("No thanks ", "No, thanks ")
+    expect("Well actually we should go ", "Well, actually we should go ")
+    expect("Oh I see ", "Oh, I see ")
+    expect("OK let's start ", "OK, let's start ")
+    expect("Sure I can help ", "Sure, I can help ")
+
+    // Conjunctive adverbs and multi-word opening phrases
+    expect("However we need more time ", "However, we need more time ")
+    expect("Meanwhile the build finished ", "Meanwhile, the build finished ")
+    expect("Therefore we should ship ", "Therefore, we should ship ")
+    expect("Of course it works ", "Of course, it works ")
+    expect("In fact it's faster ", "In fact, it's faster ")
+    expect("For example we could cache it ", "For example, we could cache it ")
+
+    // Direct address
+    expect("Thanks John ", "Thanks, John ")
+    expect("Sam please wait ", "Sam, please wait ")
+
+    // House-style greeting commas (separate learned rule)
+    expect("Hi Sam ", "Hi, Sam ")
+    expect("Hello Alice ", "Hello, Alice ")
+
+    // Protected contexts and Slack profile stay untouched
+    expect("See `Yes I know` ", "See `Yes I know` ")
+    expect("Yes that's right ", "Yes that's right ", flavor: .slack)
+    expect("Hi Sam ", "Hi Sam ", flavor: .slack)
+
+    // False-positive guards
+    expect("However hard we try ", "However hard we try ")
+    expect("Oh my god ", "Oh my god ")
+
+    // Rule metadata and schema keys
+    check(PunctuationRule.openingComma.title == "Commas after opening words and names",
+          "Rule title: Commas after opening words and names")
+    check(PunctuationRule.greetingComma.title == "Commas in greetings",
+          "Rule title: Commas in greetings")
+    check(WritingPartnerStats.schemaRuleKey(for: .openingComma) == "opening-comma",
+          "Schema rule key: opening-comma")
+    check(WritingPartnerStats.schemaRuleKey(for: .greetingComma) == "greeting-comma",
+          "Schema rule key: greeting-comma")
+
+    // Separate learning: undoing "Hi, Sam" twice disables greetingComma while keeping openingComma active
+    var stats = WritingPartnerStats()
+    stats.undone(.greetingComma)
+    stats.undone(.greetingComma)
+    check(!stats.isActive(.greetingComma), "Two undos disable greetingComma")
+    check(stats.isActive(.openingComma), "Undoing greetingComma keeps openingComma active")
+
+    let isActive: (PunctuationRule) -> Bool = { stats.isActive($0) }
+    let greetingText = "Hi Sam "
+    let greetingEdits = PunctuateVoice.edits(
+        text: greetingText,
+        boundary: (greetingText as NSString).length - 1,
+        document: MarkdownDocument.parse(greetingText, flavor: .github),
+        flavor: .github,
+        isActive: isActive
+    )
+    check(greetingEdits.isEmpty, "Learned greetingComma off stops Hi Sam -> Hi, Sam: \(greetingEdits)")
+
+    let openingText = "However we "
+    let openingEdits = PunctuateVoice.edits(
+        text: openingText,
+        boundary: (openingText as NSString).length - 1,
+        document: MarkdownDocument.parse(openingText, flavor: .github),
+        flavor: .github,
+        isActive: isActive
+    )
+    check(openingEdits.contains { $0.replacement == "," && $0.rules == [.openingComma] },
+          "openingComma still fires when greetingComma is disabled: \(openingEdits)")
+
+    let vocativeText = "Thanks John "
+    let vocativeEdits = PunctuateVoice.edits(
+        text: vocativeText,
+        boundary: (vocativeText as NSString).length - 1,
+        document: MarkdownDocument.parse(vocativeText, flavor: .github),
+        flavor: .github,
+        isActive: isActive
+    )
+    check(vocativeEdits.contains { $0.replacement == "," && $0.rules == [.openingComma] },
+          "Direct address still fires when greetingComma is disabled: \(vocativeEdits)")
 }
 
 print("\(passes) passed, \(failures) failed")
