@@ -1370,14 +1370,14 @@ struct IOSWritingPartnerToolbarButton: View {
     }
 }
 
-/// Focus Mode, its unit and Typewriter Scrolling for one document, in the Writing menu and the
-/// distraction-free control. Changing one changes this document only, and is remembered as what
+/// Focus Mode, its unit and Typewriter Scrolling for one document, in the More menu and the
+/// distraction-free control, as text only like every menu item (#380). Changing one changes this document only, and is remembered as what
 /// the next document starts writing with (READING_AND_WRITING_PLAN.md, section 4).
 struct IOSWritingAidsMenuItems: View {
     var aids: Binding<WritingAids>
 
     var body: some View {
-        Toggle("Focus Mode", systemImage: "viewfinder", isOn: Binding(
+        Toggle("Focus Mode", isOn: Binding(
             get: { aids.wrappedValue.focusMode },
             set: { newValue in
                 withAnimation(.easeInOut(duration: 0.2)) {
@@ -1390,7 +1390,7 @@ struct IOSWritingAidsMenuItems: View {
                 Text(unit.title).tag(unit)
             }
         }
-        Toggle("Typewriter Scrolling", systemImage: "arrow.up.and.down.text.horizontal", isOn: aids.typewriter)
+        Toggle("Typewriter Scrolling", isOn: aids.typewriter)
     }
 }
 
@@ -1857,6 +1857,16 @@ extension View {
         IOSDocumentMoreMenuContent(showsBarItems: true, showsSidebarItems: true, isWriting: true,
                                    canUndo: true, viewMode: $viewMode, flavor: $flavor, aids: $aids,
                                    distractionFree: $distractionFree)
+    }
+    .padding()
+}
+
+#Preview("iOS Writing Aids - Distraction-Free Menu", traits: .sizeThatFitsLayout) {
+    @Previewable @State var aids = WritingAids(focusMode: true, typewriter: true)
+    Menu("Focus Options") {
+        IOSWritingAidsMenuItems(aids: $aids)
+        Divider()
+        Button("Exit Distraction-Free Writing") {}
     }
     .padding()
 }
