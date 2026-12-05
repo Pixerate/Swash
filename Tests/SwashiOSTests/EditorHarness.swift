@@ -68,8 +68,8 @@ final class EditorHarness {
             self.box.text = edit.text
         }
         // The first styling pass is scheduled for the next run-loop turn, and the first editor in a
-        // process can take a while to get there
-        let deadline = Date().addingTimeInterval(10)
+        // process can take a while to get there: more than 10 s on a loaded CI runner
+        let deadline = Date().addingTimeInterval(30)
         while found.coordinator.map({ $0.fullPassCount == 0 }) ?? true, Date() < deadline { pump(0.05) }
         XCTAssertGreaterThan(found.coordinator?.fullPassCount ?? 0, 0, "the editor was never styled", file: file, line: line)
         pump()

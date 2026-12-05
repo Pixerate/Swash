@@ -142,11 +142,14 @@ final class SizeClassContinuityTests: XCTestCase {
                           "focus lost \(label) (in a window: \(current.window != nil), key: \(current.window?.isKeyWindow ?? false))")
             XCTAssertTrue(current.undoManager === undoManager, "undo manager replaced \(label)")
             XCTAssertEqual(current.undoManager?.canUndo ?? false, couldUndo, "undo history lost \(label)")
-            if let caret = current.selectedTextRange?.end {
-                let caretRect = current.caretRect(for: caret)
-                let visible = current.bounds.inset(by: current.adjustedContentInset)
-                XCTAssertTrue(visible.intersects(caretRect), "caret scrolled out of view \(label)")
+            // UIKit scrolls the caret back into view once the reflow settles, which can take
+            // longer than the pump on a slow CI runner (GOTCHAS #154)
+            func caretIsVisible() -> Bool {
+                guard let caret = current.selectedTextRange?.end else { return true }
+                return current.bounds.inset(by: current.adjustedContentInset).intersects(current.caretRect(for: caret))
             }
+            wait(until: caretIsVisible, timeout: 3)
+            XCTAssertTrue(caretIsVisible(), "caret scrolled out of view \(label)")
         }
         XCTAssertTrue(box?.document.text.contains("Typed. ") ?? false)
     }

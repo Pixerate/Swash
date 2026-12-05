@@ -451,80 +451,25 @@ struct IOSContentView: View {
         )
     }
 
+    /// The Mac's default toolbar (#377): the partner switch while writing, Share and a chevron for
+    /// the More menu; New Document, Undo / Redo and Find join them when there's room.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        // In the centre group on iPad; on iPhone the overflow would hide its one-tap switch
-        ToolbarItem(placement: horizontalSizeClass == .regular ? .secondaryAction : .primaryAction) {
-            // A glyph button, not a segmented control: iOS 26 toolbars squeeze segmented
-            // controls into one glass circle. Tap switches Source and Formatted; hold to choose.
-            Menu {
-                Picker("View Mode", selection: $viewMode) {
-                    ForEach(ViewMode.menuOrder) { mode in
-                        Label(mode.rawValue, systemImage: mode.icon).tag(mode)
-                    }
-                }
-                .pickerStyle(.inline)
-            } label: {
-                Label("View Mode: \(viewMode.rawValue)", systemImage: viewMode.icon)
-            } primaryAction: {
-                viewMode = viewMode == .preview ? .edit : .preview
-            }
-            .accessibilityLabel("View Mode")
-            .accessibilityValue(viewMode.rawValue)
-            .accessibilityHint("Switches between Source and Formatted. Touch and hold to choose.")
-        }
-        // The last to overflow: outer-display landscape with the keyboard up has the least room (#65)
-        .overflowPriority(.high)
-        IOSDocumentToolbar(model: features, text: document.text, source: { exportSource },
-                           editor: editor, regularWidth: horizontalSizeClass == .regular,
+        IOSDocumentToolbar(model: features, text: document.text, editor: editor,
+                           regularWidth: horizontalSizeClass == .regular,
                            isWriting: activity.isWriting, aids: activity.aidsBinding,
-                           distractionFree: $distractionFree, partnerPaused: $partnerPaused)
-        if horizontalSizeClass != .regular {
-            // iPad shares from the title menu; on iPhone that menu is a tap further away
-            ToolbarSpacer(.fixed, placement: .primaryAction)
-            ToolbarItem(placement: .primaryAction) {
-                shareLink
-            }
-            ToolbarItem(placement: .secondaryAction) {
-                // A submenu, so the editor toolbar on iPad shows an icon, not the bare flavour name
-                Menu {
-                    Picker("Markdown Flavor", selection: flavorBinding) {
-                        ForEach(MarkdownFlavor.allCases) { flavor in
-                            Text(flavor.rawValue).tag(flavor)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                } label: {
-                    Label("Markdown Flavor", systemImage: "textformat")
-                }
-            }
-            .overflowPriority(.low)
-            ToolbarItem(placement: .secondaryAction) {
-                Button {
-                    showingSettings = true
-                } label: {
-                    Label("Settings", systemImage: "gearshape")
-                }
-            }
-            .overflowPriority(.low)
-        }
+                           distractionFree: $distractionFree, partnerPaused: $partnerPaused,
+                           viewMode: $viewMode, flavor: flavorBinding,
+                           isSharing: features.exporting != nil,
+                           onShare: { presentShareSheet() },
+                           onShowSettings: { showingSettings = true })
     }
 
     /// Shares the document through the system share sheet (`IOSPresenter.shareDocument`),
     /// providing multiple representations (formatted text for Notes, plain text for Messages,
     /// Mail and Notion, the `.md` file for AirDrop and Save to Files, and a print formatter for
     /// Print) along with custom actions for Export as PDF, Export as HTML, Copy as Rich Text,
-    /// and Copy HTML (GOTCHAS #55, #183).
-    @ViewBuilder
-    private var shareLink: some View {
-        Button {
-            presentShareSheet()
-        } label: {
-            Label("Share", systemImage: "square.and.arrow.up")
-        }
-        .disabled(features.exporting != nil)
-    }
-
+    /// and Copy HTML (GOTCHAS #55, #183). The toolbar's Share stays a primary item (GOTCHAS #55).
     private func presentShareSheet() {
         IOSPresenter.shareDocument(source: exportSource, model: features)
     }

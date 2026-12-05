@@ -251,6 +251,20 @@ final class IOSEditorController {
     /// A search to start in the next editor that attaches ("Show in Source").
     private var pendingFind: (query: String, showingReplace: Bool)?
 
+    // MARK: Undo (#377)
+
+    /// Undoes in the editor on screen, as ⌘Z does.
+    func undo() {
+        guard let manager = textView?.undoManager, manager.canUndo else { return }
+        manager.undo()
+    }
+
+    /// Redoes in the editor on screen, as ⇧⌘Z does.
+    func redo() {
+        guard let manager = textView?.undoManager, manager.canRedo else { return }
+        manager.redo()
+    }
+
     /// Shows the find bar (with Replace when `showingReplace`) in the editor on screen.
     func presentFind(showingReplace: Bool) {
         textView?.presentFind(showingReplace: showingReplace)
