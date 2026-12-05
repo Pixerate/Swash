@@ -1030,6 +1030,24 @@ final class IOSDocumentFeaturesModel {
     var currentHeading: Int?
     var exporting: String?
     var exportError: String?
+    /// Whether the editor on screen can undo or redo, for the toolbar (#377).
+    private(set) var canUndo = false
+    private(set) var canRedo = false
+
+    @ObservationIgnored private var isRefreshingUndoState = false
+
+    /// Reads the editor's undo stack. Guarded: `canUndo` and `canRedo` post undo notifications
+    /// of their own (GOTCHAS #163).
+    func refreshUndoState(editor: IOSEditorController) {
+        guard !isRefreshingUndoState else { return }
+        isRefreshingUndoState = true
+        defer { isRefreshingUndoState = false }
+        let manager = editor.textView?.undoManager
+        let undo = manager?.canUndo ?? false
+        let redo = manager?.canRedo ?? false
+        if undo != canUndo { canUndo = undo }
+        if redo != canRedo { canRedo = redo }
+    }
 
     /// Nonisolated: an isolated deinit crashes on the iOS Simulator (GOTCHAS #103).
     nonisolated deinit {}
@@ -1127,88 +1145,217 @@ final class IOSDocumentFeaturesModel {
     }
 }
 
-/// The Outline button (primary, compact width) and the Document Info and Writing items (overflow).
-/// Export and Copy actions live in the system share sheet (#183).
+/// The document screen's toolbar (#377), matching the Mac's default: the writing partner switch
+/// (while writing) and Share, then a chevron for the More menu with everything else. With room
+/// (regular width), New Document, Undo / Redo (while writing) and Find sit in the bar too; in
+/// compact width they're in the More menu. Nothing goes in `.secondaryAction`, which would add
+/// the system's own overflow menu beside the chevron. Export and Copy actions live in the system
+/// share sheet (#183).
 struct IOSDocumentToolbar: ToolbarContent {
     let model: IOSDocumentFeaturesModel
     let text: String
-    var source: (() -> DocumentExporter.Source)? = nil
     let editor: IOSEditorController
     let regularWidth: Bool
-    /// Whether the document is being written: the Writing menu is disabled while it's read,
-    /// still showing what writing will start with.
+    /// Whether the document is being written. Writing-only controls (the partner switch, undo,
+    /// the writing aids) are left out while it's read, not shown disabled.
     var isWriting = true
     /// This document's writing aids (`DocumentActivityModel.aidsBinding`).
     var aids: Binding<WritingAids>
-    var distractionFree: Binding<Bool>? = nil
+    var distractionFree: Binding<Bool>
     /// Pauses the writing partner for this document (#109).
-    var partnerPaused: Binding<Bool>? = nil
+    var partnerPaused: Binding<Bool>
+    var viewMode: Binding<ViewMode>
+    var flavor: Binding<MarkdownFlavor>
+    var isSharing = false
+    var onShare: () -> Void
+    var onShowSettings: () -> Void
 
     var body: some ToolbarContent {
-        if !regularWidth {
+        if regularWidth {
+            roomyItems
+        }
+        if isWriting {
             ToolbarItem(placement: .primaryAction) {
-                Button {
-                    model.showOutlineSheet(text: text, editor: editor)
-                } label: {
-                    Label("Outline", systemImage: "list.bullet.indent")
-                }
-                .accessibilityHint("Shows the list of headings")
+                IOSWritingPartnerToolbarMenu(
+                    isPaused: partnerPaused,
+                    onShowEdits: { model.showingPartnerEdits = true },
+                    onShowPaywall: { model.showingProPaywall = true }
+                )
             }
-            ToolbarItem(placement: .secondaryAction) {
-                Button {
-                    model.showInfo(text: text, editor: editor)
-                } label: {
-                    Label("Document Info", systemImage: "info.circle")
-                }
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Button(action: onShare) {
+                Label("Share", systemImage: "square.and.arrow.up")
+            }
+            .disabled(isSharing)
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Menu {
+                IOSDocumentMoreMenuContent(
+                    showsBarItems: !regularWidth,
+                    showsSidebarItems: !regularWidth,
+                    isWriting: isWriting,
+                    canUndo: model.canUndo,
+                    canRedo: model.canRedo,
+                    viewMode: viewMode,
+                    flavor: flavor,
+                    aids: aids,
+                    distractionFree: distractionFree,
+                    actions: actions
+                )
+            } label: {
+                Label("More", systemImage: "chevron.forward.2")
+            }
+            .accessibilityHint("Shows more document actions")
+        }
+        // Kept in the bar ahead of everything else, which it also reaches. Only this one item is
+        // high: several high items left the closed iPhone Duo with no bar at all (GOTCHAS #164)
+        .overflowPriority(.high)
+    }
+
+    /// Items that join the bar when it has room; they give way first.
+    @ToolbarContentBuilder
+    private var roomyItems: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Button("New Document", systemImage: "square.and.pencil", action: actions.newDocument)
+        }
+        .overflowPriority(.low)
+        if isWriting {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button("Undo", systemImage: "arrow.uturn.backward", action: actions.undo)
+                    .disabled(!model.canUndo)
+                Button("Redo", systemImage: "arrow.uturn.forward", action: actions.redo)
+                    .disabled(!model.canRedo)
             }
             .overflowPriority(.low)
         }
-        // The only way into find without a hardware keyboard (#271)
-        ToolbarItem(placement: .secondaryAction) {
-            Button("Find", systemImage: "magnifyingglass") {
-                editor.presentFind(showingReplace: false)
-            }
-        }
-        .overflowPriority(.low)
-        ToolbarItem(placement: .secondaryAction) {
-            Button("Find and Replace", systemImage: "text.magnifyingglass") {
-                editor.presentFind(showingReplace: true)
-            }
-        }
-        .overflowPriority(.low)
-        ToolbarItem(placement: .secondaryAction) {
-            Menu {
-                IOSWritingMenuContent(
-                    aids: aids,
-                    partnerPaused: partnerPaused,
-                    distractionFree: distractionFree,
-                    onShowPartnerEdits: { model.showingPartnerEdits = true },
-                    onShowPaywall: { model.showingProPaywall = true }
-                )
-            } label: {
-                Label("Writing", systemImage: "viewfinder")
-            }
-            .disabled(!isWriting)
+        ToolbarItem(placement: .primaryAction) {
+            // The only way into find without a hardware keyboard (#271); replace is offered in
+            // the find bar itself (#378)
+            Button("Find", systemImage: "magnifyingglass", action: actions.find)
         }
         .overflowPriority(.low)
     }
+
+    private var actions: IOSDocumentMoreMenuContent.Actions {
+        IOSDocumentMoreMenuContent.Actions(
+            outline: { model.showOutlineSheet(text: text, editor: editor) },
+            info: { model.showInfo(text: text, editor: editor) },
+            newDocument: { IOSDocumentToolbar.createNewDocument() },
+            find: { editor.presentFind(showingReplace: false) },
+            undo: { editor.undo() },
+            redo: { editor.redo() },
+            settings: onShowSettings
+        )
+    }
+
+    /// Writes an empty note and opens it for writing, as `swash://new` does.
+    static func createNewDocument() {
+        guard let url = try? DocumentOpener.createDocument(text: "") else { return }
+        DocumentOpener.open(url)
+    }
 }
 
-/// Contents of the iPhone and iPad toolbar's Writing menu (#269), extracted so `#Preview` can
-/// inspect each partner mode with and without Swash Pro.
-struct IOSWritingMenuContent: View {
+/// The toolbar's More menu (#377): what isn't in the bar, as text only (#380). Writing-only items
+/// appear only while writing; items the iPad keeps in its bar or sidebar appear only in compact
+/// width. Extracted so `#Preview` can show each state.
+struct IOSDocumentMoreMenuContent: View {
+    struct Actions {
+        var outline: () -> Void = {}
+        var info: () -> Void = {}
+        var newDocument: () -> Void = {}
+        var find: () -> Void = {}
+        var undo: () -> Void = {}
+        var redo: () -> Void = {}
+        var settings: () -> Void = {}
+    }
+
+    /// New Document, Find and Undo / Redo, when the bar has no room for them.
+    var showsBarItems: Bool
+    /// Outline, Document Info, Markdown Flavor and Settings, when there's no sidebar.
+    var showsSidebarItems: Bool
+    var isWriting: Bool
+    var canUndo = false
+    var canRedo = false
+    var viewMode: Binding<ViewMode>
+    var flavor: Binding<MarkdownFlavor>
+    var aids: Binding<WritingAids>
+    var distractionFree: Binding<Bool>
+    var actions = Actions()
+
+    var body: some View {
+        Group {
+            if showsBarItems {
+                Section {
+                    Button("New Document", action: actions.newDocument)
+                    Button("Find", action: actions.find)
+                    if isWriting {
+                        Button("Undo", action: actions.undo)
+                            .disabled(!canUndo)
+                        Button("Redo", action: actions.redo)
+                            .disabled(!canRedo)
+                    }
+                }
+            }
+            if showsSidebarItems {
+                Section {
+                    Button("Outline", action: actions.outline)
+                    Button("Document Info", action: actions.info)
+                }
+            }
+            Section {
+                Picker("View", selection: viewMode) {
+                    ForEach(ViewMode.menuOrder) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+            if isWriting {
+                Section {
+                    IOSWritingAidsMenuItems(aids: aids)
+                    Button("Distraction-Free Writing") {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            distractionFree.wrappedValue = true
+                        }
+                    }
+                }
+            }
+            if showsSidebarItems {
+                Section {
+                    Picker("Markdown Flavor", selection: flavor) {
+                        ForEach(MarkdownFlavor.allCases) { item in
+                            Text(item.rawValue).tag(item)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    Button("Settings", action: actions.settings)
+                }
+            }
+        }
+        .labelStyle(.titleOnly)
+    }
+}
+
+/// The toolbar's writing partner switch (#269, #377): the mode, with pause and the partner's
+/// edits for this document. Shown only while the document is being written.
+struct IOSWritingPartnerToolbarMenu: View {
     var proBridge: WritingPartnerProBridge = .shared
     var previewMode: WritingPartnerMode? = nil
-    @AppStorage(WritingPartnerDefaults.mode) private var storedPartnerMode: WritingPartnerMode = .copyedit
-    /// This document's writing aids: changing one remembers it as the starting point.
-    var aids: Binding<WritingAids>
-    var partnerPaused: Binding<Bool>? = nil
-    var distractionFree: Binding<Bool>? = nil
-    var onShowPartnerEdits: () -> Void
+    @AppStorage(WritingPartnerDefaults.mode) private var storedMode: WritingPartnerMode = .copyedit
+    var isPaused: Binding<Bool>
+    var onShowEdits: () -> Void
     var onShowPaywall: () -> Void
 
-    private var activeStoredMode: WritingPartnerMode { previewMode ?? storedPartnerMode }
+    private var activeStoredMode: WritingPartnerMode { previewMode ?? storedMode }
     private var effectiveMode: WritingPartnerMode { proBridge.effectiveMode(for: activeStoredMode) }
+    private var symbolName: String {
+        (effectiveMode != .off && isPaused.wrappedValue) ? WritingPartnerMode.pausedSymbolName : effectiveMode.symbolName
+    }
+    private var accessibilityValue: String {
+        if effectiveMode == .off { return "Off" }
+        return isPaused.wrappedValue ? "\(effectiveMode.title), Paused" : effectiveMode.title
+    }
 
     var body: some View {
         Menu {
@@ -1227,35 +1374,23 @@ struct IOSWritingMenuContent: View {
                 Text("Ghostwrite comes back with Swash Pro")
                     .foregroundStyle(.secondary)
             }
+            if effectiveMode != .off {
+                Section {
+                    Toggle("Pause Writing Partner", isOn: isPaused)
+                }
+            }
+            Section {
+                Button("Writing Partner Edits", action: onShowEdits)
+            }
         } label: {
             Label {
                 Text("Writing Partner")
-                Text(effectiveMode.title)
             } icon: {
-                Image(effectiveMode.symbolName, label: Text(effectiveMode.title))
+                // Labelled, or VoiceOver reads the asset's name
+                Image(symbolName, label: Text("Writing Partner"))
             }
         }
-        if let partnerPaused, effectiveMode != .off {
-            Toggle(isOn: partnerPaused) {
-                Label("Pause Writing Partner", image: WritingPartnerMode.pausedSymbolName)
-            }
-        }
-        Button("Writing Partner Edits", systemImage: "square.3.layers.3d", action: onShowPartnerEdits)
-        Divider()
-        IOSWritingAidsMenuItems(aids: aids)
-        if let distractionFree {
-            Divider()
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    distractionFree.wrappedValue.toggle()
-                }
-            } label: {
-                Label(
-                    distractionFree.wrappedValue ? "Exit Distraction-Free Writing" : "Distraction-Free Writing",
-                    systemImage: distractionFree.wrappedValue ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
-                )
-            }
-        }
+        .accessibilityValue(accessibilityValue)
     }
 }
 
@@ -1315,6 +1450,21 @@ struct IOSDocumentFeatures: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+        // The toolbar's Undo and Redo follow the editor's undo stack (#377). Not on checkpoints:
+        // `canRedo` posts one itself, so reading it there loops (GOTCHAS #163). These come from
+        // any undo manager; the model reads the editor's and only changes when it differs.
+        .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidCloseUndoGroup)) { _ in
+            model.refreshUndoState(editor: editor)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidUndoChange)) { _ in
+            model.refreshUndoState(editor: editor)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidRedoChange)) { _ in
+            model.refreshUndoState(editor: editor)
+        }
+        .onChange(of: text) { _, _ in
+            model.refreshUndoState(editor: editor)
+        }
         .sheet(isPresented: $model.showingOutlineSheet) {
             NavigationStack {
                 IOSOutlineList(outline: model.outline, currentIndex: model.currentHeading) { index in
@@ -1697,63 +1847,67 @@ extension View {
     )
 }
 
-#Preview("iOS Writing Menu - Off") {
+#Preview("iOS Partner Switch - Off") {
     @Previewable @State var paused = false
-    @Previewable @State var aids = WritingAids(focusMode: true, typewriter: false)
-    Menu("Writing") {
-        IOSWritingMenuContent(
-            proBridge: .preview(isSubscribed: false),
-            previewMode: .off,
-            aids: $aids,
-            partnerPaused: $paused,
-            onShowPartnerEdits: {},
-            onShowPaywall: {}
-        )
-    }
+    IOSWritingPartnerToolbarMenu(proBridge: .preview(isSubscribed: false), previewMode: .off,
+                                 isPaused: $paused, onShowEdits: {}, onShowPaywall: {})
 }
 
-#Preview("iOS Writing Menu - Copyedit (Free)") {
+#Preview("iOS Partner Switch - Copyedit (Free)") {
     @Previewable @State var paused = false
-    @Previewable @State var aids = WritingAids(focusMode: true, typewriter: false)
-    Menu("Writing") {
-        IOSWritingMenuContent(
-            proBridge: .preview(isSubscribed: false),
-            previewMode: .copyedit,
-            aids: $aids,
-            partnerPaused: $paused,
-            onShowPartnerEdits: {},
-            onShowPaywall: {}
-        )
-    }
+    IOSWritingPartnerToolbarMenu(proBridge: .preview(isSubscribed: false), previewMode: .copyedit,
+                                 isPaused: $paused, onShowEdits: {}, onShowPaywall: {})
 }
 
-#Preview("iOS Writing Menu - Ghostwrite (Pro)") {
-    @Previewable @State var paused = false
-    @Previewable @State var aids = WritingAids(focusMode: true, typewriter: false)
-    Menu("Writing") {
-        IOSWritingMenuContent(
-            proBridge: .preview(isSubscribed: true),
-            previewMode: .ghostwrite,
-            aids: $aids,
-            partnerPaused: $paused,
-            onShowPartnerEdits: {},
-            onShowPaywall: {}
-        )
-    }
+#Preview("iOS Partner Switch - Ghostwrite (Pro)") {
+    @Previewable @State var paused = true
+    IOSWritingPartnerToolbarMenu(proBridge: .preview(isSubscribed: true), previewMode: .ghostwrite,
+                                 isPaused: $paused, onShowEdits: {}, onShowPaywall: {})
 }
 
-#Preview("iOS Writing Menu - Ghostwrite Fallback (No Pro)") {
+#Preview("iOS Partner Switch - Ghostwrite Fallback (No Pro)") {
     @Previewable @State var paused = false
-    @Previewable @State var aids = WritingAids(focusMode: true, typewriter: false)
-    Menu("Writing") {
-        IOSWritingMenuContent(
-            proBridge: .preview(isSubscribed: false),
-            previewMode: .ghostwrite,
-            aids: $aids,
-            partnerPaused: $paused,
-            onShowPartnerEdits: {},
-            onShowPaywall: {}
-        )
-    }
+    IOSWritingPartnerToolbarMenu(proBridge: .preview(isSubscribed: false), previewMode: .ghostwrite,
+                                 isPaused: $paused, onShowEdits: {}, onShowPaywall: {})
 }
+
+#Preview("iOS More Menu - Compact, Writing", traits: .sizeThatFitsLayout) {
+    @Previewable @State var viewMode = ViewMode.preview
+    @Previewable @State var flavor = MarkdownFlavor.github
+    @Previewable @State var aids = WritingAids(focusMode: true, typewriter: false)
+    @Previewable @State var distractionFree = false
+    Menu("More") {
+        IOSDocumentMoreMenuContent(showsBarItems: true, showsSidebarItems: true, isWriting: true,
+                                   canUndo: true, viewMode: $viewMode, flavor: $flavor, aids: $aids,
+                                   distractionFree: $distractionFree)
+    }
+    .padding()
+}
+
+#Preview("iOS More Menu - Compact, Reading", traits: .sizeThatFitsLayout) {
+    @Previewable @State var viewMode = ViewMode.preview
+    @Previewable @State var flavor = MarkdownFlavor.github
+    @Previewable @State var aids = WritingAids(focusMode: true, typewriter: false)
+    @Previewable @State var distractionFree = false
+    Menu("More") {
+        IOSDocumentMoreMenuContent(showsBarItems: true, showsSidebarItems: true, isWriting: false,
+                                   canUndo: true, viewMode: $viewMode, flavor: $flavor, aids: $aids,
+                                   distractionFree: $distractionFree)
+    }
+    .padding()
+}
+
+#Preview("iOS More Menu - Regular, Writing", traits: .sizeThatFitsLayout) {
+    @Previewable @State var viewMode = ViewMode.preview
+    @Previewable @State var flavor = MarkdownFlavor.github
+    @Previewable @State var aids = WritingAids(focusMode: true, typewriter: false)
+    @Previewable @State var distractionFree = false
+    Menu("More") {
+        IOSDocumentMoreMenuContent(showsBarItems: false, showsSidebarItems: false, isWriting: true,
+                                   canUndo: true, viewMode: $viewMode, flavor: $flavor, aids: $aids,
+                                   distractionFree: $distractionFree)
+    }
+    .padding()
+}
+
 #endif
