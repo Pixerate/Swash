@@ -2241,6 +2241,15 @@ nonisolated extension PunctuateVoice {
         ) {
             out.append(edit)
         }
+        if let edit = itsFromContraction(
+            ns: ns,
+            boundary: boundary,
+            document: document,
+            priorEdits: priorEdits + out,
+            tagger: tagger
+        ) {
+            out.append(edit)
+        }
         if let edit = wontContraction(
             ns: ns,
             boundary: boundary,
@@ -2487,6 +2496,73 @@ nonisolated extension PunctuateVoice {
     }
 
     // MARK: Shared Contraction Helpers
+
+    private static let itsPredicateNouns: Set<String> = [
+        "time", "fun", "magic", "chaos", "luck", "fate", "nonsense", "rubbish", "trouble",
+        "morning", "afternoon", "evening", "night", "midnight", "noon", "dawn", "dusk",
+        "spring", "summer", "autumn", "fall", "winter", "today", "tomorrow", "yesterday",
+        "now", "here", "there", "home", "work", "life", "art", "love", "war", "peace",
+        "history", "progress", "news", "proof", "evidence", "music", "noise", "silence",
+        "darkness", "light", "rain", "snow", "weather", "worth", "fine", "ok", "okay",
+        "nothing", "something", "everything", "anything", "none", "mine", "yours",
+        "hers", "ours", "theirs", "part", "kind", "sort", "way", "day", "week", "month", "year",
+    ]
+
+    /// Fixes `it's` / `it’s` → `its` before a noun (`the dog wagged it's tail` → `its tail`) or
+    /// `own` (`in it's own way` → `its own way`), using `NLTagger` on the `its` candidate line.
+    private static func itsFromContraction(
+        ns: NSString,
+        boundary: Int,
+        document: MarkdownDocument,
+        priorEdits: [PunctuationEdit],
+        tagger: TextMechanicsTagger
+    ) -> PunctuationEdit? {
+        guard let wordB = wordEnding(at: boundary, in: ns),
+              let wordA = previousWordBefore(wordB.range.location, in: ns),
+              let fixed = itsPossessiveReplacement(for: wordA.text),
+              isValidContractionPair(wordA.range, wordB.range, in: ns, document: document, priorEdits: priorEdits) else {
+            return nil
+        }
+
+        if wordB.lower == "own" {
+            return PunctuationEdit(range: wordA.range, replacement: fixed, rules: [.contraction])
+        }
+
+        let isAllCaps = wordA.text == "IT'S" || wordA.text == "IT’S"
+        if !isAllCaps, let first = wordB.text.unicodeScalars.first, CharacterSet.uppercaseLetters.contains(first) {
+            return nil
+        }
+        guard !itsPredicateNouns.contains(wordB.lower),
+              !wordB.lower.hasSuffix("ing"),
+              !wordB.text.contains("'"),
+              !wordB.text.contains("’") else {
+            return nil
+        }
+
+        let lineStart = lineStartLocation(before: wordA.range.location, in: ns)
+        let candidate = candidateLine(
+            ns: ns,
+            lineStart: lineStart,
+            lineEnd: NSMaxRange(wordB.range),
+            replacing: wordA.range,
+            with: fixed
+        )
+        let tags = tagger(candidate.line)
+        guard !tags.isEmpty else { return nil }
+        guard tagAtOffset(wordB.range.location - lineStart + candidate.delta, in: tags) == .noun else {
+            return nil
+        }
+        return PunctuationEdit(range: wordA.range, replacement: fixed, rules: [.contraction])
+    }
+
+    private static func itsPossessiveReplacement(for raw: String) -> String? {
+        switch raw {
+        case "it's", "it’s": return "its"
+        case "It's", "It’s": return "Its"
+        case "IT'S", "IT’S": return "ITS"
+        default: return nil
+        }
+    }
 
     private static func itsReplacement(for raw: String) -> String? {
         switch raw {
