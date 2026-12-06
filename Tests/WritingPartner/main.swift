@@ -63,7 +63,7 @@ expect("I dont know ", "I don't know ")
 expect("It doesnt matter, ", "It doesn't matter, ")
 expect("Dont go ", "Don't go ")
 expect("DONT STOP ", "DON'T STOP ")
-expect("Well im here ", "Well I'm here ")
+expect("Well im here ", "Well, I'm here ")
 expect("Its fine, well see ", "It's fine, well see ") // predicate adjective before comma
 expect("its really interesting ", "It's really interesting ")
 expect("I think its a good day ", "I think it's a good day ")
@@ -218,8 +218,8 @@ expect("I checked the trace. Where did the worker stall\n", "I checked the trace
 expect("He said \"done.\" When does the next job start\n", "He said \"done.\" When does the next job start?\n")
 expect("It was i. Where did everyone go\n", "It was I. Where did everyone go?\n")
 // 4-word minimum applies to the final sentence
-expect("How does this work? Yes it does\n", "How does this work? Yes it does\n")
-expect("How does this work? Yes it really does\n", "How does this work? Yes it really does.\n")
+expect("How does this work? Yes it does\n", "How does this work? Yes, it does\n")
+expect("How does this work? Yes it really does\n", "How does this work? Yes, it really does.\n")
 expect("How does this work? It watches the the\n", "How does this work? It watches the\n")
 
 // Mid-line non-terminal .?! preservation (abbreviations, decimals, ellipses, initials, code, links)
@@ -799,6 +799,17 @@ do {
     check(customSettings.genre == .prose, "Genre is prose")
     check(customSettings.isPunctuateDisabled == false, "Punctuate is enabled for prose")
     check(customSettings.disabledRules.contains(.sentenceCase), "Disabled rules include sentenceCase")
+
+    // "clause-comma" turns off every clause comma, not only the one before "but"
+    let clauseCommaResp = JazzTextLeadResponse(
+        genre: .prose,
+        palette: [.init(voice: .punctuate, strength: 1.0, disabledRules: ["clause-comma"])],
+        suggestions: [],
+        why: "Long flowing sentences"
+    )
+    let clauseCommaSettings = ParagraphVoiceSettings.from(response: clauseCommaResp, paragraphRange: NSRange(location: 0, length: 10))
+    check(clauseCommaSettings.disabledRules.isSuperset(of: [.clauseComma, .clauseCommaAnd, .clauseCommaOr, .clauseCommaSo, .clauseCommaYet, .clauseCommaFor]),
+          "clause-comma disables the comma before every conjunction")
 
     // An unchanged answer keeps the paragraph's settings, following it as it grows (Pixerate/pixerate#858)
     let grown = ParagraphVoiceSettings.keeping(poemSettings, for: NSRange(location: 0, length: 24))
@@ -2912,6 +2923,137 @@ do {
         misspellings: { _, _ in [(NSRange(location: 5, length: 6), ["faded"])] }
     )
     check(codeEdits.isEmpty, "Review leaves code alone: \(codeEdits.map(\.original))")
+}
+
+// Clause commas before and, or, so, yet, and for (#262, SWA-103)
+do {
+    check(PunctuationRule.clauseCommaAnd.title == "Commas before “and”", "Rule title: Commas before “and”")
+    check(PunctuationRule.clauseCommaOr.title == "Commas before “or”", "Rule title: Commas before “or”")
+    check(PunctuationRule.clauseCommaSo.title == "Commas before “so”", "Rule title: Commas before “so”")
+    check(PunctuationRule.clauseCommaYet.title == "Commas before “yet”", "Rule title: Commas before “yet”")
+    check(PunctuationRule.clauseCommaFor.title == "Commas before “for”", "Rule title: Commas before “for”")
+    check(WritingPartnerStats.schemaRuleKey(for: .clauseCommaAnd) == "clause-comma-and", "Schema key: clause-comma-and")
+    check(WritingPartnerStats.schemaRuleKey(for: .clauseCommaOr) == "clause-comma-or", "Schema key: clause-comma-or")
+    check(WritingPartnerStats.schemaRuleKey(for: .clauseCommaSo) == "clause-comma-so", "Schema key: clause-comma-so")
+    check(WritingPartnerStats.schemaRuleKey(for: .clauseCommaYet) == "clause-comma-yet", "Schema key: clause-comma-yet")
+    check(WritingPartnerStats.schemaRuleKey(for: .clauseCommaFor) == "clause-comma-for", "Schema key: clause-comma-for")
+
+    expect("I finished the early draft and I sent ", "I finished the early draft, and I sent ")
+    expect("You can stay right here or you can come ", "You can stay right here, or you can come ")
+    expect("It was late so we went ", "It was late, so we went ")
+    expect("He tried hard yet he missed ", "He tried hard, yet he missed ")
+    expect("We stayed indoors for the storm was ", "We stayed indoors, for the storm was ")
+
+    // Cases that must not fire
+    expect("I bought apples and pears ", "I bought apples and pears ")
+    expect("She went home and slept ", "She went home and slept ")
+    expect("I ran and I won ", "I ran and I won ")
+    expect("I waited for the bus ", "I waited for the bus ")
+    expect("I don't need an account or an internet connection to get ", "I don't need an account or an internet connection to get ")
+
+    // Per-conjunction ⌘Z learning: undoing clauseCommaAnd stops "and" while keeping "or"/"so"/"yet"/"for"/"but" active
+    var stats = WritingPartnerStats()
+    stats.undone(.clauseCommaAnd)
+    stats.undone(.clauseCommaAnd)
+    check(stats.hasUsed(.clauseCommaAnd) && !stats.isActive(.clauseCommaAnd),
+          "Undoing clauseCommaAnd twice disables only clauseCommaAnd")
+    check(stats.isActive(.clauseComma) && stats.isActive(.clauseCommaOr) && stats.isActive(.clauseCommaSo)
+          && stats.isActive(.clauseCommaYet) && stats.isActive(.clauseCommaFor),
+          "Other clause-comma conjunctions stay active after undoing clauseCommaAnd")
+    let (afterUndo, undoRules) = type("I finished the early draft and I sent ", isActive: { !$0.isTypography && stats.isActive($0) })
+    check(afterUndo == "I finished the early draft and I sent " && !undoRules.contains(.clauseCommaAnd),
+          "Disabled clauseCommaAnd no longer inserts a comma before and: \(afterUndo)")
+}
+
+// Opening words, conjunctive adverbs, direct address, and greetings (#260)
+do {
+    // Interjections and answer words
+    expect("Yes that's right ", "Yes, that's right ")
+    expect("No thanks ", "No, thanks ")
+    expect("Well actually we should go ", "Well, actually we should go ")
+    expect("Oh I see ", "Oh, I see ")
+    expect("OK let's start ", "OK, let's start ")
+    expect("Sure I can help ", "Sure, I can help ")
+
+    // Conjunctive adverbs and multi-word opening phrases
+    expect("However the plan failed ", "However, the plan failed ")
+    expect("Meanwhile the build finished ", "Meanwhile, the build finished ")
+    expect("Therefore we should ship ", "Therefore, we should ship ")
+    expect("Of course it works ", "Of course, it works ")
+    expect("In fact it's faster ", "In fact, it's faster ")
+    expect("For example we could cache it ", "For example, we could cache it ")
+
+    // Direct address: decided once the word after the name is typed
+    expect("Thanks John for the review ", "Thanks, John for the review ")
+    expect("Sam please wait ", "Sam, please wait ")
+
+    // House-style greeting commas (separate learned rule), also decided at the word after the name
+    expect("Hi Sam how are you ", "Hi, Sam how are you ")
+    expect("Hello Alice and welcome ", "Hello, Alice and welcome ")
+
+    // Protected contexts and Slack profile stay untouched
+    expect("See `Yes I know` ", "See `Yes I know` ")
+    expect("Yes that's right ", "Yes that's right ", flavor: .slack)
+    expect("Hi Sam how are you ", "Hi Sam how are you ", flavor: .slack)
+
+    // False-positive guards
+    expect("However hard we try ", "However hard we try ")
+    expect("Oh my god ", "Oh my god ")
+    expect("However we do it ", "However we do it ")
+    expect("However you look at it ", "However you look at it ")
+    expect("Sam thanks you ", "Sam thanks you ")
+    expect("Hey Jude is a song ", "Hey Jude is a song ")
+    expect("Hello World is a program ", "Hello World is a program ")
+
+    // Rule metadata and schema keys
+    check(PunctuationRule.openingComma.title == "Commas after opening words and names",
+          "Rule title: Commas after opening words and names")
+    check(PunctuationRule.greetingComma.title == "Commas in greetings",
+          "Rule title: Commas in greetings")
+    check(WritingPartnerStats.schemaRuleKey(for: .openingComma) == "opening-comma",
+          "Schema rule key: opening-comma")
+    check(WritingPartnerStats.schemaRuleKey(for: .greetingComma) == "greeting-comma",
+          "Schema rule key: greeting-comma")
+
+    // Separate learning: undoing "Hi, Sam" twice disables greetingComma while keeping openingComma active
+    var stats = WritingPartnerStats()
+    stats.undone(.greetingComma)
+    stats.undone(.greetingComma)
+    check(!stats.isActive(.greetingComma), "Two undos disable greetingComma")
+    check(stats.isActive(.openingComma), "Undoing greetingComma keeps openingComma active")
+
+    let isActive: (PunctuationRule) -> Bool = { stats.isActive($0) }
+    let greetingText = "Hi Sam how "
+    let greetingEdits = PunctuateVoice.edits(
+        text: greetingText,
+        boundary: (greetingText as NSString).length - 1,
+        document: MarkdownDocument.parse(greetingText, flavor: .github),
+        flavor: .github,
+        isActive: isActive
+    )
+    check(greetingEdits.isEmpty, "Learned greetingComma off stops Hi Sam -> Hi, Sam: \(greetingEdits)")
+
+    let openingText = "However the "
+    let openingEdits = PunctuateVoice.edits(
+        text: openingText,
+        boundary: (openingText as NSString).length - 1,
+        document: MarkdownDocument.parse(openingText, flavor: .github),
+        flavor: .github,
+        isActive: isActive
+    )
+    check(openingEdits.contains { $0.replacement == "," && $0.rules == [.openingComma] },
+          "openingComma still fires when greetingComma is disabled: \(openingEdits)")
+
+    let vocativeText = "Thanks John for "
+    let vocativeEdits = PunctuateVoice.edits(
+        text: vocativeText,
+        boundary: (vocativeText as NSString).length - 1,
+        document: MarkdownDocument.parse(vocativeText, flavor: .github),
+        flavor: .github,
+        isActive: isActive
+    )
+    check(vocativeEdits.contains { $0.replacement == "," && $0.rules == [.openingComma] },
+          "Direct address still fires when greetingComma is disabled: \(vocativeEdits)")
 }
 
 // MARK: - ApostrophePause (stray plural apostrophes & missing possessives, #265)

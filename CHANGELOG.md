@@ -1,5 +1,23 @@
 # swash
 
+## 1.69.0
+
+### Minor Changes
+
+- 83dff56: Add per-conjunction clause-comma rules (`and`, `or`, `so`, `yet`, `for`) from `Pixerate/editor` `0.121.2` with per-conjunction undo learning in Settings › Writing › What It Has Learned.
+
+## 1.68.0
+
+### Minor Changes
+
+- d899688: The writing partner now adds the comma after an opening word ("However, the plan failed", "Of course, it works"), before a name you're addressing ("Sam, please wait") and in greetings ("Hi, Sam and Alex!"). Greeting and name commas wait for the next word, so titles such as "Hey Jude is a song" and "Hello World" are left alone. You can turn greeting commas off separately from the others.
+
+## 1.67.0
+
+### Minor Changes
+
+- 4dd0394: Add typing-tier `it's` → `its` (before `own`, or after a verb or preposition and before a noun) and pause-tier stray plural apostrophes and missing possessives to the writing partner's Apostrophes rule (#265). Idioms like `it's lunch`, `is` contractions like `mom's at the store`, standalone possessives, compounds like `parts list` and quoted text are left alone, and lowercase stray plurals are only suggested.
+
 ## 1.66.3
 
 ### Patch Changes

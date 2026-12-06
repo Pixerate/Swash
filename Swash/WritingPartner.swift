@@ -539,6 +539,21 @@ nonisolated enum PunctuationRule: String, CaseIterable, Codable, Sendable {
     case properCapitals
     /// A comma before `but` when it joins two clauses: "It works, but it's slow".
     case clauseComma
+    /// A comma before `and` when it joins two clauses: "I finished the draft, and I sent it to Sam".
+    case clauseCommaAnd
+    /// A comma before `or` when it joins two clauses: "You can stay here, or you can come with us".
+    case clauseCommaOr
+    /// A comma before `so` when it joins two clauses: "It was late, so we went home".
+    case clauseCommaSo
+    /// A comma before `yet` when it joins two clauses: "He tried hard, yet he missed the train".
+    case clauseCommaYet
+    /// A comma before `for` when it joins two clauses: "We stayed indoors, for the storm was fierce".
+    case clauseCommaFor
+    /// A comma after a sentence-opening interjection, conjunctive adverb, or direct address:
+    /// "Yes, that's right", "However, we…", "Thanks, John".
+    case openingComma
+    /// A comma after a greeting before a name: "Hi, Sam".
+    case greetingComma
     /// Run-on sentences and comma splices fixed on a pause (#261).
     case runOnSentences
     /// Accidental doubled words (`the the` → `the`), keeping deliberate ones (`had had`, `that that`).
@@ -609,6 +624,13 @@ nonisolated enum PunctuationRule: String, CaseIterable, Codable, Sendable {
         case .capitals: return "Capitals in OK"
         case .properCapitals: return "Capitals in names, days and months"
         case .clauseComma: return "Commas before “but”"
+        case .clauseCommaAnd: return "Commas before “and”"
+        case .clauseCommaOr: return "Commas before “or”"
+        case .clauseCommaSo: return "Commas before “so”"
+        case .clauseCommaYet: return "Commas before “yet”"
+        case .clauseCommaFor: return "Commas before “for”"
+        case .openingComma: return "Commas after opening words and names"
+        case .greetingComma: return "Commas in greetings"
         case .runOnSentences: return "Run-on sentences"
         case .doubledWords: return "Doubled words"
         case .aAndAn: return "A and an"
@@ -735,6 +757,13 @@ nonisolated struct WritingPartnerStats: Codable, Equatable, Sendable {
         case .capitals: return "capitals"
         case .properCapitals: return "proper-capitals"
         case .clauseComma: return "clause-comma"
+        case .clauseCommaAnd: return "clause-comma-and"
+        case .clauseCommaOr: return "clause-comma-or"
+        case .clauseCommaSo: return "clause-comma-so"
+        case .clauseCommaYet: return "clause-comma-yet"
+        case .clauseCommaFor: return "clause-comma-for"
+        case .openingComma: return "opening-comma"
+        case .greetingComma: return "greeting-comma"
         case .runOnSentences: return "run-on-sentences"
         case .doubledWords: return "doubled-words"
         case .aAndAn: return "a-and-an"
@@ -862,21 +891,16 @@ nonisolated struct PunctuateVoice: WritingPartner, Sendable {
             }
             let options = TextMechanicsOptions(
                 profile: flavor == .slack ? .chat : .prose,
-                enabled: { check in
-                    switch check {
-                    case .openingComma, .greetingComma,
-                         .clauseCommaAnd, .clauseCommaOr, .clauseCommaSo, .clauseCommaYet, .clauseCommaFor:
-                        return false
-                    default:
-                        return isActive(PunctuationRule(check))
-                    }
-                },
+                enabled: { isActive(PunctuationRule($0)) },
                 enterEndedLine: enterEndedLine,
                 spelling: spellingCorrection,
                 tagger: tagger
             )
             var baseEdits = TextMechanics.edits(at: boundary, in: text, document: document, options: options).map {
                 PunctuationEdit(range: $0.range, replacement: $0.replacement, rules: $0.checks.map(PunctuationRule.init))
+            }
+            if flavor != .slack {
+                baseEdits = filterInfinitiveClauseCommaFalsePositives(baseEdits, boundary: boundary, ns: ns)
             }
             if isActive(.contraction), boundary >= 0, boundary < ns.length {
                 let typed = ns.character(at: boundary)
@@ -1004,9 +1028,14 @@ nonisolated extension PunctuationRule {
         case .sentenceCase: self = .sentenceCase
         case .terminalPunctuation: self = .terminalPunctuation
         case .capitals: self = .capitals
-        case .clauseComma, .openingComma, .greetingComma,
-             .clauseCommaAnd, .clauseCommaOr, .clauseCommaSo, .clauseCommaYet, .clauseCommaFor:
-            self = .clauseComma
+        case .clauseComma: self = .clauseComma
+        case .clauseCommaAnd: self = .clauseCommaAnd
+        case .clauseCommaOr: self = .clauseCommaOr
+        case .clauseCommaSo: self = .clauseCommaSo
+        case .clauseCommaYet: self = .clauseCommaYet
+        case .clauseCommaFor: self = .clauseCommaFor
+        case .openingComma: self = .openingComma
+        case .greetingComma: self = .greetingComma
         case .spelling: self = .spelling
         case .curlyQuotes: self = .curlyQuotes
         case .dashes: self = .dashes
@@ -1784,6 +1813,39 @@ nonisolated extension PunctuateVoice {
     private static let closedSVerbsOrPronouns: Set<String> = [
         "is", "was", "has", "does", "us", "yes", "this", "his",
     ]
+
+    private static let clauseCommaRules: Set<PunctuationRule> = [
+        .clauseComma, .clauseCommaAnd, .clauseCommaOr, .clauseCommaSo, .clauseCommaYet, .clauseCommaFor
+    ]
+
+    /// Drops clause-comma edits when the verb at `boundary` is an infinitive (`"to <verb>"`),
+    /// such as `"an account or an internet connection to get"`.
+    private static func filterInfinitiveClauseCommaFalsePositives(
+        _ edits: [PunctuationEdit],
+        boundary: Int,
+        ns: NSString
+    ) -> [PunctuationEdit] {
+        guard boundary > 0, boundary <= ns.length else { return edits }
+        var wordStart = boundary
+        while wordStart > 0, isWordCharacter(ns.character(at: wordStart - 1)) {
+            wordStart -= 1
+        }
+        guard wordStart < boundary else { return edits }
+        var prevEnd = wordStart
+        while prevEnd > 0, ns.character(at: prevEnd - 1) == 0x20 || ns.character(at: prevEnd - 1) == 0x09 {
+            prevEnd -= 1
+        }
+        var prevStart = prevEnd
+        while prevStart > 0, isWordCharacter(ns.character(at: prevStart - 1)) {
+            prevStart -= 1
+        }
+        guard prevStart < prevEnd else { return edits }
+        let prevWord = ns.substring(with: NSRange(location: prevStart, length: prevEnd - prevStart)).lowercased()
+        guard prevWord == "to" else { return edits }
+        return edits.filter { edit in
+            edit.rules.allSatisfy { !clauseCommaRules.contains($0) }
+        }
+    }
 
     /// Drops false-positive `its` → `it's` edits from `TextMechanics.itsBefore` when `NLTagger`
     /// mis-tags an `-s` plural-noun/3sg-verb homograph (e.g. `"whether its fixes"`) as `.verb`.

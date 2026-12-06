@@ -995,7 +995,7 @@ nonisolated struct ParagraphVoiceSettings: Sendable, Equatable {
                 if let ruleStrings = voice.disabledRules {
                     for r in ruleStrings {
                         if let mapped = mapRuleName(r) {
-                            rules.insert(mapped)
+                            rules.formUnion(expanded(mapped))
                         }
                     }
                 }
@@ -1006,7 +1006,7 @@ nonisolated struct ParagraphVoiceSettings: Sendable, Equatable {
                 if let ruleStrings = voice.disabledRules {
                     for r in ruleStrings {
                         if let mapped = mapRuleName(r) {
-                            rules.insert(mapped)
+                            rules.formUnion(expanded(mapped))
                         }
                     }
                 }
@@ -1044,6 +1044,13 @@ nonisolated struct ParagraphVoiceSettings: Sendable, Equatable {
         return current
     }
 
+    /// "clause-comma" turns off every clause comma, not just the one before "but", so a
+    /// paragraph Bandleader keeps clear of clause commas gets none before and/or/so/yet/for either.
+    private static func expanded(_ rule: PunctuationRule) -> Set<PunctuationRule> {
+        guard rule == .clauseComma else { return [rule] }
+        return [.clauseComma, .clauseCommaAnd, .clauseCommaOr, .clauseCommaSo, .clauseCommaYet, .clauseCommaFor]
+    }
+
     private static func mapRuleName(_ name: String) -> PunctuationRule? {
         switch name.lowercased() {
         case "end-stop", "terminal-punctuation", "terminalpunctuation":
@@ -1062,6 +1069,20 @@ nonisolated struct ParagraphVoiceSettings: Sendable, Equatable {
             return .properCapitals
         case "clause-comma", "clausecomma":
             return .clauseComma
+        case "clause-comma-and", "clausecommaand":
+            return .clauseCommaAnd
+        case "clause-comma-or", "clausecommaor":
+            return .clauseCommaOr
+        case "clause-comma-so", "clausecommaso":
+            return .clauseCommaSo
+        case "clause-comma-yet", "clausecommayet":
+            return .clauseCommaYet
+        case "clause-comma-for", "clausecommafor":
+            return .clauseCommaFor
+        case "opening-comma", "openingcomma":
+            return .openingComma
+        case "greeting-comma", "greetingcomma":
+            return .greetingComma
         case "doubled-words", "doubledwords", "doubled-word", "doubledword":
             return .doubledWords
         case "a-and-an", "aandan", "article", "articles":

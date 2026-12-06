@@ -26,7 +26,6 @@ struct IOSTypographySettings: DynamicProperty {
     @AppStorage(EditorTypography.Keys.textSize) private var textSize: Double = Double(EditorTypography.defaultTextSize)
     @AppStorage(EditorTypography.Keys.lineWidth) private var lineWidth: TypographyLineWidth = .full
     @AppStorage(EditorTypography.Keys.theme) private var theme: EditorTheme = .system
-    @AppStorage(AppSettings.showEmptyLineInsertAffordance) var showEmptyLineInsertAffordance = true
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// The saved settings, without Dynamic Type.
@@ -150,7 +149,6 @@ struct IOSWritingAidsSettingsSection: View {
     @AppStorage(WritingDefaults.focusMode) private var focusMode = false
     @AppStorage(WritingDefaults.focusUnit) private var focusUnit: FocusUnit = .paragraph
     @AppStorage(WritingDefaults.typewriterScrolling) private var typewriterScrolling = false
-    @AppStorage(AppSettings.showEmptyLineInsertAffordance) private var showEmptyLineInsertAffordance = true
 
     var body: some View {
         Section {
@@ -164,11 +162,10 @@ struct IOSWritingAidsSettingsSection: View {
                 }
             }
             Toggle("Start with Typewriter Scrolling", isOn: $typewriterScrolling)
-            Toggle("Empty-Line Insert Button", isOn: $showEmptyLineInsertAffordance)
         } header: {
             Text("Writing")
         } footer: {
-            Text("What a document starts writing with. Focus Mode dims everything outside the current paragraph or sentence, and Typewriter Scrolling keeps the line you’re typing centred on the screen. Turning either on or off in the Writing menu changes that document, and the next one starts the same way. The Empty-Line Insert Button reveals an add button after a pause on an empty line.")
+            Text("What a document starts writing with. Focus Mode dims everything outside the current paragraph or sentence, and Typewriter Scrolling keeps the line you’re typing centred on the screen. Turning either on or off in the Writing menu changes that document, and the next one starts the same way.")
         }
     }
 }
@@ -1601,11 +1598,8 @@ struct IOSOutlineSidebar: View {
                         }
                         .pickerStyle(.inline)
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "textformat")
-                            Text(flavor.wrappedValue.rawValue)
-                        }
-                        .font(.subheadline)
+                        Text(flavor.wrappedValue.rawValue)
+                            .font(.subheadline)
                     }
                     .accessibilityLabel("Markdown Flavor")
                     .accessibilityValue(flavor.wrappedValue.rawValue)
