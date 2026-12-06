@@ -3547,3 +3547,436 @@ nonisolated extension ProperCapitals {
     }
 }
 
+// MARK: - Apostrophes Pause Tier (Stray Plurals & Missing Possessives)
+
+nonisolated enum ApostrophePause {
+    private struct Token {
+        var range: NSRange
+        var text: String
+        var lower: String { text.lowercased() }
+    }
+
+    private static let excludedContractionStems: Set<String> = [
+        "it", "he", "she", "that", "what", "who", "where", "when", "why", "how",
+        "there", "here", "let", "one", "someone", "everyone", "anyone", "noone",
+        "nobody", "everybody", "somebody", "anybody", "nothing", "something",
+        "everything", "anything", "we", "you", "they", "i",
+    ]
+
+    private static let singularOrPossessiveDeterminers: Set<String> = [
+        "a", "an", "the", "my", "your", "his", "her", "its", "our", "their",
+        "this", "that", "each", "every",
+    ]
+
+    private static let compoundNounPlurals: Set<String> = [
+        "settings", "preferences", "options", "controls", "tools", "details", "notes",
+        "docs", "specs", "logs", "metrics", "stats", "assets", "resources", "permissions",
+        "entitlements", "requirements", "guidelines", "instructions", "suggestions",
+        "changes", "updates", "releases", "versions", "features", "issues", "results",
+        "contents", "comments", "events", "actions", "messages", "notifications",
+        "warnings", "errors", "tests", "checks", "rules", "styles", "themes",
+        "colors", "colours", "fonts", "icons", "images", "tables", "links", "lists",
+        "headings", "blocks", "spans", "marks", "ranges", "offsets", "bookmarks",
+        "defaults", "services", "accounts", "news", "series", "species", "means",
+        "works", "clothes", "goods", "thanks", "savings", "earnings", "sports",
+        "sales", "operations", "communications", "systems", "relations", "affairs",
+        "headquarters", "premises", "remains", "arms", "customs", "damages", "funds",
+        "grounds", "looks", "manners", "minutes", "quarters", "regards", "scales",
+        "stairs", "surroundings", "tropics", "wages", "woods", "yours", "ours",
+        "theirs", "hers", "his", "its",
+    ]
+
+    private static let commonAmbiguousNounVerbs: Set<String> = [
+        "bark", "bite", "run", "walk", "work", "play", "talk", "look", "feel", "seem",
+        "stay", "grow", "fall", "jump", "swim", "fly", "sing", "ring", "help", "move",
+        "change", "start", "stop", "end", "open", "close", "pass", "fail", "land",
+        "show", "chase", "eat", "drink", "sit", "stand", "lie", "die", "live", "wait",
+        "watch", "read", "write", "speak", "listen", "drive", "ride", "dance", "laugh",
+        "cry", "smile", "frown", "nod", "shake", "wave", "point", "reach", "pull",
+        "push", "drop", "rise", "shine", "burn", "blow", "flow", "freeze", "melt",
+        "break", "crack", "snap", "tear", "wear", "cost", "last", "matter", "belong",
+        "depend", "agree", "appear", "happen", "occur", "exist", "remain", "continue",
+        "begin", "finish", "sleep",
+    ]
+
+    private static let participleOrBeVerbs: Set<String> = [
+        "is", "was", "has", "been", "got", "gone", "done",
+    ]
+
+    /// Words after `X's` that read as `X is …` (`mom's at the store`, `dinner's on the table`,
+    /// `the CEO's in trouble`): the `'s` is a contraction, not a stray plural.
+    private static let isContractionFollowers: Set<String> = [
+        "at", "on", "in", "out", "off", "up", "down", "over", "under", "away", "home", "here",
+        "there", "back", "inside", "outside", "upstairs", "downstairs", "by", "with", "about",
+        "near", "into", "onto", "from", "behind", "beside", "around", "through", "past", "almost",
+        "not", "never", "always", "still", "just", "already", "really", "so", "very", "too",
+        "a", "an", "the", "no", "late", "early", "ready", "done", "gone",
+    ]
+
+    /// Words before a number that mark it as a decade (`the 1990's`, `in the early 90's`).
+    private static let decadeLeadWords: Set<String> = ["the", "early", "late", "mid"]
+
+    /// Counting words before a plural (`three CD's`, `many API's`).
+    private static let pluralQuantifiers: Set<String> = [
+        "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "dozen",
+        "dozens", "hundreds", "thousands", "many", "several", "some", "few", "all", "more",
+        "most", "these", "those", "multiple", "various", "both", "numerous", "lots", "no",
+    ]
+
+    /// Heads of plural-attributive compounds (`parts list`, `jobs report`, `games industry`,
+    /// `users guide`): the plural there is not a missing possessive.
+    private static let compoundHeads: Set<String> = [
+        "list", "lists", "report", "reports", "industry", "guide", "guides", "market", "markets",
+        "department", "manual", "page", "section", "team", "office", "club", "room", "center",
+        "centre", "store", "shop", "union", "association", "council", "committee", "card", "menu",
+        "panel", "bar", "tab", "file", "folder", "data", "database", "board", "desk", "counter",
+        "group", "program", "programme", "policy", "budget", "figures", "numbers", "count",
+        "tax", "rate", "season", "fair", "show", "festival", "network", "agency", "bureau",
+        "service", "system", "sector", "economy", "editor", "manager", "director", "coach",
+        "teacher", "class", "course", "league", "match", "hall", "court", "drive",
+        "magazine", "column", "chart", "crisis", "collection", "catalog", "catalogue", "box",
+    ]
+
+    static func pauseEdits(
+        paragraph: String,
+        paragraphRange: NSRange,
+        documentText: String,
+        caret: Int,
+        flavor: MarkdownFlavor,
+        mode: WritingPartnerMode,
+        voiceSettings: ParagraphVoiceSettings? = nil,
+        memory: BandleaderSessionMemory? = nil,
+        isActive: (PunctuationRule) -> Bool = { _ in true },
+        tagger: TextMechanicsTagger = TextMechanics.naturalLanguageTagger
+    ) -> [PartnerEdit] {
+        guard mode != .off, isActive(.contraction) else { return [] }
+        if let voiceSettings {
+            guard !voiceSettings.isPunctuateDisabled,
+                  !voiceSettings.disabledRules.contains(.contraction) else {
+                return []
+            }
+        }
+        if flavor != .slack,
+           GrammarVoice.isVerseDialogueOrQuotation(
+               paragraph: paragraph,
+               in: documentText,
+               paragraphRange: paragraphRange,
+               genre: voiceSettings?.genre ?? .prose
+           ) {
+            return []
+        }
+
+        let paraNS = paragraph as NSString
+        let docNS = documentText as NSString
+        let document = MarkdownDocument.parse(documentText, flavor: flavor)
+        let tokens = tokenize(paraNS)
+        guard !tokens.isEmpty else { return [] }
+
+        let tags = tagger(paragraph)
+        let useCurlyQuotes = isActive(.curlyQuotes) && flavor != .slack
+        let quoted = quotedRanges(in: paraNS)
+        var edits: [PartnerEdit] = []
+
+        for (index, token) in tokens.enumerated() {
+            let docRange = NSRange(location: paragraphRange.location + token.range.location, length: token.range.length)
+            guard docRange.location >= 0, NSMaxRange(docRange) <= docNS.length else { continue }
+            if caret >= docRange.location && caret <= NSMaxRange(docRange) { continue }
+            // Someone else's words, or a title: leave text inside quotation marks alone
+            if quoted.contains(where: { NSLocationInRange(token.range.location, $0) }) { continue }
+            guard GrammarVoice.isProseRange(docRange, in: docNS, document: document) else { continue }
+            guard !ProperCapitals.isIdentifierOrDomainToken(wordRange: docRange, in: docNS) else { continue }
+            if memory?.isKnownWord(token.text) == true { continue }
+
+            let prevToken: Token? = (index > 0 && hasOnlyWhitespace(between: tokens[index - 1].range, and: token.range, in: paraNS))
+                ? tokens[index - 1] : nil
+            let nextToken: Token? = (index + 1 < tokens.count && hasOnlyWhitespace(between: token.range, and: tokens[index + 1].range, in: paraNS))
+                ? tokens[index + 1] : nil
+
+            let hyphenatedLead: Token? = (index > 0 && token.range.location > 0
+                && NSMaxRange(tokens[index - 1].range) == token.range.location - 1
+                && paraNS.character(at: token.range.location - 1) == 0x2D) ? tokens[index - 1] : nil
+
+            if let strayEdit = checkStrayPluralApostrophe(
+                token: token,
+                docRange: docRange,
+                prevToken: prevToken ?? hyphenatedLead,
+                nextToken: nextToken,
+                tags: tags,
+                memory: memory
+            ) {
+                edits.append(strayEdit)
+                continue
+            }
+
+            if let possessiveEdit = checkMissingPossessive(
+                token: token,
+                docRange: docRange,
+                prevToken: prevToken,
+                nextToken: nextToken,
+                tags: tags,
+                useCurlyQuotes: useCurlyQuotes,
+                memory: memory
+            ) {
+                edits.append(possessiveEdit)
+            }
+        }
+
+        return edits.sorted { $0.range.location < $1.range.location }
+    }
+
+    private static func checkStrayPluralApostrophe(
+        token: Token,
+        docRange: NSRange,
+        prevToken: Token?,
+        nextToken: Token?,
+        tags: [(range: NSRange, tag: TextMechanicsWordClass)],
+        memory: BandleaderSessionMemory?
+    ) -> PartnerEdit? {
+        let text = token.text
+        let suffix: String
+        if text.hasSuffix("'s") {
+            suffix = "'s"
+        } else if text.hasSuffix("’s") {
+            suffix = "’s"
+        } else {
+            return nil
+        }
+        let stem = String(text.dropLast(suffix.count))
+        guard stem.count >= 2 else { return nil }
+
+        let nextTag = nextToken.flatMap { tagAt($0.range.location, in: tags) }
+
+        let prevLower = prevToken?.lower
+        let suggestionConfidence = 0.65
+
+        // 1. Decades (`the 1990's`, `the early 90's` -> `1990s`, `90s`): only after a decade lead
+        // word, so `30's and 40's to spare` and `I like 2020's best` stay. Not before a
+        // noun/adjective (possessive: `1990's fashion`).
+        if isDecadeStem(stem) {
+            guard let prevLower, decadeLeadWords.contains(prevLower) else { return nil }
+            if nextToken != nil {
+                guard !tags.isEmpty else { return nil }
+                if nextTag == .noun || nextTag == .adjective { return nil }
+            }
+            let replacement = stem + "s"
+            if memory?.isWordReplacementDismissed(original: text, replacement: replacement) == true { return nil }
+            return PartnerEdit(range: docRange, original: text, replacement: replacement,
+                               rules: [.contraction], spellingWords: [], confidence: 0.85)
+        }
+
+        // 2. All-caps acronyms (`three CD's`, `API's are` -> `CDs`, `APIs`). Not after a determiner
+        // (`the CEO's leaving`), not before a noun/adjective/`own`, an -ing word, a be-verb or a
+        // preposition (`the NFL's in trouble`), and not for stems ending in S (`the US's`).
+        if isAllCapsAcronymStem(stem), !excludedContractionStems.contains(stem.lowercased()) {
+            guard !stem.hasSuffix("S") else { return nil }
+            if let prevLower, singularOrPossessiveDeterminers.contains(prevLower) { return nil }
+            let replacement = stem + "s"
+            if memory?.isWordReplacementDismissed(original: text, replacement: replacement) == true { return nil }
+            if let nextToken {
+                guard !tags.isEmpty else { return nil }
+                let next = nextToken.lower
+                if nextTag == .noun || nextTag == .adjective || nextTag == .preposition || next == "own" ||
+                   next.hasSuffix("ing") || participleOrBeVerbs.contains(next) ||
+                   isContractionFollowers.contains(next) {
+                    return nil
+                }
+            } else if !(prevLower.map { pluralQuantifiers.contains($0) || isNumber($0) } ?? false) {
+                // Nothing after it: `I sold old CD's.` is likely a stray plural, but `It was
+                // Apple's.` style standalone possessives exist too, so only offer it
+                return PartnerEdit(range: docRange, original: text, replacement: replacement,
+                                   rules: [.contraction], spellingWords: [], confidence: suggestionConfidence)
+            }
+            return PartnerEdit(range: docRange, original: text, replacement: replacement,
+                               rules: [.contraction], spellingWords: [], confidence: 0.85)
+        }
+
+        // 3. Lowercase common nouns (`apple's for sale` -> `apples for sale`). `'s` after a
+        // lowercase noun is as often `is` (`dinner's ready`) or a standalone possessive
+        // (`dinner at grandma's`), so this is only ever offered, never applied.
+        let stemLower = stem.lowercased()
+        guard text == token.lower,
+              isAllLetters(stem),
+              !excludedContractionStems.contains(stemLower),
+              !hasIrregularPluralStem(stemLower) else {
+            return nil
+        }
+        if let prevToken, singularOrPossessiveDeterminers.contains(prevToken.lower) {
+            // `the apple's on the table` could be `the apple is on the table`.
+            return nil
+        }
+        // Nothing after it: a standalone possessive (`The car is dad's.`)
+        guard let nextToken, !tags.isEmpty else { return nil }
+        let next = nextToken.lower
+        if next == "own" || participleOrBeVerbs.contains(next) || isContractionFollowers.contains(next) ||
+           next.hasSuffix("ing") || next.hasSuffix("ed") {
+            return nil
+        }
+        guard let nextTag, nextTag == .verb || nextTag == .preposition || nextTag == .conjunction else {
+            return nil
+        }
+        let replacement = stem + "s"
+        if memory?.isWordReplacementDismissed(original: text, replacement: replacement) == true { return nil }
+        return PartnerEdit(range: docRange, original: text, replacement: replacement,
+                           rules: [.contraction], spellingWords: [], confidence: suggestionConfidence)
+    }
+
+    private static func checkMissingPossessive(
+        token: Token,
+        docRange: NSRange,
+        prevToken: Token?,
+        nextToken: Token?,
+        tags: [(range: NSRange, tag: TextMechanicsWordClass)],
+        useCurlyQuotes: Bool,
+        memory: BandleaderSessionMemory?
+    ) -> PartnerEdit? {
+        guard !tags.isEmpty,
+              let prevToken, singularOrPossessiveDeterminers.contains(prevToken.lower),
+              let nextToken,
+              token.text == token.lower,
+              token.text.count >= 3,
+              token.text.hasSuffix("s"),
+              isAllLetters(token.text),
+              !hasNaturalSEnding(token.lower),
+              !compoundNounPlurals.contains(token.lower),
+              nextToken.text == nextToken.lower,
+              isAllLetters(nextToken.text),
+              !commonAmbiguousNounVerbs.contains(nextToken.lower),
+              !compoundHeads.contains(nextToken.lower) else {
+            return nil
+        }
+
+        guard tagAt(token.range.location, in: tags) == .noun,
+              tagAt(nextToken.range.location, in: tags) == .noun else {
+            return nil
+        }
+
+        let stem = String(token.text.dropLast())
+        guard stem.count >= 2 else { return nil }
+        let mark = useCurlyQuotes ? "’" : "'"
+        // A plural owned thing after a determiner that allows plurals (`my kids toys`) reads as
+        // a plural owner: `kids'`. After `a`/`an`/`this`/`each`/`every` the owner is singular.
+        let singularOnly: Set<String> = ["a", "an", "this", "each", "every"]
+        let next = nextToken.lower
+        let ownedIsPlural = next.hasSuffix("s") && !hasNaturalSEnding(next)
+        let replacement = (ownedIsPlural && !singularOnly.contains(prevToken.lower))
+            ? token.text + mark
+            : stem + mark + "s"
+        if memory?.isWordReplacementDismissed(original: token.text, replacement: replacement) == true { return nil }
+        let rules: [PunctuationRule] = useCurlyQuotes ? [.contraction, .curlyQuotes] : [.contraction]
+        return PartnerEdit(range: docRange, original: token.text, replacement: replacement,
+                           rules: rules, spellingWords: [], confidence: 0.65)
+    }
+
+    private static func isNumber(_ text: String) -> Bool {
+        !text.isEmpty && text.unicodeScalars.allSatisfy { $0.value >= 0x30 && $0.value <= 0x39 }
+    }
+
+    /// Ranges between paired quotation marks (`“…”`, `"…"`) in the paragraph.
+    private static func quotedRanges(in ns: NSString) -> [NSRange] {
+        var ranges: [NSRange] = []
+        var curlyOpen: Int?
+        var straightOpen: Int?
+        for i in 0..<ns.length {
+            switch ns.character(at: i) {
+            case 0x201C:
+                curlyOpen = i
+            case 0x201D:
+                if let open = curlyOpen {
+                    ranges.append(NSRange(location: open, length: i - open + 1))
+                    curlyOpen = nil
+                }
+            case 0x22:
+                if let open = straightOpen {
+                    ranges.append(NSRange(location: open, length: i - open + 1))
+                    straightOpen = nil
+                } else {
+                    straightOpen = i
+                }
+            default:
+                break
+            }
+        }
+        return ranges
+    }
+
+    private static func tokenize(_ ns: NSString) -> [Token] {
+        var tokens: [Token] = []
+        var i = 0
+        let length = ns.length
+        while i < length {
+            let c = ns.character(at: i)
+            if !isApostropheTokenChar(c) {
+                i += 1
+                continue
+            }
+            let start = i
+            while i < length && isApostropheTokenChar(ns.character(at: i)) {
+                i += 1
+            }
+            let range = NSRange(location: start, length: i - start)
+            tokens.append(Token(range: range, text: ns.substring(with: range)))
+        }
+        return tokens
+    }
+
+    private static func isApostropheTokenChar(_ c: unichar) -> Bool {
+        if c >= 0x30 && c <= 0x39 { return true }
+        return PunctuateVoice.isWordCharacter(c)
+    }
+
+    private static func hasOnlyWhitespace(between first: NSRange, and second: NSRange, in ns: NSString) -> Bool {
+        let start = NSMaxRange(first)
+        let end = second.location
+        guard start < end else { return false }
+        for idx in start..<end {
+            let c = ns.character(at: idx)
+            if c != 0x20 && c != 0x09 { return false }
+        }
+        return true
+    }
+
+    private static func tagAt(_ offset: Int, in tags: [(range: NSRange, tag: TextMechanicsWordClass)]) -> TextMechanicsWordClass? {
+        tags.first { $0.range.location <= offset && offset < NSMaxRange($0.range) }?.tag
+    }
+
+    private static func isDecadeStem(_ stem: String) -> Bool {
+        let scalars = Array(stem.unicodeScalars)
+        guard scalars.allSatisfy({ $0.value >= 0x30 && $0.value <= 0x39 }) else { return false }
+        if scalars.count == 4 {
+            return (scalars[0] == "1" || scalars[0] == "2") && scalars[3] == "0"
+        }
+        if scalars.count == 2 {
+            return scalars[0] >= "2" && scalars[1] == "0"
+        }
+        return false
+    }
+
+    private static func isAllCapsAcronymStem(_ stem: String) -> Bool {
+        guard stem.count >= 2 else { return false }
+        return stem.unicodeScalars.allSatisfy { CharacterSet.uppercaseLetters.contains($0) }
+    }
+
+    private static func isAllLetters(_ text: String) -> Bool {
+        !text.isEmpty && text.unicodeScalars.allSatisfy { CharacterSet.letters.contains($0) }
+    }
+
+    private static func hasIrregularPluralStem(_ stemLower: String) -> Bool {
+        if stemLower.hasSuffix("s") || stemLower.hasSuffix("x") || stemLower.hasSuffix("z") ||
+           stemLower.hasSuffix("ch") || stemLower.hasSuffix("sh") || stemLower.hasSuffix("f") ||
+           stemLower.hasSuffix("fe") {
+            return true
+        }
+        if stemLower.hasSuffix("y"), stemLower.count >= 2 {
+            let beforeY = stemLower[stemLower.index(stemLower.endIndex, offsetBy: -2)]
+            if !"aeiou".contains(beforeY) { return true }
+        }
+        return false
+    }
+
+    private static func hasNaturalSEnding(_ lower: String) -> Bool {
+        lower.hasSuffix("ss") || lower.hasSuffix("us") || lower.hasSuffix("is") ||
+        lower.hasSuffix("ous") || lower.hasSuffix("as") || lower.hasSuffix("os") ||
+        lower.hasSuffix("ics") || lower.hasSuffix("ies")
+    }
+}
+

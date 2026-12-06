@@ -406,6 +406,53 @@ enum Stripper {
             }
         }
 
+        // 2b. Strip opening-word, direct-address, and greeting commas in prose (non-Slack)
+        if flavor != .slack && words.count >= 2 {
+            let greetingOpeners: Set<String> = ["hi", "hello", "hey"]
+            let openingSingleOpeners: Set<String> = [
+                "yes", "no", "well", "oh", "ok", "sure", "thanks",
+                "however", "meanwhile", "therefore", "furthermore", "moreover", "nevertheless"
+            ]
+            let openingTwoWordOpeners: Set<String> = [
+                "of course", "in fact", "for example", "for instance", "in addition"
+            ]
+            func isSentenceStart(_ wordLocation: Int) -> Bool {
+                var idx = wordLocation
+                while idx > 0 && (ns.character(at: idx - 1) == 0x20 || ns.character(at: idx - 1) == 0x09) {
+                    idx -= 1
+                }
+                if idx == 0 { return true }
+                let ch = ns.character(at: idx - 1)
+                return ch == 0x0A || ch == 0x2E || ch == 0x3F || ch == 0x21
+            }
+
+            for i in 0..<(words.count - 1) {
+                let current = words[i]
+                let next = words[i + 1]
+                let betweenStart = NSMaxRange(current.range)
+                let betweenLength = next.range.location - betweenStart
+                guard betweenLength == 2,
+                      ns.substring(with: NSRange(location: betweenStart, length: 2)) == ", " else { continue }
+                let commaRange = NSRange(location: betweenStart, length: 1)
+                guard !isProtected(commaRange),
+                      TextMechanics.isProse(current.range, ns: ns, document: document),
+                      TextMechanics.isProse(next.range, ns: ns, document: document) else { continue }
+
+                let lower = current.text.lowercased()
+                let isSingleSentenceStart = isSentenceStart(current.range.location)
+                let isTwoWordSentenceStart = i >= 1 && isSentenceStart(words[i - 1].range.location)
+                    && openingTwoWordOpeners.contains("\(words[i - 1].text.lowercased()) \(lower)")
+
+                if isSingleSentenceStart && greetingOpeners.contains(lower) && next.text.first?.isUppercase == true {
+                    rawEdits.append(RawEdit(range: commaRange, originalText: ",", replacement: "", rules: [.greetingComma]))
+                } else if (isSingleSentenceStart && openingSingleOpeners.contains(lower))
+                    || isTwoWordSentenceStart
+                    || (isSingleSentenceStart && current.text.first?.isUppercase == true && next.text.lowercased() == "please") {
+                    rawEdits.append(RawEdit(range: commaRange, originalText: ",", replacement: "", rules: [.openingComma]))
+                }
+            }
+        }
+
         // 3. Strip terminal punctuation (.?!) at line ends of prose paragraphs (non-Slack)
         if flavor != .slack {
             for pos in 0..<ns.length where ns.character(at: pos) == 0x0A {
@@ -1573,7 +1620,151 @@ if !runOnFailures.isEmpty {
     exit(1)
 }
 
-print("WRITING PARTNER EVAL PASSED — Net Score: \(ReportGenerator.pct(summary.netScore)), Precision: \(ReportGenerator.pct(summary.totalRuleScore.precision)), Recall: \(ReportGenerator.pct(summary.totalRuleScore.recall)), Protected Changes: \(summary.protectedChanges), Caret Edits: \(summary.caretWordEdits), Run-on Samples: \(runOnSamples.count)/\(runOnSamples.count)")
+// MARK: - Apostrophe Eval Samples (#265, #106)
+
+nonisolated struct ApostropheEvalSample {
+    var name: String
+    var document: String
+    var flavor: MarkdownFlavor
+    var isTypingSample: Bool
+    var expectedTypingResult: String
+    var expectedAutoReplacements: [String]
+    var expectedOfferedReplacements: [String]
+}
+
+let apostropheSamples: [ApostropheEvalSample] = [
+    ApostropheEvalSample(
+        name: "typing-its-before-noun",
+        document: "the dog wagged it's tail ",
+        flavor: .github,
+        isTypingSample: true,
+        expectedTypingResult: "The dog wagged its tail ",
+        expectedAutoReplacements: [],
+        expectedOfferedReplacements: []
+    ),
+    ApostropheEvalSample(
+        name: "typing-its-time-unchanged",
+        document: "it's time to go ",
+        flavor: .github,
+        isTypingSample: true,
+        expectedTypingResult: "It's time to go ",
+        expectedAutoReplacements: [],
+        expectedOfferedReplacements: []
+    ),
+    ApostropheEvalSample(
+        name: "typing-its-protected-code",
+        document: "See `the dog wagged it's tail` ",
+        flavor: .github,
+        isTypingSample: true,
+        expectedTypingResult: "See `the dog wagged it's tail` ",
+        expectedAutoReplacements: [],
+        expectedOfferedReplacements: []
+    ),
+    ApostropheEvalSample(
+        name: "pause-stray-plural-apostrophes",
+        document: "We have apple's for sale from the 1990's and three CD's.",
+        flavor: .github,
+        isTypingSample: false,
+        expectedTypingResult: "",
+        expectedAutoReplacements: ["1990s", "CDs"],
+        expectedOfferedReplacements: ["apples"]
+    ),
+    ApostropheEvalSample(
+        name: "pause-is-contractions-and-standalone-possessives-kept",
+        document: "We had dinner at grandma's. The CEO's on vacation and mom's at the store with 30's to spare.",
+        flavor: .github,
+        isTypingSample: false,
+        expectedTypingResult: "",
+        expectedAutoReplacements: [],
+        expectedOfferedReplacements: []
+    ),
+    ApostropheEvalSample(
+        name: "typing-its-idiom-unchanged",
+        document: "I think it's lunch ",
+        flavor: .github,
+        isTypingSample: true,
+        expectedTypingResult: "I think it's lunch ",
+        expectedAutoReplacements: [],
+        expectedOfferedReplacements: []
+    ),
+    ApostropheEvalSample(
+        name: "pause-possessives-before-nouns-kept",
+        document: "The CEO's office has 1990's fashion and the apple's skin is red.",
+        flavor: .github,
+        isTypingSample: false,
+        expectedTypingResult: "",
+        expectedAutoReplacements: [],
+        expectedOfferedReplacements: []
+    ),
+    ApostropheEvalSample(
+        name: "pause-missing-possessive-low-confidence",
+        document: "I found the dogs bone under the porch.",
+        flavor: .github,
+        isTypingSample: false,
+        expectedTypingResult: "",
+        expectedAutoReplacements: [],
+        expectedOfferedReplacements: ["dog's"]
+    ),
+    ApostropheEvalSample(
+        name: "pause-plural-verb-compound-and-code-untouched",
+        document: "The dogs bark at the settings page and `apple's`.",
+        flavor: .github,
+        isTypingSample: false,
+        expectedTypingResult: "",
+        expectedAutoReplacements: [],
+        expectedOfferedReplacements: []
+    ),
+]
+
+var apostropheFailures: [String] = []
+for sample in apostropheSamples {
+    if sample.isTypingSample {
+        let working = NSMutableString()
+        for scalar in sample.document.unicodeScalars {
+            let chunk = String(scalar)
+            let boundary = working.length
+            working.append(chunk)
+            let current = working as String
+            let doc = MarkdownDocument.parse(current, flavor: sample.flavor)
+            let edits = PunctuateVoice.edits(
+                text: current,
+                boundary: boundary,
+                document: doc,
+                flavor: sample.flavor,
+                isActive: { !$0.isTypography }
+            )
+            for edit in edits.sorted(by: { $0.range.location > $1.range.location }) {
+                working.replaceCharacters(in: edit.range, with: edit.replacement)
+            }
+        }
+        let actual = working as String
+        if actual != sample.expectedTypingResult {
+            apostropheFailures.append("\(sample.name): expected \(sample.expectedTypingResult.debugDescription), got \(actual.debugDescription)")
+        }
+    } else {
+        let ns = sample.document as NSString
+        let edits = ApostrophePause.pauseEdits(
+            paragraph: sample.document,
+            paragraphRange: NSRange(location: 0, length: ns.length),
+            documentText: sample.document,
+            caret: ns.length,
+            flavor: sample.flavor,
+            mode: .copyedit,
+            isActive: { !$0.isTypography }
+        )
+        let actualAuto = edits.filter { ($0.confidence ?? 0) >= GrammarVoice.autoConfidenceThreshold }.map(\.replacement)
+        let actualOffered = edits.filter { ($0.confidence ?? 0) < GrammarVoice.autoConfidenceThreshold }.map(\.replacement)
+        if actualAuto != sample.expectedAutoReplacements || actualOffered != sample.expectedOfferedReplacements {
+            apostropheFailures.append("\(sample.name): expected auto=\(sample.expectedAutoReplacements) offered=\(sample.expectedOfferedReplacements), got auto=\(actualAuto) offered=\(actualOffered)")
+        }
+    }
+}
+if !apostropheFailures.isEmpty {
+    fputs("APOSTROPHE EVAL SAMPLES FAILED:\n" + apostropheFailures.map { "  - \($0)" }.joined(separator: "\n") + "\n", stderr)
+    exit(1)
+}
+
+print("WRITING PARTNER EVAL PASSED — Net Score: \(ReportGenerator.pct(summary.netScore)), Precision: \(ReportGenerator.pct(summary.totalRuleScore.precision)), Recall: \(ReportGenerator.pct(summary.totalRuleScore.recall)), Protected Changes: \(summary.protectedChanges), Caret Edits: \(summary.caretWordEdits), Run-on Samples: \(runOnSamples.count)/\(runOnSamples.count), Apostrophe Samples: \(apostropheSamples.count)/\(apostropheSamples.count)")
 exit(0)
 
 

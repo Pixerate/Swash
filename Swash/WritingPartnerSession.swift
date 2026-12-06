@@ -1993,33 +1993,74 @@ final class WritingPartnerSession {
     ) {
         let mode = effectiveMode
         guard mode != .off, !isPaused, !hasActiveIntroduction else { return }
-        guard WritingPartnerDefaults.suggestions(defaults) else { return }
         let flavor = host.partnerFlavor
         let stats = WritingPartnerStats.load(defaults, voice: WritingPartnerVoice(flavor: flavor))
         let isActive: (PunctuationRule) -> Bool = { [defaults = self.defaults] rule in
-            WritingPartnerDefaults.isRuleEnabled(rule, defaults) && stats.isActive(rule)
+            if voiceSettings?.disabledRules.contains(rule) == true { return false }
+            return WritingPartnerDefaults.isRuleEnabled(rule, defaults) && stats.isActive(rule)
         }
-        let edits = ProperCapitals.pauseEdits(
+        let caret = host.partnerRawSelection.location
+        let suggestionsEnabled = WritingPartnerDefaults.suggestions(defaults)
+
+        var properEdits: [PartnerEdit] = []
+        if suggestionsEnabled {
+            properEdits = ProperCapitals.pauseEdits(
+                paragraph: paragraph,
+                paragraphRange: paragraphRange,
+                documentText: host.partnerRawText,
+                caret: caret,
+                flavor: flavor,
+                mode: mode,
+                voiceSettings: voiceSettings,
+                memory: sessionMemory,
+                isActive: isActive,
+                nameTagger: properCapitalsNameTaggerForTesting ?? ProperCapitals.defaultNameTagger
+            ).filter { edit in
+                occupiedRanges.allSatisfy { NSIntersectionRange($0, edit.range).length == 0 }
+            }
+            if !properEdits.isEmpty {
+                addMarks(properEdits, in: host)
+            }
+        }
+
+        let apostropheTaken = occupiedRanges + properEdits.map(\.range)
+        let apostropheEdits = ApostrophePause.pauseEdits(
             paragraph: paragraph,
             paragraphRange: paragraphRange,
             documentText: host.partnerRawText,
-            caret: host.partnerRawSelection.location,
+            caret: caret,
             flavor: flavor,
             mode: mode,
             voiceSettings: voiceSettings,
             memory: sessionMemory,
-            isActive: isActive,
-            nameTagger: properCapitalsNameTaggerForTesting ?? ProperCapitals.defaultNameTagger
+            isActive: isActive
         ).filter { edit in
-            occupiedRanges.allSatisfy { NSIntersectionRange($0, edit.range).length == 0 }
+            apostropheTaken.allSatisfy { NSIntersectionRange($0, edit.range).length == 0 }
         }
-        if !edits.isEmpty {
-            addMarks(edits, in: host)
+        let autoApostrophes = apostropheEdits.filter { ($0.confidence ?? 0) >= GrammarVoice.autoConfidenceThreshold }
+        let suggestedApostrophes = suggestionsEnabled
+            ? apostropheEdits.filter { ($0.confidence ?? 0) < GrammarVoice.autoConfidenceThreshold }
+            : []
+        if !autoApostrophes.isEmpty {
+            if !marks.isEmpty {
+                marks.removeAll { mark in autoApostrophes.contains { NSIntersectionRange($0.range, mark.range).length > 0 } }
+                refreshMarks(in: host)
+            }
+            if var inFlight = fixInFlight, !inFlight.isCancelled {
+                inFlight.remaining.append(contentsOf: autoApostrophes)
+                fixInFlight = inFlight
+            } else {
+                play(Fix(remaining: autoApostrophes, boundaries: [], isRetry: false), in: host)
+            }
         }
+        if !suggestedApostrophes.isEmpty {
+            addMarks(suggestedApostrophes, in: host)
+        }
+
         // What the as-you-type voice missed or couldn't be sure of, and words the spell checker
         // doesn't know: with no pause provider this is the only paragraph-wide check
         reviewParagraph(paragraphRange, in: host, voiceSettings: voiceSettings,
-                        excluding: occupiedRanges + edits.map(\.range))
+                        excluding: apostropheTaken + apostropheEdits.map(\.range))
     }
 
     // MARK: Review (text typed while the partner was off, and typos it couldn't fix)

@@ -440,14 +440,14 @@ struct ContentView: View {
         actions.onSelectFlavor = { requestFlavorChange(to: $0) }
         actions.onToggleDistractionFree = { toggleDistractionFree() }
         actions.onExport = { exportAction($0) }
-        let primary = withSelectionTracking
+        let withCommands = withSelectionTracking
             .focusedSceneValue(\.formatCommandHandler, isEditable ? actions.formatCommand : nil)
             .modifier(exportAndWritingCommands)
             .modifier(WritingPartnerModeIntroductionModifier())
             .focusedSceneValue(\.documentCommandHandler, actions.documentCommand)
             .focusedSceneValue(\.insertImageAction, isEditable ? InsertImageAction { handleDocumentCommand(.insertImage) } : nil)
             .focusedSceneValue(\.documentFileURL, effectiveBaseURL)
-        return primary
+        return withCommands
             .focusedSceneValue(\.outlineVisibility, hostedOutline == nil ? $showOutline.animation() : nil)
             .focusedSceneValue(\.pixieVisibility, Self.pixieInspector == nil ? nil : $showPixie)
             .focusedSceneValue(\.viewModeSelection, ViewModeSelection(current: viewMode, select: actions.selectViewMode))

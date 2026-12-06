@@ -1,5 +1,23 @@
 # swash
 
+## 1.67.0
+
+### Minor Changes
+
+- 4dd0394: Add typing-tier `it's` → `its` (before `own`, or after a verb or preposition and before a noun) and pause-tier stray plural apostrophes and missing possessives to the writing partner's Apostrophes rule (#265). Idioms like `it's lunch`, `is` contractions like `mom's at the store`, standalone possessives, compounds like `parts list` and quoted text are left alone, and lowercase stray plurals are only suggested.
+
+## 1.66.3
+
+### Patch Changes
+
+- d548f04: Bump `Pixerate/editor` to `0.121.1` and remove the local `PunctuateVoice.terminalPunctuation` override in favor of upstream `TextMechanics.terminalPunctuation` (SWA-116).
+
+## 1.66.2
+
+### Patch Changes
+
+- b7451f1: Focus Mode's unit (Paragraph or Sentence) is only offered while Focus Mode is on, and is labelled "Focus On": in the iPhone and iPad Writing menu and distraction-free control (as a Focus On submenu showing the current unit), in the Mac View menu, and under Start with Focus Mode in Settings on both.
+
 ## 1.66.1
 
 ### Patch Changes
