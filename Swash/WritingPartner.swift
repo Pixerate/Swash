@@ -2508,8 +2508,37 @@ nonisolated extension PunctuateVoice {
         "hers", "ours", "theirs", "part", "kind", "sort", "way", "day", "week", "month", "year",
     ]
 
-    /// Fixes `it's` / `it’s` → `its` before a noun (`the dog wagged it's tail` → `its tail`) or
-    /// `own` (`in it's own way` → `its own way`), using `NLTagger` on the `its` candidate line.
+    /// Verbs that take a clause rather than an object: `I think it's lunch`, `she said it's
+    /// money that matters`. After these `it's` starts a clause, so it stays.
+    private static let clauseTakingVerbsBeforeIts: Set<String> = [
+        "think", "thinks", "thought", "know", "knows", "knew", "guess", "guessed", "say", "says",
+        "said", "believe", "believes", "believed", "hope", "hopes", "hoped", "suppose", "supposed",
+        "feel", "feels", "felt", "figure", "figured", "bet", "mean", "means", "meant", "reckon",
+        "realize", "realized", "realise", "realised", "notice", "noticed", "see", "sees", "saw",
+        "hear", "hears", "heard", "find", "finds", "found", "swear", "wish", "imagine", "assume",
+        "assumed", "insist", "insisted", "claim", "claimed", "admit", "admitted", "agree", "agreed",
+        "promise", "promised", "worry", "worried", "doubt", "forget", "forgot", "remember",
+        "remembered", "understand", "understood", "explain", "explained", "argue", "argued",
+        "suggest", "suggested", "confirm", "confirmed", "decide", "decided", "learn", "learned",
+        "discover", "discovered", "warn", "warned", "show", "showed", "seem", "seems", "seemed",
+        "is", "was", "are", "were", "be", "been", "am", "do", "does", "did", "will", "would",
+        "can", "could", "should", "might", "must", "shall", "may", "tell", "told", "ask", "asked",
+        "wonder", "wondered", "expect", "expected", "pretend", "pretended", "act", "acts", "acted",
+    ]
+
+    /// Words NLTagger may call prepositions that also join clauses: `acts like it's nothing`,
+    /// `wait until it's dinner time`.
+    private static let subordinatorsBeforeIts: Set<String> = [
+        "like", "as", "than", "until", "till", "since", "before", "after", "because", "cause",
+        "if", "though", "although", "unless", "whether", "that", "once", "while", "whereas",
+        "so", "but", "for", "when", "where", "now", "except", "and", "or",
+    ]
+
+    /// Fixes `it's` / `it’s` → `its` only where a possessive is required: before `own`
+    /// (`in it's own way`), or directly after a transitive verb or a preposition and before a
+    /// noun (`the dog wagged it's tail`, `on it's side`). The tags come from the line as written,
+    /// so a cleft or idiom (`it's lunch`, `it's game over`) is never changed: `it's` that starts a
+    /// sentence or clause, or follows a clause-taking verb (`I think it's bedtime`), stays.
     private static func itsFromContraction(
         ns: NSString,
         boundary: Int,
@@ -2528,6 +2557,15 @@ nonisolated extension PunctuateVoice {
             return PunctuationEdit(range: wordA.range, replacement: fixed, rules: [.contraction])
         }
 
+        // A word directly before `it's` (only a space between) is required: at the start of a
+        // line, or after punctuation, `it's` begins a clause.
+        guard let wordBefore = previousWordBefore(wordA.range.location, in: ns),
+              !wordBefore.text.contains("'"), !wordBefore.text.contains("’"),
+              !clauseTakingVerbsBeforeIts.contains(wordBefore.lower),
+              !subordinatorsBeforeIts.contains(wordBefore.lower) else {
+            return nil
+        }
+
         let isAllCaps = wordA.text == "IT'S" || wordA.text == "IT’S"
         if !isAllCaps, let first = wordB.text.unicodeScalars.first, CharacterSet.uppercaseLetters.contains(first) {
             return nil
@@ -2539,17 +2577,13 @@ nonisolated extension PunctuateVoice {
             return nil
         }
 
-        let lineStart = lineStartLocation(before: wordA.range.location, in: ns)
-        let candidate = candidateLine(
-            ns: ns,
-            lineStart: lineStart,
-            lineEnd: NSMaxRange(wordB.range),
-            replacing: wordA.range,
-            with: fixed
-        )
-        let tags = tagger(candidate.line)
+        let lineStart = lineStartLocation(before: wordBefore.range.location, in: ns)
+        let line = ns.substring(with: NSRange(location: lineStart, length: NSMaxRange(wordB.range) - lineStart))
+        let tags = tagger(line)
         guard !tags.isEmpty else { return nil }
-        guard tagAtOffset(wordB.range.location - lineStart + candidate.delta, in: tags) == .noun else {
+        let beforeTag = tagAtOffset(wordBefore.range.location - lineStart, in: tags)
+        guard beforeTag == .verb || beforeTag == .preposition,
+              tagAtOffset(wordB.range.location - lineStart, in: tags) == .noun else {
             return nil
         }
         return PunctuationEdit(range: wordA.range, replacement: fixed, rules: [.contraction])

@@ -1609,11 +1609,29 @@ let apostropheSamples: [ApostropheEvalSample] = [
     ),
     ApostropheEvalSample(
         name: "pause-stray-plural-apostrophes",
-        document: "We have apple's for sale from the 1990's and old CD's.",
+        document: "We have apple's for sale from the 1990's and three CD's.",
         flavor: .github,
         isTypingSample: false,
         expectedTypingResult: "",
-        expectedAutoReplacements: ["apples", "1990s", "CDs"],
+        expectedAutoReplacements: ["1990s", "CDs"],
+        expectedOfferedReplacements: ["apples"]
+    ),
+    ApostropheEvalSample(
+        name: "pause-is-contractions-and-standalone-possessives-kept",
+        document: "We had dinner at grandma's. The CEO's on vacation and mom's at the store with 30's to spare.",
+        flavor: .github,
+        isTypingSample: false,
+        expectedTypingResult: "",
+        expectedAutoReplacements: [],
+        expectedOfferedReplacements: []
+    ),
+    ApostropheEvalSample(
+        name: "typing-its-idiom-unchanged",
+        document: "I think it's lunch ",
+        flavor: .github,
+        isTypingSample: true,
+        expectedTypingResult: "I think it's lunch ",
+        expectedAutoReplacements: [],
         expectedOfferedReplacements: []
     ),
     ApostropheEvalSample(
