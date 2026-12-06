@@ -370,6 +370,8 @@ struct InlineFindToolbarField: View {
     }
 }
 
+// The preview model only exists in Debug builds
+#if DEBUG
 #Preview("Inline Find - Matches", traits: .sizeThatFitsLayout) {
     @Previewable @State var model = InlineFindModel.preview(text: "The cat sat on the mat with another cat.", query: "cat")
     InlineFindToolbarField(model: model, canReplace: true)
@@ -381,6 +383,7 @@ struct InlineFindToolbarField: View {
     InlineFindToolbarField(model: model, canReplace: false)
         .padding()
 }
+#endif
 
 #Preview("Inline Find - Button") {
     @Previewable @State var model = InlineFindModel()
