@@ -212,6 +212,8 @@ final class InlineFindModel {
 }
 
 /// The toolbar's Find: a button, which turns into a search field while a search runs (#394).
+// TextField(selection:) needs macOS 15; the app targets 15.7, the headless test scripts 14
+@available(macOS 15.0, iOS 18.0, *)
 struct InlineFindToolbarField: View {
     @Bindable var model: InlineFindModel
     /// Whether Replace is offered (the document can be written).
@@ -370,7 +372,7 @@ struct InlineFindToolbarField: View {
     }
 }
 
-// The preview model only exists in Debug builds
+// Debug only: the preview model only exists in Debug builds, and the test scripts build for macOS 14
 #if DEBUG
 #Preview("Inline Find - Matches", traits: .sizeThatFitsLayout) {
     @Previewable @State var model = InlineFindModel.preview(text: "The cat sat on the mat with another cat.", query: "cat")
@@ -383,7 +385,6 @@ struct InlineFindToolbarField: View {
     InlineFindToolbarField(model: model, canReplace: false)
         .padding()
 }
-#endif
 
 #Preview("Inline Find - Button") {
     @Previewable @State var model = InlineFindModel()
@@ -396,3 +397,4 @@ struct InlineFindToolbarField: View {
             }
     }
 }
+#endif
