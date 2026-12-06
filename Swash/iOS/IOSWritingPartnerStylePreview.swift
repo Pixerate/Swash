@@ -2,7 +2,7 @@
 //  IOSWritingPartnerStylePreview.swift
 //  Swash
 //
-//  Settings › Writing Partner › Partner style on iPhone and iPad (#229): the same Flair text
+//  Settings › Writing › Partner style on iPhone and iPad (#229): the same Flair text
 //  treatments and level-aware sample as the Mac's (WritingPartnerStyleSettings.swift), drawn in a
 //  UIView. Off shows the sentence as typed; Copyedit fixes a misspelt word; Ghostwrite rewrites
 //  rough notes as prose.
@@ -13,9 +13,12 @@ import FlairEffects
 import SwiftUI
 import UIKit
 
-/// The "Partner style" picker and its preview of `level`.
+/// The "Partner style" picker and its preview of `level`. `header` and `note` let Settings make it
+/// the Writing Partner section itself while the partner is off and its other preferences are hidden.
 struct IOSWritingPartnerStyleSection: View {
     var level: WritingPartnerMode
+    var header: String?
+    var note: String?
     @AppStorage(WritingPartnerDefaults.style) private var style = WritingPartnerDefaults.defaultStyle
 
     /// Every treatment, the partner's default first.
@@ -37,8 +40,17 @@ struct IOSWritingPartnerStyleSection: View {
                 .listRowInsets(EdgeInsets())
                 .accessibilityElement()
                 .accessibilityLabel(WritingPartnerPreviewScript.script(for: level).accessibilityLabel)
+        } header: {
+            if let header {
+                Text(header)
+            }
         } footer: {
-            Text(FlairTextTreatments.treatment(id: style)?.description ?? "")
+            VStack(alignment: .leading, spacing: 6) {
+                if let note {
+                    Text(note)
+                }
+                Text(FlairTextTreatments.treatment(id: style)?.description ?? "")
+            }
         }
     }
 }

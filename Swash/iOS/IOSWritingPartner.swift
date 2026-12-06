@@ -253,7 +253,7 @@ final class IOSWritingPartnerHost: WritingPartnerHost {
 /// it never takes touches except on its notes.
 ///
 /// The partner's cursor, its selection, the word it types and what it changed are the chosen Flair
-/// text treatment (Settings › Writing Partner › Partner style), staged as on the Mac
+/// text treatment (Settings › Writing › Partner style), staged as on the Mac
 /// (`WritingPartnerOverlay`): `checking`, `caret`, `selecting`, `typing`, `landed`. The treatment's
 /// layers above the text are this view's; the ones behind it go in the text view's own layer, under
 /// the view that draws the glyphs, so a ribbon can pass under the letters. With Reduce Motion on,
@@ -886,7 +886,7 @@ struct PartnerSuggestionCard: View {
 }
 
 #Preview("Undo reminder", traits: .sizeThatFitsLayout) {
-    PartnerUndoReminderCard(text: "Pause for this document in the Writing menu, or turn the partner off in Settings › Writing Partner.",
+    PartnerUndoReminderCard(text: "Pause for this document in the Writing menu, or turn the partner off from the Writing menu.",
                             onPause: {}, onDismiss: {})
         .padding()
         .frame(width: 420)

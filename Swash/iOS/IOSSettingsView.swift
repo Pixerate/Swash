@@ -2,8 +2,11 @@
 //  IOSSettingsView.swift
 //  Swash
 //
-//  Settings sheet for iPhone and iPad. Updates come from the App Store and file associations
-//  from the document types, so only the Mac's general settings apply here.
+//  Settings sheet for iPhone and iPad, grouped like the Mac's tabs (#384): General, Appearance,
+//  Writing (the writing aids and the partner's preferences), Account and About. Updates come from
+//  the App Store, file associations from the document types, and images aren't copied into a
+//  folder on iOS, so only the Mac settings that do something here are shown. The writing partner's
+//  mode is chosen from the Writing menu in the toolbar (#379), not here.
 //
 
 #if os(iOS)
@@ -13,7 +16,6 @@ import PixerateStore
 
 struct IOSSettingsView: View {
     @AppStorage("markdownFlavor") private var markdownFlavor: MarkdownFlavor = .github
-    @AppStorage(WritingPartnerDefaults.mode) private var writingPartnerMode: WritingPartnerMode = .copyedit
     @Environment(\.dismiss) private var dismiss
     var access: PixerateAccess = .shared
 
@@ -27,27 +29,25 @@ struct IOSSettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("General") {
-                    Picker("Markdown Scheme", selection: $markdownFlavor) {
+                Section {
+                    Picker("Markdown Flavor", selection: $markdownFlavor) {
                         ForEach(MarkdownFlavor.allCases) { flavor in
-                            Text(flavor.rawValue).tag(flavor)
+                            Text(flavor.displayName).tag(flavor)
                         }
                     }
+                } header: {
+                    Text("General")
+                } footer: {
+                    Text("Controls which Markdown syntax extensions are recognised when editing and previewing documents.")
                 }
-                Section {
-                    NavigationLink {
-                        IOSWritingPartnerSettings(access: access)
-                    } label: {
-                        LabeledContent("Writing Partner",
-                                       value: writingPartnerMode.effective(isSubscribed: access.isSubscribed, canCopyedit: WritingBandleaderFactory.isCopyeditAvailable()).title)
-                    }
-                }
-                IOSTypographySettingsSections()
+                IOSAppearanceSettingsSections()
+                IOSWritingAidsSettingsSection()
+                IOSWritingPartnerSettingsSections(access: access)
                 PixerateAccountSections(access: access)
                 if StickerCatalog.isAvailable {
                     StickerSetsSection()
                 }
-                Section {
+                Section("About") {
                     LabeledContent("Version", value: versionString)
                 }
             }

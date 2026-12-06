@@ -18,7 +18,7 @@ import UniformTypeIdentifiers
 
 // MARK: - Typography and Writing Options
 
-/// Settings › Typography and Writing, read from the same defaults as the Mac. The editor and preview
+/// Settings › Appearance and Writing, read from the same defaults as the Mac. The editor and preview
 /// sizes are multiplied by the Dynamic Type scale of the body style, so the default settings at the
 /// default Dynamic Type size reproduce the original look exactly.
 struct IOSTypographySettings: DynamicProperty {
@@ -61,23 +61,16 @@ struct IOSTypographySettings: DynamicProperty {
     }
 }
 
-/// The Typography, Writing and Colours sections of the iOS Settings sheet.
-struct IOSTypographySettingsSections: View {
+/// Settings › Appearance on iPhone and iPad, as on the Mac: typography, the theme with a sample,
+/// and Restore Defaults for both.
+struct IOSAppearanceSettingsSections: View {
     @AppStorage(EditorTypography.Keys.font) private var font: TypographyFont = .system
     @AppStorage(EditorTypography.Keys.textSize) private var textSize: Double = Double(EditorTypography.defaultTextSize)
     @AppStorage(EditorTypography.Keys.lineWidth) private var lineWidth: TypographyLineWidth = .full
     @AppStorage(EditorTypography.Keys.theme) private var theme: EditorTheme = .system
-    @AppStorage(WritingDefaults.focusMode) private var focusMode = false
-    @AppStorage(WritingDefaults.focusUnit) private var focusUnit: FocusUnit = .paragraph
-    @AppStorage(WritingDefaults.typewriterScrolling) private var typewriterScrolling = false
-    @AppStorage(AppSettings.showEmptyLineInsertAffordance) private var showEmptyLineInsertAffordance = true
 
     private var typography: EditorTypography {
         EditorTypography(font: font, textSize: EditorTypography.clampedSize(textSize), lineWidth: lineWidth, theme: theme)
-    }
-
-    private var isDefault: Bool {
-        typography == EditorTypography() && !focusMode && focusUnit == .paragraph && !typewriterScrolling && showEmptyLineInsertAffordance
     }
 
     /// Text size relative to the default, as the reader sees it ("100%").
@@ -104,11 +97,62 @@ struct IOSTypographySettingsSections: View {
                 }
             }
         } header: {
-            Text("Typography")
+            Text("Appearance")
         } footer: {
             Text("Applies to Formatted, Source and the preview, on top of the text size in Settings › Display & Brightness. The readable column only shows where the window is wider than it.")
         }
 
+        Section {
+            Picker("Theme", selection: $theme) {
+                ForEach(EditorTheme.allCases) { theme in
+                    Label {
+                        Text(theme.title)
+                    } icon: {
+                        Image(systemName: "circle.fill")
+                            .foregroundStyle(theme.accent.map { Color(uiColor: $0) } ?? Color.accentColor)
+                    }
+                    .tag(theme)
+                }
+            }
+            .pickerStyle(.navigationLink)
+            sample
+            // Only while there's something to restore
+            if typography != EditorTypography() {
+                Button("Restore Defaults") {
+                    font = .system
+                    textSize = Double(EditorTypography.defaultTextSize)
+                    lineWidth = .full
+                    theme = .system
+                }
+            }
+        } footer: {
+            Text("Themes colour code, links, quotes and tasks, and follow Light and Dark Mode.")
+        }
+    }
+
+    private var sample: some View {
+        let accent = typography.previewAccent
+        let swash = Text("Swash").bold()
+        let code = Text("code").monospaced().foregroundStyle(accent)
+        let links = Text("links").foregroundStyle(accent).underline()
+        return Text("\(swash) writes \(code) and \(links)")
+            .font(typography.previewFont())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 6)
+            .listRowBackground(typography.theme.background.map { Color(uiColor: $0) })
+            .accessibilityLabel("Sample text")
+    }
+}
+
+/// Settings › Writing's first section on iPhone and iPad: what a document starts writing with, as
+/// in the Mac's Writing Aids. The writing partner's preferences follow it.
+struct IOSWritingAidsSettingsSection: View {
+    @AppStorage(WritingDefaults.focusMode) private var focusMode = false
+    @AppStorage(WritingDefaults.focusUnit) private var focusUnit: FocusUnit = .paragraph
+    @AppStorage(WritingDefaults.typewriterScrolling) private var typewriterScrolling = false
+    @AppStorage(AppSettings.showEmptyLineInsertAffordance) private var showEmptyLineInsertAffordance = true
+
+    var body: some View {
         Section {
             Toggle("Start with Focus Mode", isOn: $focusMode.animation())
             // Only a choice while Focus Mode is on (#381)
@@ -126,53 +170,6 @@ struct IOSTypographySettingsSections: View {
         } footer: {
             Text("What a document starts writing with. Focus Mode dims everything outside the current paragraph or sentence, and Typewriter Scrolling keeps the line you’re typing centred on the screen. Turning either on or off in the Writing menu changes that document, and the next one starts the same way. The Empty-Line Insert Button reveals an add button after a pause on an empty line.")
         }
-
-        Section {
-            Picker("Theme", selection: $theme) {
-                ForEach(EditorTheme.allCases) { theme in
-                    Label {
-                        Text(theme.title)
-                    } icon: {
-                        Image(systemName: "circle.fill")
-                            .foregroundStyle(theme.accent.map { Color(uiColor: $0) } ?? Color.accentColor)
-                    }
-                    .tag(theme)
-                }
-            }
-            .pickerStyle(.navigationLink)
-            sample
-        } header: {
-            Text("Colours")
-        } footer: {
-            Text("Themes colour code, links, quotes and tasks, and follow Light and Dark Mode.")
-        }
-
-        Section {
-            Button("Restore Defaults") {
-                font = .system
-                textSize = Double(EditorTypography.defaultTextSize)
-                lineWidth = .full
-                theme = .system
-                focusMode = false
-                focusUnit = .paragraph
-                typewriterScrolling = false
-                showEmptyLineInsertAffordance = true
-            }
-            .disabled(isDefault)
-        }
-    }
-
-    private var sample: some View {
-        let accent = typography.previewAccent
-        let swash = Text("Swash").bold()
-        let code = Text("code").monospaced().foregroundStyle(accent)
-        let links = Text("links").foregroundStyle(accent).underline()
-        return Text("\(swash) writes \(code) and \(links)")
-            .font(typography.previewFont())
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 6)
-            .listRowBackground(typography.theme.background.map { Color(uiColor: $0) })
-            .accessibilityLabel("Sample text")
     }
 }
 
@@ -1792,9 +1789,15 @@ extension View {
 
 // MARK: - Previews
 
-#Preview("iOS Typography Settings") {
+#Preview("iOS Appearance Settings") {
     Form {
-        IOSTypographySettingsSections()
+        IOSAppearanceSettingsSections()
+    }
+}
+
+#Preview("iOS Writing Aids Settings") {
+    Form {
+        IOSWritingAidsSettingsSection()
     }
 }
 
