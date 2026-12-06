@@ -2925,29 +2925,34 @@ do {
     expect("Sure I can help ", "Sure, I can help ")
 
     // Conjunctive adverbs and multi-word opening phrases
-    expect("However we need more time ", "However, we need more time ")
+    expect("However the plan failed ", "However, the plan failed ")
     expect("Meanwhile the build finished ", "Meanwhile, the build finished ")
     expect("Therefore we should ship ", "Therefore, we should ship ")
     expect("Of course it works ", "Of course, it works ")
     expect("In fact it's faster ", "In fact, it's faster ")
     expect("For example we could cache it ", "For example, we could cache it ")
 
-    // Direct address
-    expect("Thanks John ", "Thanks, John ")
+    // Direct address: decided once the word after the name is typed
+    expect("Thanks John for the review ", "Thanks, John for the review ")
     expect("Sam please wait ", "Sam, please wait ")
 
-    // House-style greeting commas (separate learned rule)
-    expect("Hi Sam ", "Hi, Sam ")
-    expect("Hello Alice ", "Hello, Alice ")
+    // House-style greeting commas (separate learned rule), also decided at the word after the name
+    expect("Hi Sam how are you ", "Hi, Sam how are you ")
+    expect("Hello Alice and welcome ", "Hello, Alice and welcome ")
 
     // Protected contexts and Slack profile stay untouched
     expect("See `Yes I know` ", "See `Yes I know` ")
     expect("Yes that's right ", "Yes that's right ", flavor: .slack)
-    expect("Hi Sam ", "Hi Sam ", flavor: .slack)
+    expect("Hi Sam how are you ", "Hi Sam how are you ", flavor: .slack)
 
     // False-positive guards
     expect("However hard we try ", "However hard we try ")
     expect("Oh my god ", "Oh my god ")
+    expect("However we do it ", "However we do it ")
+    expect("However you look at it ", "However you look at it ")
+    expect("Sam thanks you ", "Sam thanks you ")
+    expect("Hey Jude is a song ", "Hey Jude is a song ")
+    expect("Hello World is a program ", "Hello World is a program ")
 
     // Rule metadata and schema keys
     check(PunctuationRule.openingComma.title == "Commas after opening words and names",
@@ -2967,7 +2972,7 @@ do {
     check(stats.isActive(.openingComma), "Undoing greetingComma keeps openingComma active")
 
     let isActive: (PunctuationRule) -> Bool = { stats.isActive($0) }
-    let greetingText = "Hi Sam "
+    let greetingText = "Hi Sam how "
     let greetingEdits = PunctuateVoice.edits(
         text: greetingText,
         boundary: (greetingText as NSString).length - 1,
@@ -2977,7 +2982,7 @@ do {
     )
     check(greetingEdits.isEmpty, "Learned greetingComma off stops Hi Sam -> Hi, Sam: \(greetingEdits)")
 
-    let openingText = "However we "
+    let openingText = "However the "
     let openingEdits = PunctuateVoice.edits(
         text: openingText,
         boundary: (openingText as NSString).length - 1,
@@ -2988,7 +2993,7 @@ do {
     check(openingEdits.contains { $0.replacement == "," && $0.rules == [.openingComma] },
           "openingComma still fires when greetingComma is disabled: \(openingEdits)")
 
-    let vocativeText = "Thanks John "
+    let vocativeText = "Thanks John for "
     let vocativeEdits = PunctuateVoice.edits(
         text: vocativeText,
         boundary: (vocativeText as NSString).length - 1,
