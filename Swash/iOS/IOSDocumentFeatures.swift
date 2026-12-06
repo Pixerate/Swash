@@ -1612,11 +1612,8 @@ struct IOSOutlineSidebar: View {
                         }
                         .pickerStyle(.inline)
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "textformat")
-                            Text(flavor.wrappedValue.rawValue)
-                        }
-                        .font(.subheadline)
+                        Text(flavor.wrappedValue.rawValue)
+                            .font(.subheadline)
                     }
                     .accessibilityLabel("Markdown Flavor")
                     .accessibilityValue(flavor.wrappedValue.rawValue)
