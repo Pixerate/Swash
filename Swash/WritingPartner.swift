@@ -539,6 +539,11 @@ nonisolated enum PunctuationRule: String, CaseIterable, Codable, Sendable {
     case properCapitals
     /// A comma before `but` when it joins two clauses: "It works, but it's slow".
     case clauseComma
+    /// A comma after a sentence-opening interjection, conjunctive adverb, or direct address:
+    /// "Yes, that's right", "However, we…", "Thanks, John".
+    case openingComma
+    /// A comma after a greeting before a name: "Hi, Sam".
+    case greetingComma
     /// Run-on sentences and comma splices fixed on a pause (#261).
     case runOnSentences
     /// Accidental doubled words (`the the` → `the`), keeping deliberate ones (`had had`, `that that`).
@@ -609,6 +614,8 @@ nonisolated enum PunctuationRule: String, CaseIterable, Codable, Sendable {
         case .capitals: return "Capitals in OK"
         case .properCapitals: return "Capitals in names, days and months"
         case .clauseComma: return "Commas before “but”"
+        case .openingComma: return "Commas after opening words and names"
+        case .greetingComma: return "Commas in greetings"
         case .runOnSentences: return "Run-on sentences"
         case .doubledWords: return "Doubled words"
         case .aAndAn: return "A and an"
@@ -735,6 +742,8 @@ nonisolated struct WritingPartnerStats: Codable, Equatable, Sendable {
         case .capitals: return "capitals"
         case .properCapitals: return "proper-capitals"
         case .clauseComma: return "clause-comma"
+        case .openingComma: return "opening-comma"
+        case .greetingComma: return "greeting-comma"
         case .runOnSentences: return "run-on-sentences"
         case .doubledWords: return "doubled-words"
         case .aAndAn: return "a-and-an"
@@ -864,8 +873,7 @@ nonisolated struct PunctuateVoice: WritingPartner, Sendable {
                 profile: flavor == .slack ? .chat : .prose,
                 enabled: { check in
                     switch check {
-                    case .openingComma, .greetingComma,
-                         .clauseCommaAnd, .clauseCommaOr, .clauseCommaSo, .clauseCommaYet, .clauseCommaFor:
+                    case .clauseCommaAnd, .clauseCommaOr, .clauseCommaSo, .clauseCommaYet, .clauseCommaFor:
                         return false
                     default:
                         return isActive(PunctuationRule(check))
@@ -1004,9 +1012,10 @@ nonisolated extension PunctuationRule {
         case .sentenceCase: self = .sentenceCase
         case .terminalPunctuation: self = .terminalPunctuation
         case .capitals: self = .capitals
-        case .clauseComma, .openingComma, .greetingComma,
-             .clauseCommaAnd, .clauseCommaOr, .clauseCommaSo, .clauseCommaYet, .clauseCommaFor:
+        case .clauseComma, .clauseCommaAnd, .clauseCommaOr, .clauseCommaSo, .clauseCommaYet, .clauseCommaFor:
             self = .clauseComma
+        case .openingComma: self = .openingComma
+        case .greetingComma: self = .greetingComma
         case .spelling: self = .spelling
         case .curlyQuotes: self = .curlyQuotes
         case .dashes: self = .dashes
