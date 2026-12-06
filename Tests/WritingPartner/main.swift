@@ -273,11 +273,9 @@ expect("Where it failed, have the tests passed since\n", "Where it failed, have 
 check(type("how does this work then\n", isActive: { $0 != .terminalPunctuation }).text == "How does this work then\n",
       "terminalPunctuation can be turned off")
 
-// iOS Simulator fallback: when NLTagger returns nil tags, closed-class + structural rules preserve accuracy
+// iOS Simulator fallback: when NLTagger returns no tags, closed-class + structural rules preserve accuracy
 do {
-    let nilTagger: ([PunctuateVoice.ClauseToken], String) -> [NLTag?] = { tokens, _ in
-        Array(repeating: nil, count: tokens.count)
-    }
+    let nilTagger: TextMechanicsTagger = { _ in [] }
     let declaratives = [
         "When I tested the build everything worked",
         "Where this shines is in long files",
@@ -288,8 +286,7 @@ do {
         "When ready, do the following steps",
     ]
     for clause in declaratives {
-        check(!PunctuateVoice.isQuestionClause(clause, taggerOverride: nilTagger),
-              "nil-tagger fallback keeps declarative: \(clause)")
+        expect(clause + "\n", clause + ".\n", tagger: nilTagger)
     }
     let questions = [
         "When does this happen",
@@ -299,8 +296,7 @@ do {
         "When you get there, do you call me",
     ]
     for clause in questions {
-        check(PunctuateVoice.isQuestionClause(clause, taggerOverride: nilTagger),
-              "nil-tagger fallback detects question: \(clause)")
+        expect(clause + "\n", clause + "?\n", tagger: nilTagger)
     }
 }
 
