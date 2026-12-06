@@ -449,7 +449,6 @@ struct IOSContentView: View {
                        writingOptions: typography.writingOptions(activity: activity.activity, aids: activity.aids,
                                                                  distractionFree: chrome.hidesInterface),
                        typography: typography.scaled,
-                       showEmptyLineInsertAffordance: typography.showEmptyLineInsertAffordance,
                        reuseKey: folderAccessManager.accessGrantedTrigger)
             .id(folderAccessManager.accessGrantedTrigger)
     }
