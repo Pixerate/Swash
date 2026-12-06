@@ -339,6 +339,8 @@ enum DocumentLinkText {
 enum TextFinderCommand {
     @discardableResult
     static func send(_ action: NSTextFinder.Action) -> Bool {
+        // The toolbar's search field, where the window has one (#394)
+        if let inline = InlineFindModel.hosted(in: NSApp.keyWindow), inline.perform(action) { return true }
         let sender = NSMenuItem()
         sender.tag = action.rawValue
         return NSApp.sendAction(#selector(NSResponder.performTextFinderAction(_:)), to: nil, from: sender)
