@@ -497,7 +497,7 @@ struct ContentView: View {
             editor.onPartnerMarksChange = { partnerMarkCount = $0 }
             editor.onPartnerMenuStateChange = { partnerMenuState = $0 }
             editor.onFindHintChange = { hint in
-                withAnimation(.easeInOut(duration: 0.2)) { findHint = hint }
+                withAnimation(SwashMotion.chrome()) { findHint = hint }
             }
             // An untitled document created for a quick note or an import starts with its text
             claimSeededTextIfNeeded()
@@ -620,9 +620,9 @@ struct ContentView: View {
                 // Matches the find bar can't show in Formatted (#271)
                 if let findHint, viewMode == .preview {
                     EditorFindHintView(hint: findHint, onShowInSource: { showInSource(findHint) },
-                                       onDismiss: { self.findHint = nil })
+                                       onDismiss: { withChromeAnimation { self.findHint = nil } })
                         .padding(.bottom, 12)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(SwashMotion.edgeTransition(.bottom))
                 }
             }
             
