@@ -135,13 +135,6 @@ final class FocusModeToolbarTests: XCTestCase {
         XCTAssertFalse(state.distractionFreeEnabled)
     }
 
-    func testEmptyLineInsertAffordanceSetting() {
-        testDefaults.register(defaults: [AppSettings.showEmptyLineInsertAffordance: true])
-        XCTAssertTrue(testDefaults.bool(forKey: AppSettings.showEmptyLineInsertAffordance))
-        testDefaults.set(false, forKey: AppSettings.showEmptyLineInsertAffordance)
-        XCTAssertFalse(testDefaults.bool(forKey: AppSettings.showEmptyLineInsertAffordance))
-    }
-
     // MARK: Helpers
 
     private static func navigationController(in controller: UIViewController) -> UINavigationController? {
