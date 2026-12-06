@@ -248,12 +248,15 @@ struct WritingModeCommands: Commands {
             Toggle("Focus Mode", isOn: aids.focusMode)
                 .keyboardShortcut("d", modifiers: [.command, .shift])
                 .disabled(!state.aidsEnabled)
-            Picker("Focus On", selection: aids.focusUnit) {
-                ForEach(FocusUnit.allCases) { unit in
-                    Text(unit.title).tag(unit)
+            // The unit only matters while Focus Mode is on (#381)
+            if aids.wrappedValue.focusMode {
+                Picker("Focus On", selection: aids.focusUnit) {
+                    ForEach(FocusUnit.allCases) { unit in
+                        Text(unit.title).tag(unit)
+                    }
                 }
+                .disabled(!state.aidsEnabled)
             }
-            .disabled(!state.aidsEnabled)
             Toggle("Typewriter Scrolling", isOn: aids.typewriter)
                 .keyboardShortcut("t", modifiers: [.command, .control])
                 .disabled(!state.aidsEnabled)
