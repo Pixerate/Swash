@@ -1,5 +1,12 @@
 # swash
 
+## 1.69.1
+
+### Patch Changes
+
+- fab0395: iPhone and iPad: the + on an empty line now sits just after the caret instead of covering it, and it's always available (the setting that turned it off, and the Swash page in the Settings app, are gone). Distraction-free writing still hides it.
+- 2118fb6: iPad and the open iPhone Duo: the sidebar footer shows the Markdown flavour's name without the "Aa" icon before it.
+
 ## 1.69.0
 
 ### Minor Changes
