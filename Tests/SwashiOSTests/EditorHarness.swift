@@ -123,8 +123,7 @@ final class EditorHarness {
     }
 
     /// Updates the hosted editor's writing options and formatting-bar visibility.
-    func setWritingOptions(_ options: WritingOptions, formattingEnabled: Bool = true, baseURL: URL? = nil,
-                           showEmptyLineInsertAffordance: Bool = true) {
+    func setWritingOptions(_ options: WritingOptions, formattingEnabled: Bool = true, baseURL: URL? = nil) {
         let box = self.box
         let binding = Binding(get: { box.text }, set: { box.text = $0 })
         host.rootView = StyledTextView(
@@ -133,8 +132,7 @@ final class EditorHarness {
             flavor: flavor,
             baseURL: baseURL,
             formattingEnabled: formattingEnabled,
-            writingOptions: options,
-            showEmptyLineInsertAffordance: showEmptyLineInsertAffordance
+            writingOptions: options
         )
         pump(0.05)
     }

@@ -26,7 +26,6 @@ struct IOSTypographySettings: DynamicProperty {
     @AppStorage(EditorTypography.Keys.textSize) private var textSize: Double = Double(EditorTypography.defaultTextSize)
     @AppStorage(EditorTypography.Keys.lineWidth) private var lineWidth: TypographyLineWidth = .full
     @AppStorage(EditorTypography.Keys.theme) private var theme: EditorTheme = .system
-    @AppStorage(AppSettings.showEmptyLineInsertAffordance) var showEmptyLineInsertAffordance = true
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// The saved settings, without Dynamic Type.
@@ -70,14 +69,13 @@ struct IOSTypographySettingsSections: View {
     @AppStorage(WritingDefaults.focusMode) private var focusMode = false
     @AppStorage(WritingDefaults.focusUnit) private var focusUnit: FocusUnit = .paragraph
     @AppStorage(WritingDefaults.typewriterScrolling) private var typewriterScrolling = false
-    @AppStorage(AppSettings.showEmptyLineInsertAffordance) private var showEmptyLineInsertAffordance = true
 
     private var typography: EditorTypography {
         EditorTypography(font: font, textSize: EditorTypography.clampedSize(textSize), lineWidth: lineWidth, theme: theme)
     }
 
     private var isDefault: Bool {
-        typography == EditorTypography() && !focusMode && focusUnit == .paragraph && !typewriterScrolling && showEmptyLineInsertAffordance
+        typography == EditorTypography() && !focusMode && focusUnit == .paragraph && !typewriterScrolling
     }
 
     /// Text size relative to the default, as the reader sees it ("100%").
@@ -120,11 +118,10 @@ struct IOSTypographySettingsSections: View {
                 }
             }
             Toggle("Start with Typewriter Scrolling", isOn: $typewriterScrolling)
-            Toggle("Empty-Line Insert Button", isOn: $showEmptyLineInsertAffordance)
         } header: {
             Text("Writing")
         } footer: {
-            Text("What a document starts writing with. Focus Mode dims everything outside the current paragraph or sentence, and Typewriter Scrolling keeps the line you’re typing centred on the screen. Turning either on or off in the Writing menu changes that document, and the next one starts the same way. The Empty-Line Insert Button reveals an add button after a pause on an empty line.")
+            Text("What a document starts writing with. Focus Mode dims everything outside the current paragraph or sentence, and Typewriter Scrolling keeps the line you’re typing centred on the screen. Turning either on or off in the Writing menu changes that document, and the next one starts the same way.")
         }
 
         Section {
@@ -156,7 +153,6 @@ struct IOSTypographySettingsSections: View {
                 focusMode = false
                 focusUnit = .paragraph
                 typewriterScrolling = false
-                showEmptyLineInsertAffordance = true
             }
             .disabled(isDefault)
         }

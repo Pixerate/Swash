@@ -1594,9 +1594,9 @@ final class StyledTextViewTests: XCTestCase {
         XCTAssertFalse(button.isHidden, "Affordance button should be visible")
         XCTAssertEqual(button.alpha, 1.0, accuracy: 0.05, "Affordance button alpha should be 1.0")
 
-        // Button should be centered at the caret
+        // The button sits just after the caret, on its line (#382)
         let caret = e.textView.caretRect(for: e.textView.selectedTextRange!.start)
-        XCTAssertEqual(button.center.x, caret.minX, accuracy: 2.0)
+        XCTAssertEqual(button.frame.minX, caret.maxX + 12, accuracy: 2.0)
         XCTAssertEqual(button.center.y, caret.midY, accuracy: 2.0)
     }
 
@@ -1895,19 +1895,34 @@ final class StyledTextViewTests: XCTestCase {
         XCTAssertEqual(imageEdit.selection.location, "![Image](".count)
     }
 
-    func testInsertAffordanceDoesNotShowWhenPreferenceDisabled() throws {
-        let e = try editor("")
-        e.setWritingOptions(WritingOptions(), showEmptyLineInsertAffordance: false)
+    /// The "+" sits after the caret, never over it (#382), and its 44-point hit area stays clear too.
+    func testInsertAffordanceStaysClearOfTheCaret() throws {
+        let e = try editor("Title\n\n")
         _ = e.textView.becomeFirstResponder()
         e.pump(0.1)
-        e.select(raw: NSRange(location: 0, length: 0))
+        e.select(raw: NSRange(location: "Title\n\n".utf16.count, length: 0))
         e.pump(Self.affordanceWait)
 
-        XCTAssertFalse(e.textView.insertAffordanceButton?.isShowing ?? false,
-                       "Affordance must not show when showEmptyLineInsertAffordance is disabled")
+        let button = try XCTUnwrap(e.textView.insertAffordanceButton)
+        XCTAssertTrue(button.isShowing)
+        let caret = e.textView.caretRect(for: try XCTUnwrap(e.textView.selectedTextRange).start)
+        XCTAssertFalse(button.frame.intersects(caret), "The + must not cover the caret")
+        XCTAssertGreaterThan(button.frame.minX - 10, caret.maxX, "The + hit area must not reach the caret")
+        XCTAssertEqual(button.frame.midY, caret.midY, accuracy: 0.5)
     }
 
-    func testInsertAffordanceDynamicToggleDismissesActiveAffordanceImmediately() throws {
+    func testInsertAffordanceFrameFollowsWritingDirection() {
+        let caret = CGRect(x: 100, y: 40, width: 2, height: 20)
+        let ltr = StyledUITextView.insertAffordanceFrame(at: caret)
+        let rtl = StyledUITextView.insertAffordanceFrame(at: caret, rightToLeft: true)
+        XCTAssertGreaterThan(ltr.minX, caret.maxX)
+        XCTAssertLessThan(rtl.maxX, caret.minX)
+        XCTAssertFalse(ltr.insetBy(dx: -10, dy: 0).intersects(caret))
+        XCTAssertFalse(rtl.insetBy(dx: -10, dy: 0).intersects(caret))
+    }
+
+    /// Distraction-free writing still hides the "+" (#194); there's no setting for it any more (#385).
+    func testDistractionFreeDismissesActiveAffordanceImmediately() throws {
         let e = try editor("")
         _ = e.textView.becomeFirstResponder()
         e.pump(0.1)
@@ -1917,13 +1932,8 @@ final class StyledTextViewTests: XCTestCase {
         let button = try XCTUnwrap(e.textView.insertAffordanceButton)
         XCTAssertTrue(button.isShowing)
 
-        // The setting reaches the (possibly kept) coordinator through updateUIView
-        e.setWritingOptions(WritingOptions(), showEmptyLineInsertAffordance: false)
-        XCTAssertFalse(button.isShowing, "Toggling preference off must immediately dismiss active affordance")
-        XCTAssertFalse(e.coordinator.showEmptyLineInsertAffordance)
-
-        e.setWritingOptions(WritingOptions(), showEmptyLineInsertAffordance: true)
-        XCTAssertTrue(e.coordinator.showEmptyLineInsertAffordance)
+        e.setWritingOptions(WritingOptions(), formattingEnabled: false)
+        XCTAssertFalse(button.isShowing, "Distraction-free writing must dismiss the affordance at once")
     }
 
     // MARK: - Insert Panel & Keyboard Bar Toggle (SWA-92)
