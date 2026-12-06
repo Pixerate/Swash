@@ -1,5 +1,11 @@
 # swash
 
+## 1.69.0
+
+### Minor Changes
+
+- 83dff56: Add per-conjunction clause-comma rules (`and`, `or`, `so`, `yet`, `for`) from `Pixerate/editor` `0.121.2` with per-conjunction undo learning in Settings › Writing › What It Has Learned.
+
 ## 1.68.0
 
 ### Minor Changes
