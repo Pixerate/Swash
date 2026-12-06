@@ -776,6 +776,17 @@ do {
     check(customSettings.isPunctuateDisabled == false, "Punctuate is enabled for prose")
     check(customSettings.disabledRules.contains(.sentenceCase), "Disabled rules include sentenceCase")
 
+    // "clause-comma" turns off every clause comma, not only the one before "but"
+    let clauseCommaResp = JazzTextLeadResponse(
+        genre: .prose,
+        palette: [.init(voice: .punctuate, strength: 1.0, disabledRules: ["clause-comma"])],
+        suggestions: [],
+        why: "Long flowing sentences"
+    )
+    let clauseCommaSettings = ParagraphVoiceSettings.from(response: clauseCommaResp, paragraphRange: NSRange(location: 0, length: 10))
+    check(clauseCommaSettings.disabledRules.isSuperset(of: [.clauseComma, .clauseCommaAnd, .clauseCommaOr, .clauseCommaSo, .clauseCommaYet, .clauseCommaFor]),
+          "clause-comma disables the comma before every conjunction")
+
     // An unchanged answer keeps the paragraph's settings, following it as it grows (Pixerate/pixerate#858)
     let grown = ParagraphVoiceSettings.keeping(poemSettings, for: NSRange(location: 0, length: 24))
     check(grown?.genre == .poem && grown?.isPunctuateDisabled == true, "Unchanged keeps the poem's settings")

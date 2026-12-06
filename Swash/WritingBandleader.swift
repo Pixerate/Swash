@@ -995,7 +995,7 @@ nonisolated struct ParagraphVoiceSettings: Sendable, Equatable {
                 if let ruleStrings = voice.disabledRules {
                     for r in ruleStrings {
                         if let mapped = mapRuleName(r) {
-                            rules.insert(mapped)
+                            rules.formUnion(expanded(mapped))
                         }
                     }
                 }
@@ -1006,7 +1006,7 @@ nonisolated struct ParagraphVoiceSettings: Sendable, Equatable {
                 if let ruleStrings = voice.disabledRules {
                     for r in ruleStrings {
                         if let mapped = mapRuleName(r) {
-                            rules.insert(mapped)
+                            rules.formUnion(expanded(mapped))
                         }
                     }
                 }
@@ -1042,6 +1042,13 @@ nonisolated struct ParagraphVoiceSettings: Sendable, Equatable {
         guard sameParagraph else { return nil }
         current.paragraphRange = paragraphRange
         return current
+    }
+
+    /// "clause-comma" turns off every clause comma, not just the one before "but", so a
+    /// paragraph Bandleader keeps clear of clause commas gets none before and/or/so/yet/for either.
+    private static func expanded(_ rule: PunctuationRule) -> Set<PunctuationRule> {
+        guard rule == .clauseComma else { return [rule] }
+        return [.clauseComma, .clauseCommaAnd, .clauseCommaOr, .clauseCommaSo, .clauseCommaYet, .clauseCommaFor]
     }
 
     private static func mapRuleName(_ name: String) -> PunctuationRule? {
