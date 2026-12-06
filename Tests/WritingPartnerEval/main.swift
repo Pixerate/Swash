@@ -993,7 +993,10 @@ nonisolated enum Scorer {
                         isRestored = finalNorm.first == origNorm.first
                     case .contraction, .spelling:
                         isRestored = finalNorm.lowercased() == origNorm.lowercased()
-                    case .pronounI, .capitals, .properCapitals, .terminalPunctuation, .clauseComma, .openingComma, .greetingComma, .runOnSentences, .curlyQuotes, .dashes, .ellipses,
+                    case .pronounI, .capitals, .properCapitals, .terminalPunctuation, .clauseComma,
+                         .clauseCommaAnd, .clauseCommaOr, .clauseCommaSo, .clauseCommaYet, .clauseCommaFor,
+                         .openingComma, .greetingComma,
+                         .runOnSentences, .curlyQuotes, .dashes, .ellipses,
                          .doubledWords, .aAndAn, .agreementAndTense, .missingWords,
                          .formatLists, .formatHeadings, .formatSpacing, .formatSpans, .formatEmphasis, .formatTasks, .formatTables, .formatLinks, .formatTitleLines,
                          .unmatchedMarks:
@@ -1015,7 +1018,10 @@ nonisolated enum Scorer {
                         isWrong = finalNorm.first != origNorm.first
                     case .contraction, .spelling:
                         isWrong = finalNorm.lowercased() != origNorm.lowercased()
-                    case .pronounI, .capitals, .properCapitals, .terminalPunctuation, .clauseComma, .openingComma, .greetingComma, .runOnSentences, .curlyQuotes, .dashes, .ellipses,
+                    case .pronounI, .capitals, .properCapitals, .terminalPunctuation, .clauseComma,
+                         .clauseCommaAnd, .clauseCommaOr, .clauseCommaSo, .clauseCommaYet, .clauseCommaFor,
+                         .openingComma, .greetingComma,
+                         .runOnSentences, .curlyQuotes, .dashes, .ellipses,
                          .doubledWords, .aAndAn, .agreementAndTense, .missingWords,
                          .formatLists, .formatHeadings, .formatSpacing, .formatSpans, .formatEmphasis, .formatTasks, .formatTables, .formatLinks, .formatTitleLines,
                          .unmatchedMarks:

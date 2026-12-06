@@ -800,6 +800,17 @@ do {
     check(customSettings.isPunctuateDisabled == false, "Punctuate is enabled for prose")
     check(customSettings.disabledRules.contains(.sentenceCase), "Disabled rules include sentenceCase")
 
+    // "clause-comma" turns off every clause comma, not only the one before "but"
+    let clauseCommaResp = JazzTextLeadResponse(
+        genre: .prose,
+        palette: [.init(voice: .punctuate, strength: 1.0, disabledRules: ["clause-comma"])],
+        suggestions: [],
+        why: "Long flowing sentences"
+    )
+    let clauseCommaSettings = ParagraphVoiceSettings.from(response: clauseCommaResp, paragraphRange: NSRange(location: 0, length: 10))
+    check(clauseCommaSettings.disabledRules.isSuperset(of: [.clauseComma, .clauseCommaAnd, .clauseCommaOr, .clauseCommaSo, .clauseCommaYet, .clauseCommaFor]),
+          "clause-comma disables the comma before every conjunction")
+
     // An unchanged answer keeps the paragraph's settings, following it as it grows (Pixerate/pixerate#858)
     let grown = ParagraphVoiceSettings.keeping(poemSettings, for: NSRange(location: 0, length: 24))
     check(grown?.genre == .poem && grown?.isPunctuateDisabled == true, "Unchanged keeps the poem's settings")
@@ -2912,6 +2923,46 @@ do {
         misspellings: { _, _ in [(NSRange(location: 5, length: 6), ["faded"])] }
     )
     check(codeEdits.isEmpty, "Review leaves code alone: \(codeEdits.map(\.original))")
+}
+
+// Clause commas before and, or, so, yet, and for (#262, SWA-103)
+do {
+    check(PunctuationRule.clauseCommaAnd.title == "Commas before “and”", "Rule title: Commas before “and”")
+    check(PunctuationRule.clauseCommaOr.title == "Commas before “or”", "Rule title: Commas before “or”")
+    check(PunctuationRule.clauseCommaSo.title == "Commas before “so”", "Rule title: Commas before “so”")
+    check(PunctuationRule.clauseCommaYet.title == "Commas before “yet”", "Rule title: Commas before “yet”")
+    check(PunctuationRule.clauseCommaFor.title == "Commas before “for”", "Rule title: Commas before “for”")
+    check(WritingPartnerStats.schemaRuleKey(for: .clauseCommaAnd) == "clause-comma-and", "Schema key: clause-comma-and")
+    check(WritingPartnerStats.schemaRuleKey(for: .clauseCommaOr) == "clause-comma-or", "Schema key: clause-comma-or")
+    check(WritingPartnerStats.schemaRuleKey(for: .clauseCommaSo) == "clause-comma-so", "Schema key: clause-comma-so")
+    check(WritingPartnerStats.schemaRuleKey(for: .clauseCommaYet) == "clause-comma-yet", "Schema key: clause-comma-yet")
+    check(WritingPartnerStats.schemaRuleKey(for: .clauseCommaFor) == "clause-comma-for", "Schema key: clause-comma-for")
+
+    expect("I finished the early draft and I sent ", "I finished the early draft, and I sent ")
+    expect("You can stay right here or you can come ", "You can stay right here, or you can come ")
+    expect("It was late so we went ", "It was late, so we went ")
+    expect("He tried hard yet he missed ", "He tried hard, yet he missed ")
+    expect("We stayed indoors for the storm was ", "We stayed indoors, for the storm was ")
+
+    // Cases that must not fire
+    expect("I bought apples and pears ", "I bought apples and pears ")
+    expect("She went home and slept ", "She went home and slept ")
+    expect("I ran and I won ", "I ran and I won ")
+    expect("I waited for the bus ", "I waited for the bus ")
+    expect("I don't need an account or an internet connection to get ", "I don't need an account or an internet connection to get ")
+
+    // Per-conjunction ⌘Z learning: undoing clauseCommaAnd stops "and" while keeping "or"/"so"/"yet"/"for"/"but" active
+    var stats = WritingPartnerStats()
+    stats.undone(.clauseCommaAnd)
+    stats.undone(.clauseCommaAnd)
+    check(stats.hasUsed(.clauseCommaAnd) && !stats.isActive(.clauseCommaAnd),
+          "Undoing clauseCommaAnd twice disables only clauseCommaAnd")
+    check(stats.isActive(.clauseComma) && stats.isActive(.clauseCommaOr) && stats.isActive(.clauseCommaSo)
+          && stats.isActive(.clauseCommaYet) && stats.isActive(.clauseCommaFor),
+          "Other clause-comma conjunctions stay active after undoing clauseCommaAnd")
+    let (afterUndo, undoRules) = type("I finished the early draft and I sent ", isActive: { !$0.isTypography && stats.isActive($0) })
+    check(afterUndo == "I finished the early draft and I sent " && !undoRules.contains(.clauseCommaAnd),
+          "Disabled clauseCommaAnd no longer inserts a comma before and: \(afterUndo)")
 }
 
 // Opening words, conjunctive adverbs, direct address, and greetings (#260)
