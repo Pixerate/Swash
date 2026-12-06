@@ -440,19 +440,20 @@ struct ContentView: View {
         actions.onSelectFlavor = { requestFlavorChange(to: $0) }
         actions.onToggleDistractionFree = { toggleDistractionFree() }
         actions.onExport = { exportAction($0) }
-        return withSelectionTracking
-        .focusedSceneValue(\.formatCommandHandler, isEditable ? actions.formatCommand : nil)
-        .modifier(exportAndWritingCommands)
-        .modifier(WritingPartnerModeIntroductionModifier())
-        .focusedSceneValue(\.documentCommandHandler, actions.documentCommand)
-        .focusedSceneValue(\.insertImageAction, isEditable ? InsertImageAction { handleDocumentCommand(.insertImage) } : nil)
-        .focusedSceneValue(\.documentFileURL, effectiveBaseURL)
-        .focusedSceneValue(\.outlineVisibility, hostedOutline == nil ? $showOutline.animation() : nil)
-        .focusedSceneValue(\.pixieVisibility, Self.pixieInspector == nil ? nil : $showPixie)
-        .focusedSceneValue(\.viewModeSelection, ViewModeSelection(current: viewMode, select: actions.selectViewMode))
-        .focusedSceneValue(\.markdownFlavorSelection, isEditable ? MarkdownFlavorSelection(current: document.flavor, select: actions.selectFlavor) : nil)
-        .focusedSceneValue(\.documentActivity, activity.activity)
-        .focusedSceneValue(\.writingAids, WritingAidsControl(activity))
+        let withCommands = withSelectionTracking
+            .focusedSceneValue(\.formatCommandHandler, isEditable ? actions.formatCommand : nil)
+            .modifier(exportAndWritingCommands)
+            .modifier(WritingPartnerModeIntroductionModifier())
+            .focusedSceneValue(\.documentCommandHandler, actions.documentCommand)
+            .focusedSceneValue(\.insertImageAction, isEditable ? InsertImageAction { handleDocumentCommand(.insertImage) } : nil)
+            .focusedSceneValue(\.documentFileURL, effectiveBaseURL)
+        return withCommands
+            .focusedSceneValue(\.outlineVisibility, hostedOutline == nil ? $showOutline.animation() : nil)
+            .focusedSceneValue(\.pixieVisibility, Self.pixieInspector == nil ? nil : $showPixie)
+            .focusedSceneValue(\.viewModeSelection, ViewModeSelection(current: viewMode, select: actions.selectViewMode))
+            .focusedSceneValue(\.markdownFlavorSelection, isEditable ? MarkdownFlavorSelection(current: document.flavor, select: actions.selectFlavor) : nil)
+            .focusedSceneValue(\.documentActivity, activity.activity)
+            .focusedSceneValue(\.writingAids, WritingAidsControl(activity))
     }
 
     /// Mode changes, insights, the folder banner and first appearance.

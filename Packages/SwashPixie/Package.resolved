@@ -1,13 +1,13 @@
 {
-  "originHash" : "24f282cfe251ebe556ce8c3e6bffe2c5a01a7019baee835c72280e9d24dfcd44",
+  "originHash" : "d4031e275270d2eb9d219aa0246db4ef8b4cfa735d22d6fb47ad16ddf695c41f",
   "pins" : [
     {
       "identity" : "editor",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Pixerate/editor",
       "state" : {
-        "revision" : "086d85c605de0d2de2b74a303c3aceb9ca24bd48",
-        "version" : "0.91.0"
+        "revision" : "6871a8f4d7206f60cf7164ecdda0d0a1adef0495",
+        "version" : "0.121.1"
       }
     },
     {
