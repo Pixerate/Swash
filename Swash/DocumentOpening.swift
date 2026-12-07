@@ -3,8 +3,9 @@
 //  Swash
 //
 //  Opening, reopening and importing documents: open requests from Finder and URLs are coalesced
-//  and checked first so failures get a specific explanation; closed documents can be reopened;
-//  Word, RTF and HTML files are imported as new Markdown documents.
+//  and checked first so failures get a specific explanation; folders open in a folder window;
+//  closed documents can be reopened; Word, RTF and HTML files are imported as new Markdown
+//  documents.
 //
 
 #if os(macOS)
@@ -43,6 +44,50 @@ final class DocumentOpener {
     private var pending: [URL] = []
     private var flushScheduled = false
 
+    /// Opens a folder in a folder window. Set by `OpenFolderCommands`, which has SwiftUI's
+    /// `openWindow` action; nil until the menus are built (and in harnesses without folder windows).
+    var folderHandler: ((URL) -> Void)?
+
+    /// A plain folder, not a package such as an app or a bundle, which Finder shows as a file.
+    nonisolated static func isFolder(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+              isDirectory.boolValue else { return false }
+        return !NSWorkspace.shared.isFilePackage(atPath: url.path)
+    }
+
+    /// Opens `url` in a folder window. False when folder windows aren't available.
+    @discardableResult
+    func openFolder(_ url: URL) -> Bool {
+        guard let folderHandler else { return false }
+        folderHandler(url.standardizedFileURL)
+        return true
+    }
+
+    /// File › Open… (⌘O): one panel for Markdown files and folders, as in Xcode and BBEdit. A folder
+    /// opens in a folder window, a file as a document. `AppDelegate.openDocument(_:)` answers the
+    /// menu item ahead of SwiftUI's document controller, which can't be subclassed (GOTCHAS #175).
+    func runOpenPanel(contentTypes: [UTType]) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = contentTypes
+        panel.allowsMultipleSelection = true
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = folderHandler != nil
+        panel.begin { [weak self] response in
+            guard response == .OK, let self else { return }
+            // The panel's selection carries sandbox access to each item; open them straight away
+            for url in panel.urls {
+                if Self.isFolder(url), self.openFolder(url) { continue }
+                NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in
+                    guard let error else { return }
+                    let nsError = error as NSError
+                    if nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError { return }
+                    NSApp.presentError(error)
+                }
+            }
+        }
+    }
+
     /// Queues `urls` for opening. Requests arriving within a moment of each other (a Finder
     /// multi-selection is delivered as several events) are handled together.
     func open(_ urls: [URL]) {
@@ -69,6 +114,8 @@ final class DocumentOpener {
 
         var failures: [(URL, DocumentOpenFailure)] = []
         for url in urls {
+            // A folder dropped on the Dock icon or opened from Finder opens a folder window
+            if Self.isFolder(url), openFolder(url) { continue }
             if let failure = Self.check(url) {
                 failures.append((url, failure))
                 continue
