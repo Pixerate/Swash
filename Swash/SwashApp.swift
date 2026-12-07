@@ -198,19 +198,23 @@ struct SwashApp: App {
 }
 
 #if DEBUG
-/// Debug builds open a folder window at launch for the folder in `SWASH_OPEN_FOLDER`, from the
-/// first document window, so the folder window can be checked without the Open panel (#323). An
-/// environment variable, not an argument: AppKit opens a path argument as a document.
+/// Debug builds open a folder window at launch for each folder in `SWASH_OPEN_FOLDER` (paths
+/// separated by `:`, opened a second apart), from the first document window, so folder windows can
+/// be checked without the Open panel (#323, GOTCHAS #176). An environment variable, not an
+/// argument: AppKit opens a path argument as a document.
 private struct DebugOpenFolderOnLaunch: ViewModifier {
     @Environment(\.openWindow) private var openWindow
     private static var didOpen = false
 
     func body(content: Content) -> some View {
         content.task {
-            guard !Self.didOpen, let path = ProcessInfo.processInfo.environment["SWASH_OPEN_FOLDER"],
-                  !path.isEmpty else { return }
+            guard !Self.didOpen, let paths = ProcessInfo.processInfo.environment["SWASH_OPEN_FOLDER"],
+                  !paths.isEmpty else { return }
             Self.didOpen = true
-            openWindow(id: FolderWindowView.windowID, value: URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL)
+            for (index, path) in paths.split(separator: ":").enumerated() {
+                if index > 0 { try? await Task.sleep(for: .seconds(1)) }
+                openWindow(id: FolderWindowView.windowID, value: URL(fileURLWithPath: String(path), isDirectory: true).standardizedFileURL)
+            }
         }
     }
 }

@@ -11,6 +11,7 @@
 import SwiftUI
 import MacAppKitExtras
 import AppKit
+import Combine
 import PixerateMarkdown
 
 struct FolderWindowView: View {
@@ -57,6 +58,7 @@ struct FolderWindowView: View {
 
 private struct FolderBrowserView: View {
     @StateObject private var workspace: FolderWorkspace
+    @StateObject private var toolbarSlot: FolderToolbarSlot
     @State private var window: NSWindow?
 
     /// What the sidebar shows: the file tree (filtered by name), full-text search results or the
@@ -76,6 +78,7 @@ private struct FolderBrowserView: View {
 
     init(folderURL: URL) {
         _workspace = StateObject(wrappedValue: FolderWorkspace(folderURL: folderURL))
+        _toolbarSlot = StateObject(wrappedValue: FolderToolbarSlot(folderURL: folderURL))
     }
 
     /// The split view with its title and sidebar button, apart from `body` so it type-checks quickly.
@@ -85,7 +88,7 @@ private struct FolderBrowserView: View {
         } detail: {
             detail
         }
-        .toolbar(id: "folderToolbar") { sidebarToggle }
+        .toolbar(id: toolbarSlot.identifier) { sidebarToggle }
         .navigationTitle(workspace.folderURL.lastPathComponent)
         .navigationSubtitle(workspace.selectedFile.map { workspace.relativePath(of: $0) } ?? "")
     }
@@ -653,6 +656,35 @@ extension FocusedValues {
     var folderActions: FolderActions? {
         get { self[FolderActionsKey.self] }
         set { self[FolderActionsKey.self] = newValue }
+    }
+}
+
+/// A folder window's toolbar identifier, unique among open windows (GOTCHAS #176). AppKit keeps
+/// toolbars that share an identifier in step, adding and removing items in every window at the same
+/// index, but a folder window's items change with its state: only the sidebar button while it loads
+/// or has no file open, plus the editor's items once one is. With one "folderToolbar" for all of
+/// them, opening a second folder window crashed AppKit (`index>=0 && index<[_currentItems count]`).
+/// The first window on a folder uses the folder's path, so its toolbar customizations are kept for
+/// that folder; another window on the same folder (state restoration can make one) gets a number.
+final class FolderToolbarSlot: ObservableObject {
+    private static var claimed: Set<String> = []
+    let identifier: String
+
+    init(folderURL: URL) {
+        let base = "folderToolbar." + folderURL.standardizedFileURL.path
+        var candidate = base
+        var number = 2
+        while Self.claimed.contains(candidate) {
+            candidate = "\(base).\(number)"
+            number += 1
+        }
+        Self.claimed.insert(candidate)
+        identifier = candidate
+    }
+
+    deinit {
+        let identifier = identifier
+        MainActor.assumeIsolated { _ = Self.claimed.remove(identifier) }
     }
 }
 
