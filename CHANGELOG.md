@@ -1,5 +1,15 @@
 # swash
 
+## 1.70.0
+
+### Minor Changes
+
+- fc17e3c: iOS: the document toolbar uses the system's own overflow instead of a More menu. In compact width everything else is in the system "…"; with room, the writing aids and View sit in the bar's centre and overflowing items fold into the system ».
+
+### Patch Changes
+
+- 2f24a76: iPhone and iPad Settings are grouped like the Mac's: General (Markdown Flavor), Appearance (font, text size, line width, theme and sample), Writing (the writing aids and the writing partner's preferences), Account and About. The writing partner's mode is no longer chosen in Settings, only from the Writing menu; its suggestions, VoiceOver announcements, style, curly quotes and learned rules now sit under Writing instead of behind a separate Writing Partner page, and show only while the partner is on.
+
 ## 1.69.1
 
 ### Patch Changes
