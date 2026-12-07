@@ -129,6 +129,9 @@ struct SwashApp: App {
     var body: some Scene {
         DocumentGroup(newDocument: SwashDocument()) { file in
             ContentView(document: file.$document, fileURL: file.fileURL, isEditable: file.isEditable)
+                #if DEBUG
+                .modifier(DebugOpenFolderOnLaunch())
+                #endif
         }
         .windowToolbarStyle(.unified)
         .defaultSize(width: 800, height: 750)
@@ -187,4 +190,23 @@ struct SwashApp: App {
         }
     }
 }
+
+#if DEBUG
+/// Debug builds open a folder window at launch for the folder in `SWASH_OPEN_FOLDER`, from the
+/// first document window, so the folder window can be checked without the Open panel (#323). An
+/// environment variable, not an argument: AppKit opens a path argument as a document.
+private struct DebugOpenFolderOnLaunch: ViewModifier {
+    @Environment(\.openWindow) private var openWindow
+    private static var didOpen = false
+
+    func body(content: Content) -> some View {
+        content.task {
+            guard !Self.didOpen, let path = ProcessInfo.processInfo.environment["SWASH_OPEN_FOLDER"],
+                  !path.isEmpty else { return }
+            Self.didOpen = true
+            openWindow(id: FolderWindowView.windowID, value: URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL)
+        }
+    }
+}
+#endif
 #endif
