@@ -10,7 +10,7 @@ let package = Package(
     platforms: [.macOS(.v14), .iOS(.v17)],
     products: [.library(name: "SwashPixie", targets: ["SwashPixie"])],
     dependencies: [
-        .package(url: "https://github.com/Pixerate/editor", .upToNextMinor(from: "0.91.0")),
+        .package(url: "https://github.com/Pixerate/editor", .upToNextMinor(from: "0.121.2")),
         .package(url: "https://github.com/Pixerate/PixerateAccount", .upToNextMinor(from: "0.5.0")),
         .package(url: "https://github.com/Pixerate/pixie.git", .upToNextMinor(from: "0.9.0")),
     ],

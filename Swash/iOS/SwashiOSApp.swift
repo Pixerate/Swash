@@ -58,9 +58,6 @@ struct SwashApp: App {
 final class SwashAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        UserDefaults.standard.register(defaults: [
-            AppSettings.showEmptyLineInsertAffordance: true
-        ])
         PixerateAccess.shared.onEntitlementsChange = { isSubscribed, hasLoadedEntitlements in
             WritingPartnerProBridge.shared.isSubscribed = isSubscribed
             WritingPartnerProBridge.shared.hasLoadedEntitlements = hasLoadedEntitlements

@@ -1,5 +1,52 @@
 # swash
 
+## 1.70.0
+
+### Minor Changes
+
+- fc17e3c: iOS: the document toolbar uses the system's own overflow instead of a More menu. In compact width everything else is in the system "…"; with room, the writing aids and View sit in the bar's centre and overflowing items fold into the system ».
+
+### Patch Changes
+
+- 2f24a76: iPhone and iPad Settings are grouped like the Mac's: General (Markdown Flavor), Appearance (font, text size, line width, theme and sample), Writing (the writing aids and the writing partner's preferences), Account and About. The writing partner's mode is no longer chosen in Settings, only from the Writing menu; its suggestions, VoiceOver announcements, style, curly quotes and learned rules now sit under Writing instead of behind a separate Writing Partner page, and show only while the partner is on.
+
+## 1.69.1
+
+### Patch Changes
+
+- fab0395: iPhone and iPad: the + on an empty line now sits just after the caret instead of covering it, and it's always available (the setting that turned it off, and the Swash page in the Settings app, are gone). Distraction-free writing still hides it.
+- 2118fb6: iPad and the open iPhone Duo: the sidebar footer shows the Markdown flavour's name without the "Aa" icon before it.
+
+## 1.69.0
+
+### Minor Changes
+
+- 83dff56: Add per-conjunction clause-comma rules (`and`, `or`, `so`, `yet`, `for`) from `Pixerate/editor` `0.121.2` with per-conjunction undo learning in Settings › Writing › What It Has Learned.
+
+## 1.68.0
+
+### Minor Changes
+
+- d899688: The writing partner now adds the comma after an opening word ("However, the plan failed", "Of course, it works"), before a name you're addressing ("Sam, please wait") and in greetings ("Hi, Sam and Alex!"). Greeting and name commas wait for the next word, so titles such as "Hey Jude is a song" and "Hello World" are left alone. You can turn greeting commas off separately from the others.
+
+## 1.67.0
+
+### Minor Changes
+
+- 4dd0394: Add typing-tier `it's` → `its` (before `own`, or after a verb or preposition and before a noun) and pause-tier stray plural apostrophes and missing possessives to the writing partner's Apostrophes rule (#265). Idioms like `it's lunch`, `is` contractions like `mom's at the store`, standalone possessives, compounds like `parts list` and quoted text are left alone, and lowercase stray plurals are only suggested.
+
+## 1.66.3
+
+### Patch Changes
+
+- d548f04: Bump `Pixerate/editor` to `0.121.1` and remove the local `PunctuateVoice.terminalPunctuation` override in favor of upstream `TextMechanics.terminalPunctuation` (SWA-116).
+
+## 1.66.2
+
+### Patch Changes
+
+- b7451f1: Focus Mode's unit (Paragraph or Sentence) is only offered while Focus Mode is on, and is labelled "Focus On": in the iPhone and iPad Writing menu and distraction-free control (as a Focus On submenu showing the current unit), in the Mac View menu, and under Start with Focus Mode in Settings on both.
+
 ## 1.66.1
 
 ### Patch Changes

@@ -2,8 +2,10 @@
 //  IOSWritingPartnerSettings.swift
 //  Swash
 //
-//  Settings › Writing Partner on iPhone and iPad (#109, #229): the same five sections as the Mac's
-//  Settings › Writing, worded for touch (undo instead of ⌘Z, the edit menu instead of Tab).
+//  The writing partner's preferences in Settings › Writing on iPhone and iPad (#109, #229, #384):
+//  the Mac's Settings › Writing sections, worded for touch (undo instead of ⌘Z, the edit menu
+//  instead of Tab). The mode itself is chosen from the Writing menu in the toolbar (#379), so there
+//  is no mode switch here, and while the partner is off only its style is shown.
 //
 
 #if os(iOS)
@@ -11,7 +13,7 @@ import SwiftUI
 import PixerateAccount
 import PixerateStore
 
-struct IOSWritingPartnerSettings: View {
+struct IOSWritingPartnerSettingsSections: View {
     @AppStorage(WritingPartnerDefaults.mode) private var mode: WritingPartnerMode = .copyedit
     @AppStorage("markdownFlavor") private var defaultFlavor: MarkdownFlavor = .github
     @AppStorage(WritingPartnerDefaults.curlyQuotes) private var curlyQuotes = false
@@ -39,94 +41,108 @@ struct IOSWritingPartnerSettings: View {
         PunctuationRule.allCases.filter { $0 != .spelling && ($0 != .curlyQuotes || curlyQuotes) && voice.rules.contains($0) && stats.hasUsed($0) }
     }
 
-    // The same five sections as the Mac's Settings › Writing (#229)
+    /// Why the partner is off, or how to turn it on: the mode is chosen in the Writing menu.
+    private var offNote: String {
+        var lines: [String] = []
+        if hasLapsedGhostwrite {
+            lines.append("Ghostwrite comes back with Swash Pro.")
+        }
+        if activeStoredMode.isOn {
+            lines.append(WritingPartnerMode.copyeditUnavailableReason)
+        } else {
+            lines.append("The writing partner is off. Turn it on from the Writing menu while writing; its other settings show here once it’s on.")
+        }
+        return lines.joined(separator: "\n\n")
+    }
+
     var body: some View {
-        Form {
-            Section {
-                Toggle(isOn: $suggestions) {
-                    Text("Suggestions")
-                    Text("Underlines fixes it isn't sure of instead of making them.")
-                }
-                .disabled(effectiveMode == .off)
+        if effectiveMode.isOn {
+            onSections
+        } else {
+            // Nothing else applies while the partner is off; the style still plays (#314)
+            IOSWritingPartnerStyleSection(level: .copyedit, header: "Writing Partner", note: offNote)
+        }
+    }
+
+    @ViewBuilder private var onSections: some View {
+        Section {
+            Toggle(isOn: $suggestions.animation()) {
+                Text("Suggestions")
+                Text("Underlines fixes it isn't sure of instead of making them.")
+            }
+            // Only a choice while Suggestions is on
+            if suggestions {
                 Toggle("Announce suggestions with VoiceOver", isOn: $announceMarks)
-                    .disabled(effectiveMode == .off || !suggestions)
-            } footer: {
-                VStack(alignment: .leading, spacing: 6) {
-                    if hasLapsedGhostwrite {
-                        Text("Ghostwrite comes back with Swash Pro.")
-                    }
-                    if activeStoredMode.isOn && !effectiveMode.isOn {
-                        Text(WritingPartnerMode.copyeditUnavailableReason)
+            }
+        } header: {
+            Text("Writing Partner")
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                if hasLapsedGhostwrite {
+                    Text("Ghostwrite comes back with Swash Pro.")
+                }
+                Text("\(effectiveMode.summary) Each fix is its own undo step. Writing Partner Edits in the Writing menu shows what it changed, to revert one edit or a whole layer.")
+                if let voiceNote = WritingPartnerVoice.settingsNote(for: flavor) {
+                    Text(voiceNote)
+                }
+            }
+        }
+
+        // The style alone: the same sample whatever the mode, so it plays with the partner Off (#314)
+        IOSWritingPartnerStyleSection(level: .copyedit)
+
+        Section {
+            if let languageReason {
+                LabeledContent("Language", value: languageReason)
+            }
+        } footer: {
+            if access.isSubscribed {
+                Text(WritingPartnerPrivacy.footer("Sends the paragraph you just wrote to Pixerate when you pause: for corrections in Copyedit, and to rewrite it in Ghostwrite. Code, math and tables are never sent. Without a connection, the partner carries on with what this device can do."))
+            } else {
+                Text(WritingPartnerPrivacy.footer("Copyedit works on this device without Swash Pro. Ghostwrite requires Swash Pro.", link: "What the writing partner sends"))
+            }
+        }
+
+        Section {
+            Toggle("Curly quotes", isOn: $curlyQuotes)
+        } header: {
+            Text("Typography")
+        } footer: {
+            Text("Turns straight quotes into curly ones in prose. Dashes (--, ---) and ellipses (...) are converted too; undoing a fix teaches the partner to do it less.")
+        }
+
+        Section {
+            if learnedRules.isEmpty {
+                Text("Nothing yet. Rules appear here once the partner has used them.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(learnedRules, id: \.self) { rule in
+                LabeledContent {
+                    if !WritingPartnerDefaults.isRuleEnabled(rule) {
+                        Text("Off").foregroundStyle(.tertiary)
+                    } else if stats.isActive(rule) {
+                        Text("On").foregroundStyle(.secondary)
                     } else {
-                        Text(effectiveMode.isOn ? "\(effectiveMode.summary) Each fix is its own undo step. Writing Partner Edits in the Writing menu shows what it changed, to revert one edit or a whole layer." : "The writing partner is off. Turn it on from the Writing menu while writing.")
+                        Text("Stopped after you undid it").foregroundStyle(.orange)
                     }
-                    if let voiceNote = WritingPartnerVoice.settingsNote(for: flavor) {
-                        Text(voiceNote)
+                } label: {
+                    Text(rule.title)
+                    if let example = rule.example {
+                        Text(example)
                     }
                 }
             }
-
-            // The style alone: the same sample whatever the mode, so it plays with the partner Off (#314)
-            IOSWritingPartnerStyleSection(level: .copyedit)
-
-            Section {
-                if let languageReason {
-                    LabeledContent("Language", value: languageReason)
-                }
-            } footer: {
-                if access.isSubscribed {
-                    Text(WritingPartnerPrivacy.footer("Sends the paragraph you just wrote to Pixerate when you pause: for corrections in Copyedit, and to rewrite it in Ghostwrite. Code, math and tables are never sent. Without a connection, the partner carries on with what this device can do."))
-                } else {
-                    Text(WritingPartnerPrivacy.footer("Copyedit works on this device without Swash Pro. Ghostwrite requires Swash Pro.", link: "What the writing partner sends"))
-                }
-            }
-            .disabled(effectiveMode == .off)
-
-            Section {
-                Toggle("Curly quotes", isOn: $curlyQuotes)
-            } header: {
-                Text("Typography")
-            }
-            .disabled(effectiveMode == .off)
-
-            Section {
-                if learnedRules.isEmpty {
-                    Text("Nothing yet. Rules appear here once the partner has used them.")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(learnedRules, id: \.self) { rule in
-                    LabeledContent {
-                        if !WritingPartnerDefaults.isRuleEnabled(rule) {
-                            Text("Off").foregroundStyle(.tertiary)
-                        } else if stats.isActive(rule) {
-                            Text("On").foregroundStyle(.secondary)
-                        } else {
-                            Text("Stopped after you undid it").foregroundStyle(.orange)
-                        }
-                    } label: {
-                        Text(rule.title)
-                        if let example = rule.example {
-                            Text(example)
-                        }
-                    }
-                }
+            // Only while there's something to forget
+            if !stats.rules.isEmpty {
                 Button("Reset What It Has Learned", role: .destructive) {
                     UserDefaults.standard.removeObject(forKey: WritingPartnerDefaults.statsKey(for: voice))
                     reloadStats()
                 }
-                .disabled(stats.rules.isEmpty)
-            } header: {
-                Text("What It Has Learned")
-            } footer: {
-                Text("Spelling, grammar and formatting are all on. Undoing or reverting a fix makes it less likely; two in a row stop it.")
             }
-            .disabled(effectiveMode == .off)
-        }
-        .navigationTitle("Writing Partner")
-        .navigationBarTitleDisplayMode(.inline)
-        .task {
-            guard !access.isPreview else { return }
-            await access.start()
+        } header: {
+            Text("What It Has Learned")
+        } footer: {
+            Text("Spelling, grammar and formatting are all on. Undoing or reverting a fix makes it less likely; two in a row stop it.")
         }
         .onAppear { reloadStats() }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
@@ -141,14 +157,23 @@ struct IOSWritingPartnerSettings: View {
 }
 
 #Preview("Writing Partner (Free)") {
-    NavigationStack {
-        IOSWritingPartnerSettings(access: .preview(distribution: .appStore))
+    Form {
+        IOSWritingPartnerSettingsSections(access: .preview(distribution: .appStore))
+    }
+}
+
+#Preview("Writing Partner (Off)") {
+    Form {
+        IOSWritingPartnerSettingsSections(
+            access: .preview(distribution: .appStore),
+            previewStoredMode: .off
+        )
     }
 }
 
 #Preview("Writing Partner (Lapsed Ghostwrite)") {
-    NavigationStack {
-        IOSWritingPartnerSettings(
+    Form {
+        IOSWritingPartnerSettingsSections(
             access: .preview(distribution: .appStore),
             previewStoredMode: .ghostwrite
         )
@@ -156,8 +181,8 @@ struct IOSWritingPartnerSettings: View {
 }
 
 #Preview("Writing Partner (Swash Pro)") {
-    NavigationStack {
-        IOSWritingPartnerSettings(
+    Form {
+        IOSWritingPartnerSettingsSections(
             access: .preview(
                 distribution: .appStore,
                 entitlements: PixerateEntitlements(
@@ -179,8 +204,8 @@ struct IOSWritingPartnerSettings: View {
 }
 
 #Preview("Writing Partner - Dark Mode") {
-    NavigationStack {
-        IOSWritingPartnerSettings(access: .preview(distribution: .appStore))
+    Form {
+        IOSWritingPartnerSettingsSections(access: .preview(distribution: .appStore))
     }
     .preferredColorScheme(.dark)
 }

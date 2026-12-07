@@ -372,6 +372,7 @@ struct ContentView: View {
                 selectionStatistics: selectionStatistics,
                 onToggleDistractionFree: { toggleDistractionFree() },
                 onShowPartnerEdits: { showPartnerEdits = true },
+                inlineFind: editor.inlineFind,
                 onFind: { showingReplace in
                     if showingReplace {
                         guard editor.enterWriting(.command, focus: false) else { return }
@@ -440,19 +441,20 @@ struct ContentView: View {
         actions.onSelectFlavor = { requestFlavorChange(to: $0) }
         actions.onToggleDistractionFree = { toggleDistractionFree() }
         actions.onExport = { exportAction($0) }
-        return withSelectionTracking
-        .focusedSceneValue(\.formatCommandHandler, isEditable ? actions.formatCommand : nil)
-        .modifier(exportAndWritingCommands)
-        .modifier(WritingPartnerModeIntroductionModifier())
-        .focusedSceneValue(\.documentCommandHandler, actions.documentCommand)
-        .focusedSceneValue(\.insertImageAction, isEditable ? InsertImageAction { handleDocumentCommand(.insertImage) } : nil)
-        .focusedSceneValue(\.documentFileURL, effectiveBaseURL)
-        .focusedSceneValue(\.outlineVisibility, hostedOutline == nil ? $showOutline.animation() : nil)
-        .focusedSceneValue(\.pixieVisibility, Self.pixieInspector == nil ? nil : $showPixie)
-        .focusedSceneValue(\.viewModeSelection, ViewModeSelection(current: viewMode, select: actions.selectViewMode))
-        .focusedSceneValue(\.markdownFlavorSelection, isEditable ? MarkdownFlavorSelection(current: document.flavor, select: actions.selectFlavor) : nil)
-        .focusedSceneValue(\.documentActivity, activity.activity)
-        .focusedSceneValue(\.writingAids, WritingAidsControl(activity))
+        let withCommands = withSelectionTracking
+            .focusedSceneValue(\.formatCommandHandler, isEditable ? actions.formatCommand : nil)
+            .modifier(exportAndWritingCommands)
+            .modifier(WritingPartnerModeIntroductionModifier())
+            .focusedSceneValue(\.documentCommandHandler, actions.documentCommand)
+            .focusedSceneValue(\.insertImageAction, isEditable ? InsertImageAction { handleDocumentCommand(.insertImage) } : nil)
+            .focusedSceneValue(\.documentFileURL, effectiveBaseURL)
+        return withCommands
+            .focusedSceneValue(\.outlineVisibility, hostedOutline == nil ? $showOutline.animation() : nil)
+            .focusedSceneValue(\.pixieVisibility, Self.pixieInspector == nil ? nil : $showPixie)
+            .focusedSceneValue(\.viewModeSelection, ViewModeSelection(current: viewMode, select: actions.selectViewMode))
+            .focusedSceneValue(\.markdownFlavorSelection, isEditable ? MarkdownFlavorSelection(current: document.flavor, select: actions.selectFlavor) : nil)
+            .focusedSceneValue(\.documentActivity, activity.activity)
+            .focusedSceneValue(\.writingAids, WritingAidsControl(activity))
     }
 
     /// Mode changes, insights, the folder banner and first appearance.
@@ -496,7 +498,7 @@ struct ContentView: View {
             editor.onPartnerMarksChange = { partnerMarkCount = $0 }
             editor.onPartnerMenuStateChange = { partnerMenuState = $0 }
             editor.onFindHintChange = { hint in
-                withAnimation(.easeInOut(duration: 0.2)) { findHint = hint }
+                withAnimation(SwashMotion.chrome()) { findHint = hint }
             }
             // An untitled document created for a quick note or an import starts with its text
             claimSeededTextIfNeeded()
@@ -619,9 +621,9 @@ struct ContentView: View {
                 // Matches the find bar can't show in Formatted (#271)
                 if let findHint, viewMode == .preview {
                     EditorFindHintView(hint: findHint, onShowInSource: { showInSource(findHint) },
-                                       onDismiss: { self.findHint = nil })
+                                       onDismiss: { withChromeAnimation { self.findHint = nil } })
                         .padding(.bottom, 12)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(SwashMotion.edgeTransition(.bottom))
                 }
             }
             

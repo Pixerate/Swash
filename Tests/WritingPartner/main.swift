@@ -63,7 +63,7 @@ expect("I dont know ", "I don't know ")
 expect("It doesnt matter, ", "It doesn't matter, ")
 expect("Dont go ", "Don't go ")
 expect("DONT STOP ", "DON'T STOP ")
-expect("Well im here ", "Well I'm here ")
+expect("Well im here ", "Well, I'm here ")
 expect("Its fine, well see ", "It's fine, well see ") // predicate adjective before comma
 expect("its really interesting ", "It's really interesting ")
 expect("I think its a good day ", "I think it's a good day ")
@@ -135,6 +135,34 @@ expect("[its easy](https://example.com/wont/lets) ", "[its easy](https://example
 expect("iPhone is here ", "iPhone is here ")
 expect("Ask McDonalds now ", "Ask McDonalds now ")
 
+// SWA-106 / #265: it's -> its before a noun (typing tier)
+expect("the dog wagged it's tail ", "The dog wagged its tail ")
+expect("the dog wagged it’s tail ", "The dog wagged its tail ")
+// `it's` at the start of a sentence starts a clause, so it stays even when it reads wrong
+expect("It's colour is red ", "It's colour is red ")
+expect("it lay on it's side ", "It lay on its side ")
+expect("the cat licked it's paw ", "The cat licked its paw ")
+expect("in it's own way ", "In its own way ")
+expect("the dog wagged it's tail ", "the dog wagged its tail ", flavor: .slack)
+expect("it's time to go ", "It's time to go ")
+expect("it's Sarah ", "It's Sarah ")
+expect("it's raining ", "It's raining ")
+expect("it's a good day ", "It's a good day ")
+expect("See `the dog wagged it's tail` ", "See `the dog wagged it's tail` ")
+expect("the dog wagged it's tail ", "The dog wagged it's tail ", tagger: emptyTagger)
+// Clefts and idioms: `it's` is `it is` (the next word's noun tag must not decide it)
+for idiom in ["it's lunch", "it's dinner time", "it's party time", "it's money that matters",
+              "it's water under the bridge", "it's business as usual", "it's bedtime", "it's game over",
+              "it's half past", "it's rocket science"] {
+    let typed = idiom + " "
+    expect(typed, "I" + typed.dropFirst())
+    expect("I think " + typed, "I think " + typed)
+    expect("Well, " + typed, "Well, " + typed)
+}
+expect("she said it's money that matters ", "She said it's money that matters ")
+expect("he acts like it's nothing ", "He acts like it's nothing ")
+expect("wait until it's dinner time ", "Wait until it's dinner time ")
+
 // Capitals at the start of sentences
 expect("hello world. this is it ", "Hello world. This is it ")
 expect("Really? yes! ok ", "Really? Yes! OK ")
@@ -190,8 +218,8 @@ expect("I checked the trace. Where did the worker stall\n", "I checked the trace
 expect("He said \"done.\" When does the next job start\n", "He said \"done.\" When does the next job start?\n")
 expect("It was i. Where did everyone go\n", "It was I. Where did everyone go?\n")
 // 4-word minimum applies to the final sentence
-expect("How does this work? Yes it does\n", "How does this work? Yes it does\n")
-expect("How does this work? Yes it really does\n", "How does this work? Yes it really does.\n")
+expect("How does this work? Yes it does\n", "How does this work? Yes, it does\n")
+expect("How does this work? Yes it really does\n", "How does this work? Yes, it really does.\n")
 expect("How does this work? It watches the the\n", "How does this work? It watches the\n")
 
 // Mid-line non-terminal .?! preservation (abbreviations, decimals, ellipses, initials, code, links)
@@ -245,11 +273,9 @@ expect("Where it failed, have the tests passed since\n", "Where it failed, have 
 check(type("how does this work then\n", isActive: { $0 != .terminalPunctuation }).text == "How does this work then\n",
       "terminalPunctuation can be turned off")
 
-// iOS Simulator fallback: when NLTagger returns nil tags, closed-class + structural rules preserve accuracy
+// iOS Simulator fallback: when NLTagger returns no tags, closed-class + structural rules preserve accuracy
 do {
-    let nilTagger: ([PunctuateVoice.ClauseToken], String) -> [NLTag?] = { tokens, _ in
-        Array(repeating: nil, count: tokens.count)
-    }
+    let nilTagger: TextMechanicsTagger = { _ in [] }
     let declaratives = [
         "When I tested the build everything worked",
         "Where this shines is in long files",
@@ -260,8 +286,7 @@ do {
         "When ready, do the following steps",
     ]
     for clause in declaratives {
-        check(!PunctuateVoice.isQuestionClause(clause, taggerOverride: nilTagger),
-              "nil-tagger fallback keeps declarative: \(clause)")
+        expect(clause + "\n", clause + ".\n", tagger: nilTagger)
     }
     let questions = [
         "When does this happen",
@@ -271,8 +296,7 @@ do {
         "When you get there, do you call me",
     ]
     for clause in questions {
-        check(PunctuateVoice.isQuestionClause(clause, taggerOverride: nilTagger),
-              "nil-tagger fallback detects question: \(clause)")
+        expect(clause + "\n", clause + "?\n", tagger: nilTagger)
     }
 }
 
@@ -775,6 +799,17 @@ do {
     check(customSettings.genre == .prose, "Genre is prose")
     check(customSettings.isPunctuateDisabled == false, "Punctuate is enabled for prose")
     check(customSettings.disabledRules.contains(.sentenceCase), "Disabled rules include sentenceCase")
+
+    // "clause-comma" turns off every clause comma, not only the one before "but"
+    let clauseCommaResp = JazzTextLeadResponse(
+        genre: .prose,
+        palette: [.init(voice: .punctuate, strength: 1.0, disabledRules: ["clause-comma"])],
+        suggestions: [],
+        why: "Long flowing sentences"
+    )
+    let clauseCommaSettings = ParagraphVoiceSettings.from(response: clauseCommaResp, paragraphRange: NSRange(location: 0, length: 10))
+    check(clauseCommaSettings.disabledRules.isSuperset(of: [.clauseComma, .clauseCommaAnd, .clauseCommaOr, .clauseCommaSo, .clauseCommaYet, .clauseCommaFor]),
+          "clause-comma disables the comma before every conjunction")
 
     // An unchanged answer keeps the paragraph's settings, following it as it grows (Pixerate/pixerate#858)
     let grown = ParagraphVoiceSettings.keeping(poemSettings, for: NSRange(location: 0, length: 24))
@@ -2888,6 +2923,271 @@ do {
         misspellings: { _, _ in [(NSRange(location: 5, length: 6), ["faded"])] }
     )
     check(codeEdits.isEmpty, "Review leaves code alone: \(codeEdits.map(\.original))")
+}
+
+// Clause commas before and, or, so, yet, and for (#262, SWA-103)
+do {
+    check(PunctuationRule.clauseCommaAnd.title == "Commas before “and”", "Rule title: Commas before “and”")
+    check(PunctuationRule.clauseCommaOr.title == "Commas before “or”", "Rule title: Commas before “or”")
+    check(PunctuationRule.clauseCommaSo.title == "Commas before “so”", "Rule title: Commas before “so”")
+    check(PunctuationRule.clauseCommaYet.title == "Commas before “yet”", "Rule title: Commas before “yet”")
+    check(PunctuationRule.clauseCommaFor.title == "Commas before “for”", "Rule title: Commas before “for”")
+    check(WritingPartnerStats.schemaRuleKey(for: .clauseCommaAnd) == "clause-comma-and", "Schema key: clause-comma-and")
+    check(WritingPartnerStats.schemaRuleKey(for: .clauseCommaOr) == "clause-comma-or", "Schema key: clause-comma-or")
+    check(WritingPartnerStats.schemaRuleKey(for: .clauseCommaSo) == "clause-comma-so", "Schema key: clause-comma-so")
+    check(WritingPartnerStats.schemaRuleKey(for: .clauseCommaYet) == "clause-comma-yet", "Schema key: clause-comma-yet")
+    check(WritingPartnerStats.schemaRuleKey(for: .clauseCommaFor) == "clause-comma-for", "Schema key: clause-comma-for")
+
+    expect("I finished the early draft and I sent ", "I finished the early draft, and I sent ")
+    expect("You can stay right here or you can come ", "You can stay right here, or you can come ")
+    expect("It was late so we went ", "It was late, so we went ")
+    expect("He tried hard yet he missed ", "He tried hard, yet he missed ")
+    expect("We stayed indoors for the storm was ", "We stayed indoors, for the storm was ")
+
+    // Cases that must not fire
+    expect("I bought apples and pears ", "I bought apples and pears ")
+    expect("She went home and slept ", "She went home and slept ")
+    expect("I ran and I won ", "I ran and I won ")
+    expect("I waited for the bus ", "I waited for the bus ")
+    expect("I don't need an account or an internet connection to get ", "I don't need an account or an internet connection to get ")
+
+    // Per-conjunction ⌘Z learning: undoing clauseCommaAnd stops "and" while keeping "or"/"so"/"yet"/"for"/"but" active
+    var stats = WritingPartnerStats()
+    stats.undone(.clauseCommaAnd)
+    stats.undone(.clauseCommaAnd)
+    check(stats.hasUsed(.clauseCommaAnd) && !stats.isActive(.clauseCommaAnd),
+          "Undoing clauseCommaAnd twice disables only clauseCommaAnd")
+    check(stats.isActive(.clauseComma) && stats.isActive(.clauseCommaOr) && stats.isActive(.clauseCommaSo)
+          && stats.isActive(.clauseCommaYet) && stats.isActive(.clauseCommaFor),
+          "Other clause-comma conjunctions stay active after undoing clauseCommaAnd")
+    let (afterUndo, undoRules) = type("I finished the early draft and I sent ", isActive: { !$0.isTypography && stats.isActive($0) })
+    check(afterUndo == "I finished the early draft and I sent " && !undoRules.contains(.clauseCommaAnd),
+          "Disabled clauseCommaAnd no longer inserts a comma before and: \(afterUndo)")
+}
+
+// Opening words, conjunctive adverbs, direct address, and greetings (#260)
+do {
+    // Interjections and answer words
+    expect("Yes that's right ", "Yes, that's right ")
+    expect("No thanks ", "No, thanks ")
+    expect("Well actually we should go ", "Well, actually we should go ")
+    expect("Oh I see ", "Oh, I see ")
+    expect("OK let's start ", "OK, let's start ")
+    expect("Sure I can help ", "Sure, I can help ")
+
+    // Conjunctive adverbs and multi-word opening phrases
+    expect("However the plan failed ", "However, the plan failed ")
+    expect("Meanwhile the build finished ", "Meanwhile, the build finished ")
+    expect("Therefore we should ship ", "Therefore, we should ship ")
+    expect("Of course it works ", "Of course, it works ")
+    expect("In fact it's faster ", "In fact, it's faster ")
+    expect("For example we could cache it ", "For example, we could cache it ")
+
+    // Direct address: decided once the word after the name is typed
+    expect("Thanks John for the review ", "Thanks, John for the review ")
+    expect("Sam please wait ", "Sam, please wait ")
+
+    // House-style greeting commas (separate learned rule), also decided at the word after the name
+    expect("Hi Sam how are you ", "Hi, Sam how are you ")
+    expect("Hello Alice and welcome ", "Hello, Alice and welcome ")
+
+    // Protected contexts and Slack profile stay untouched
+    expect("See `Yes I know` ", "See `Yes I know` ")
+    expect("Yes that's right ", "Yes that's right ", flavor: .slack)
+    expect("Hi Sam how are you ", "Hi Sam how are you ", flavor: .slack)
+
+    // False-positive guards
+    expect("However hard we try ", "However hard we try ")
+    expect("Oh my god ", "Oh my god ")
+    expect("However we do it ", "However we do it ")
+    expect("However you look at it ", "However you look at it ")
+    expect("Sam thanks you ", "Sam thanks you ")
+    expect("Hey Jude is a song ", "Hey Jude is a song ")
+    expect("Hello World is a program ", "Hello World is a program ")
+
+    // Rule metadata and schema keys
+    check(PunctuationRule.openingComma.title == "Commas after opening words and names",
+          "Rule title: Commas after opening words and names")
+    check(PunctuationRule.greetingComma.title == "Commas in greetings",
+          "Rule title: Commas in greetings")
+    check(WritingPartnerStats.schemaRuleKey(for: .openingComma) == "opening-comma",
+          "Schema rule key: opening-comma")
+    check(WritingPartnerStats.schemaRuleKey(for: .greetingComma) == "greeting-comma",
+          "Schema rule key: greeting-comma")
+
+    // Separate learning: undoing "Hi, Sam" twice disables greetingComma while keeping openingComma active
+    var stats = WritingPartnerStats()
+    stats.undone(.greetingComma)
+    stats.undone(.greetingComma)
+    check(!stats.isActive(.greetingComma), "Two undos disable greetingComma")
+    check(stats.isActive(.openingComma), "Undoing greetingComma keeps openingComma active")
+
+    let isActive: (PunctuationRule) -> Bool = { stats.isActive($0) }
+    let greetingText = "Hi Sam how "
+    let greetingEdits = PunctuateVoice.edits(
+        text: greetingText,
+        boundary: (greetingText as NSString).length - 1,
+        document: MarkdownDocument.parse(greetingText, flavor: .github),
+        flavor: .github,
+        isActive: isActive
+    )
+    check(greetingEdits.isEmpty, "Learned greetingComma off stops Hi Sam -> Hi, Sam: \(greetingEdits)")
+
+    let openingText = "However the "
+    let openingEdits = PunctuateVoice.edits(
+        text: openingText,
+        boundary: (openingText as NSString).length - 1,
+        document: MarkdownDocument.parse(openingText, flavor: .github),
+        flavor: .github,
+        isActive: isActive
+    )
+    check(openingEdits.contains { $0.replacement == "," && $0.rules == [.openingComma] },
+          "openingComma still fires when greetingComma is disabled: \(openingEdits)")
+
+    let vocativeText = "Thanks John for "
+    let vocativeEdits = PunctuateVoice.edits(
+        text: vocativeText,
+        boundary: (vocativeText as NSString).length - 1,
+        document: MarkdownDocument.parse(vocativeText, flavor: .github),
+        flavor: .github,
+        isActive: isActive
+    )
+    check(vocativeEdits.contains { $0.replacement == "," && $0.rules == [.openingComma] },
+          "Direct address still fires when greetingComma is disabled: \(vocativeEdits)")
+}
+
+// MARK: - ApostrophePause (stray plural apostrophes & missing possessives, #265)
+do {
+    func pause(_ text: String, isActive: @escaping (PunctuationRule) -> Bool = { !$0.isTypography }) -> [PartnerEdit] {
+        ApostrophePause.pauseEdits(
+            paragraph: text,
+            paragraphRange: NSRange(location: 0, length: (text as NSString).length),
+            documentText: text,
+            caret: (text as NSString).length,
+            flavor: .github,
+            mode: .copyedit,
+            isActive: isActive
+        )
+    }
+    func auto(_ edits: [PartnerEdit]) -> [String] {
+        edits.filter { ($0.confidence ?? 0) >= GrammarVoice.autoConfidenceThreshold }.map(\.replacement)
+    }
+    func offered(_ edits: [PartnerEdit]) -> [String] {
+        edits.filter { ($0.confidence ?? 0) < GrammarVoice.autoConfidenceThreshold }.map(\.replacement)
+    }
+
+    let strayText = "We have apple's for sale from the 1990's and three CD's."
+    let strayEdits = pause(strayText)
+    check(strayEdits.map(\.original) == ["apple's", "1990's", "CD's"],
+          "Stray plural apostrophes detected: \(strayEdits.map(\.original))")
+    check(strayEdits.map(\.replacement) == ["apples", "1990s", "CDs"],
+          "Stray plural apostrophes fixed: \(strayEdits.map(\.replacement))")
+    check(strayEdits.allSatisfy { $0.rules == [.contraction] },
+          "Stray plural apostrophes are .contraction edits")
+    // Decades and counted acronyms are applied; a lowercase noun's `'s` is only offered
+    check(auto(strayEdits) == ["1990s", "CDs"] && offered(strayEdits) == ["apples"],
+          "Decades and counted acronyms auto, lowercase offered: auto=\(auto(strayEdits)) offered=\(offered(strayEdits))")
+    let oldCDs = pause("We sold old CD's.")
+    check(auto(oldCDs).isEmpty && offered(oldCDs) == ["CDs"],
+          "Acronym with nothing after it is only offered: \(oldCDs.map(\.replacement))")
+    let midDecade = pause("Music from the mid-90's was loud.")
+    check(auto(midDecade) == ["90s"], "mid-90's is a decade: \(midDecade.map(\.replacement))")
+
+    // Correct text that must stay unchanged, or at least never be auto-applied (SWA-106 review)
+    for text in [
+        "We had dinner at grandma's.", "The car is dad's.", "mom's at the store", "dinner's on the table",
+        "breakfast's at eight", "love's on hold",
+        "The CEO's leaving", "The CEO's on vacation", "The NFL's in trouble", "It was the CEO's.", "It is the US's.",
+        "We have 30's and 40's to spare", "I like 2020's best",
+        "Check the parts list today.", "Read the jobs report today.", "She works in the games industry now.",
+        "Open the users guide first.", "My kids toys are everywhere.",
+        "She wrote “the dogs bone” on the card.", "He said \"the dogs bone\" twice.",
+    ] {
+        let edits = pause(text)
+        check(auto(edits).isEmpty, "No auto apostrophe edit in \(text.debugDescription): \(auto(edits))")
+    }
+    for text in [
+        "We had dinner at grandma's.", "The car is dad's.", "mom's at the store", "dinner's on the table",
+        "breakfast's at eight", "love's on hold",
+        "The CEO's leaving", "The CEO's on vacation", "The NFL's in trouble", "It was the CEO's.", "It is the US's.",
+        "We have 30's and 40's to spare", "I like 2020's best",
+        "Check the parts list today.", "Read the jobs report today.", "She works in the games industry now.",
+        "Open the users guide first.",
+        "She wrote “the dogs bone” on the card.", "He said \"the dogs bone\" twice.",
+    ] {
+        let edits = pause(text)
+        check(edits.isEmpty, "Unchanged: \(text.debugDescription) got \(edits.map(\.replacement))")
+    }
+    // A plural owner gets a plural possessive, if anything
+    let kidsToys = pause("My kids toys are everywhere.")
+    check(kidsToys.allSatisfy { $0.replacement == "kids'" }, "Plural owner suggests kids': \(kidsToys.map(\.replacement))")
+
+    // Following noun means it's a possessive, not a stray plural apostrophe
+    let possessiveText = "The CEO's office has 1990's fashion and the apple's skin is red."
+    let possessiveKept = ApostrophePause.pauseEdits(
+        paragraph: possessiveText,
+        paragraphRange: NSRange(location: 0, length: (possessiveText as NSString).length),
+        documentText: possessiveText,
+        caret: (possessiveText as NSString).length,
+        flavor: .github,
+        mode: .copyedit,
+        isActive: { !$0.isTypography }
+    )
+    check(possessiveKept.isEmpty,
+          "Possessives before nouns are not stripped as stray plurals: \(possessiveKept.map(\.original))")
+
+    // Missing possessives: low-confidence suggestion
+    let missingText = "I found the dogs bone under the porch."
+    let missingEdits = ApostrophePause.pauseEdits(
+        paragraph: missingText,
+        paragraphRange: NSRange(location: 0, length: (missingText as NSString).length),
+        documentText: missingText,
+        caret: (missingText as NSString).length,
+        flavor: .github,
+        mode: .copyedit,
+        isActive: { !$0.isTypography }
+    )
+    check(missingEdits.map(\.original) == ["dogs"] && missingEdits.map(\.replacement) == ["dog's"],
+          "Missing possessive detected with straight quote when curly quotes off: \(missingEdits)")
+    check(missingEdits.allSatisfy { $0.rules == [.contraction] && ($0.confidence ?? 1) < GrammarVoice.autoConfidenceThreshold },
+          "Missing possessive is low-confidence suggestion")
+
+    let missingCurlyEdits = ApostrophePause.pauseEdits(
+        paragraph: missingText,
+        paragraphRange: NSRange(location: 0, length: (missingText as NSString).length),
+        documentText: missingText,
+        caret: (missingText as NSString).length,
+        flavor: .github,
+        mode: .copyedit,
+        isActive: { _ in true }
+    )
+    check(missingCurlyEdits.map(\.replacement) == ["dog’s"] && missingCurlyEdits.first?.rules == [.contraction, .curlyQuotes],
+          "Missing possessive uses curly apostrophe when curlyQuotes is active")
+
+    // Negative cases: plural noun + verb, compound noun, protected code, caret word
+    let negativeText = "The dogs bark at the settings page and `apple's`."
+    let negativeEdits = ApostrophePause.pauseEdits(
+        paragraph: negativeText,
+        paragraphRange: NSRange(location: 0, length: (negativeText as NSString).length),
+        documentText: negativeText,
+        caret: (negativeText as NSString).length,
+        flavor: .github,
+        mode: .copyedit,
+        isActive: { !$0.isTypography }
+    )
+    check(negativeEdits.isEmpty, "Plural noun + verb, compound noun, and code stay untouched: \(negativeEdits.map(\.original))")
+
+    let caretText = "I bought CD's"
+    let caretEdits = ApostrophePause.pauseEdits(
+        paragraph: caretText,
+        paragraphRange: NSRange(location: 0, length: (caretText as NSString).length),
+        documentText: caretText,
+        caret: (caretText as NSString).length,
+        flavor: .github,
+        mode: .copyedit,
+        isActive: { !$0.isTypography }
+    )
+    check(caretEdits.isEmpty, "Word at the caret is not edited on pause: \(caretEdits.map(\.original))")
 }
 
 print("\(passes) passed, \(failures) failed")

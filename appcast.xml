@@ -3,12 +3,12 @@
     <channel>
         <title>Swash</title>
         <item>
-            <title>1.66.1</title>
-            <pubDate>Sat, 05 Dec 2026 20:20:16 +0000</pubDate>
-            <sparkle:version>369</sparkle:version>
-            <sparkle:shortVersionString>1.66.1</sparkle:shortVersionString>
+            <title>1.70.0</title>
+            <pubDate>Mon, 07 Dec 2026 11:28:23 +0000</pubDate>
+            <sparkle:version>379</sparkle:version>
+            <sparkle:shortVersionString>1.70.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>15.7</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/Pixerate/Swash/releases/download/v1.66.1/Swash-macOS.zip" length="47464932" type="application/octet-stream" sparkle:edSignature="Tn1AbNIu+e5QTJFqD9qm/h790Lr/5CKZYKd9ycQBQayACE9r/sOYXYEfcu7sRkIF9GnNG7DjRJ0UwqgpsU/eAw=="/>
+            <enclosure url="https://github.com/Pixerate/Swash/releases/download/v1.70.0/Swash-macOS.zip" length="47681983" type="application/octet-stream" sparkle:edSignature="gJ5v4ZW47V9/FlNqYjcBGaiNwQjqSOzEWeHsgFvxMzvCECmMqwCRslSKuQUegzbHHcQe/g384nAJd/UkSADPCg=="/>
         </item>
     </channel>
 </rss>

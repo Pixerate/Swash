@@ -115,11 +115,6 @@ extension WritingOptions {
     }
 }
 
-/// App settings keys for user-configurable preferences.
-nonisolated enum AppSettings {
-    static let showEmptyLineInsertAffordance = "showEmptyLineInsertAffordance"
-}
-
 extension FocusUnit {
     /// The part of `text` that stays at full strength around `selection`.
     static func range(_ unit: FocusUnit, around selection: NSRange, in text: NSString) -> NSRange {
@@ -248,12 +243,15 @@ struct WritingModeCommands: Commands {
             Toggle("Focus Mode", isOn: aids.focusMode)
                 .keyboardShortcut("d", modifiers: [.command, .shift])
                 .disabled(!state.aidsEnabled)
-            Picker("Focus On", selection: aids.focusUnit) {
-                ForEach(FocusUnit.allCases) { unit in
-                    Text(unit.title).tag(unit)
+            // The unit only matters while Focus Mode is on (#381)
+            if aids.wrappedValue.focusMode {
+                Picker("Focus On", selection: aids.focusUnit) {
+                    ForEach(FocusUnit.allCases) { unit in
+                        Text(unit.title).tag(unit)
+                    }
                 }
+                .disabled(!state.aidsEnabled)
             }
-            .disabled(!state.aidsEnabled)
             Toggle("Typewriter Scrolling", isOn: aids.typewriter)
                 .keyboardShortcut("t", modifiers: [.command, .control])
                 .disabled(!state.aidsEnabled)

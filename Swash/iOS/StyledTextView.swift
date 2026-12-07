@@ -25,8 +25,6 @@ struct StyledTextView: UIViewRepresentable {
     var writingOptions = WritingOptions()
     /// Font, size (already adjusted for Dynamic Type), line width and theme (GOTCHAS #43).
     var typography = EditorTypography()
-    /// Controls whether the insert affordance appears after a pause on an empty line.
-    var showEmptyLineInsertAffordance: Bool = true
     /// A change makes the next rebuild start a new text view instead of taking the kept one back
     /// (folder access granted: images need loading afresh).
     var reuseKey: AnyHashable? = nil
@@ -53,7 +51,6 @@ struct StyledTextView: UIViewRepresentable {
         textView.backgroundColor = typography.theme.background ?? .systemBackground
         textView.textContainerInset = UIEdgeInsets(top: 20, left: 14, bottom: 20, right: 14)
         context.coordinator.lastTypography = typography
-        context.coordinator.showEmptyLineInsertAffordance = showEmptyLineInsertAffordance
         textView.alwaysBounceVertical = true
         textView.keyboardDismissMode = .interactive
         textView.smartQuotesType = .no
@@ -106,10 +103,6 @@ struct StyledTextView: UIViewRepresentable {
         if coordinator.lastTypography != typography {
             coordinator.lastTypography = typography
             coordinator.applyTypography(in: textView)
-        }
-        // The kept coordinator (#65) takes the setting from here, not from its init
-        if coordinator.showEmptyLineInsertAffordance != showEmptyLineInsertAffordance {
-            coordinator.showEmptyLineInsertAffordance = showEmptyLineInsertAffordance
         }
         if !coordinator.insertAffordanceIsAvailable {
             coordinator.cancelInsertAffordanceTimer()
@@ -168,15 +161,6 @@ struct StyledTextView: UIViewRepresentable {
         private var animatesNextCentring = false
         /// The view's height when the insets were last applied; nil before the first, 0 before layout.
         private var insetsAppliedAtHeight: CGFloat?
-        var showEmptyLineInsertAffordance: Bool {
-            didSet {
-                guard showEmptyLineInsertAffordance != oldValue else { return }
-                if !showEmptyLineInsertAffordance {
-                    cancelInsertAffordanceTimer()
-                    textView?.hideInsertAffordance(animated: false)
-                }
-            }
-        }
 
         private var cachedOffsetMap: AttachmentOffsetMap?
         private var cachedParsedDocument: (text: String, flavor: MarkdownFlavor, document: MarkdownDocument)?
@@ -198,7 +182,6 @@ struct StyledTextView: UIViewRepresentable {
 
         init(_ parent: StyledTextView) {
             self.parent = parent
-            self.showEmptyLineInsertAffordance = parent.showEmptyLineInsertAffordance
             super.init()
         }
 
@@ -583,10 +566,11 @@ struct StyledTextView: UIViewRepresentable {
             return trimmed.isEmpty
         }
 
-        /// Whether the affordance can appear at all: the setting is on, formatting is (not
-        /// distraction-free), the document is being written and the flavour has blocks to insert (Slack mrkdwn has none of them).
+        /// Whether the affordance can appear at all: formatting is on (not distraction-free), the
+        /// document is being written and the flavour has blocks to insert (Slack mrkdwn has none of them).
+        /// There's no setting to turn it off (#385).
         var insertAffordanceIsAvailable: Bool {
-            showEmptyLineInsertAffordance && parent.formattingEnabled && parent.controller.isWriting && parent.flavor != .slack
+            parent.formattingEnabled && parent.controller.isWriting && parent.flavor != .slack
         }
 
         /// Whether the empty line at the caret takes a new block: not a blank line inside fenced or
@@ -1302,7 +1286,8 @@ final class StyledUITextView: MarkdownEditingTextView {
         }
 
         let wasShowing = button.isShowing
-        button.frame = Self.insertAffordanceFrame(at: caretRect)
+        let rightToLeft = selectedTextRange.map { insertAffordanceIsRightToLeft(at: $0.start) } ?? false
+        button.place(in: Self.insertAffordanceFrame(at: caretRect, rightToLeft: rightToLeft))
         button.fadeIn()
         guard !wasShowing, UIAccessibility.isVoiceOverRunning else { return }
         // Queued after whatever VoiceOver is reading; the Insert Block action on the text view (or
@@ -1312,10 +1297,20 @@ final class StyledUITextView: MarkdownEditingTextView {
                                                           attributes: [.accessibilitySpeechQueueAnnouncement: true]))
     }
 
-    /// The affordance's 24-point circle, centred on the caret.
-    static func insertAffordanceFrame(at caret: CGRect) -> CGRect {
+    /// The affordance's 24-point circle, just after the caret in the line's writing direction, so
+    /// it never covers the caret (#382). The leading margin is too narrow for it on iPhone, so it
+    /// sits on the (empty) line itself on every device, and the line's first keystroke hides it.
+    static func insertAffordanceFrame(at caret: CGRect, rightToLeft: Bool = false) -> CGRect {
         let size: CGFloat = 24
-        return CGRect(x: caret.minX - size / 2, y: caret.midY - size / 2, width: size, height: size)
+        // Clear of the caret by more than the 44-point hit area's 10-point overhang
+        let gap: CGFloat = 12
+        let x = rightToLeft ? caret.minX - gap - size : caret.maxX + gap
+        return CGRect(x: x, y: caret.midY - size / 2, width: size, height: size)
+    }
+
+    /// Whether the line at the caret runs right to left (an empty line takes the typing direction).
+    func insertAffordanceIsRightToLeft(at position: UITextPosition) -> Bool {
+        baseWritingDirection(for: position, in: .forward) == .rightToLeft
     }
 
     /// While the affordance shows, VoiceOver users reach it from the text view (an element that
@@ -1356,7 +1351,7 @@ final class StyledUITextView: MarkdownEditingTextView {
         guard let selectedTextRange = selectedTextRange else { return }
         let caret = caretRect(for: selectedTextRange.start)
         guard !caret.isNull, !caret.isInfinite else { return }
-        button.frame = Self.insertAffordanceFrame(at: caret)
+        button.place(in: Self.insertAffordanceFrame(at: caret, rightToLeft: insertAffordanceIsRightToLeft(at: selectedTextRange.start)))
     }
 
     // MARK: - Caret geometry
@@ -1960,23 +1955,45 @@ final class InsertAffordanceButton: UIButton {
     /// Shown, or fading in.
     var isShowing: Bool { !isHidden && alpha > 0 }
 
+    /// Moves the circle without disturbing a running scale: `frame` is undefined while the
+    /// transform isn't the identity.
+    func place(in frame: CGRect) {
+        bounds = CGRect(origin: .zero, size: frame.size)
+        center = CGPoint(x: frame.midX, y: frame.midY)
+    }
+
+    /// Appears after a pause on an empty line (#396): fades in while growing from just under full
+    /// size, on the chrome spring (`SwashMotion`); a fade alone with Reduce Motion. From the current
+    /// state, so a hide part-way through simply stops it.
     func fadeIn() {
-        layer.removeAllAnimations()
-        isHidden = false
         isAccessibilityElement = true
-        UIView.animate(withDuration: 0.25, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+        if isHidden || alpha == 0 {
+            isHidden = false
+            alpha = 0
+            if !SwashMotion.reduceMotion {
+                transform = CGAffineTransform(scaleX: SwashMotion.enteringScale, y: SwashMotion.enteringScale)
+            }
+        }
+        SwashMotion.animate {
             self.alpha = 1
+            self.transform = .identity
         }
     }
 
+    /// Fades out the way it came in. The text view hides it at once instead whenever the person
+    /// types, moves the caret or scrolls (`hideImmediate`), so it never lingers over new text.
     func fadeOut() {
-        layer.removeAllAnimations()
         isAccessibilityElement = false
-        UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .curveEaseIn], animations: {
+        let reduceMotion = SwashMotion.reduceMotion
+        SwashMotion.animate({
             self.alpha = 0
-        }, completion: { finished in
-            if finished && self.alpha == 0 {
+            if !reduceMotion {
+                self.transform = CGAffineTransform(scaleX: SwashMotion.enteringScale, y: SwashMotion.enteringScale)
+            }
+        }, completion: { _ in
+            if self.alpha == 0 {
                 self.isHidden = true
+                self.transform = .identity
             }
         })
     }
@@ -1985,6 +2002,7 @@ final class InsertAffordanceButton: UIButton {
         layer.removeAllAnimations()
         isAccessibilityElement = false
         alpha = 0
+        transform = .identity
         isHidden = true
     }
 }
