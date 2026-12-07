@@ -2,10 +2,10 @@
 //  DocumentToolbar.swift
 //  Swash
 //
-//  Opt-in customizable toolbar items for the macOS document window (ContentView,
-//  .toolbar(id: "mainToolbar")). Every item stays declared unconditionally with
-//  .defaultCustomization(.hidden) so Customize Toolbar always offers the full set
-//  and transitioning from reading to writing never reshuffles the bar.
+//  Customizable toolbar items for the macOS document window (ContentView,
+//  .toolbar(id: "mainToolbar")). Every item stays declared unconditionally so
+//  Customize Toolbar always offers the full set and transitioning from reading to
+//  writing never reshuffles the bar. All but Find are opt-in (.defaultCustomization(.hidden)).
 //
 
 #if os(macOS)
@@ -70,7 +70,8 @@ struct FindToolbarContent: CustomizableToolbarContent {
         ToolbarItem(id: "find", placement: .primaryAction) {
             InlineFindToolbarField(model: inlineFind, canReplace: canEdit, isDisabled: distractionFree)
         }
-        .defaultCustomization(.hidden)
+        // In the default toolbar, at the trailing end as in Notes: clicking it opens the search
+        // field in place (#394). Find & Replace stays opt-in; the field's menu offers it.
 
         ToolbarItem(id: "findAndReplace", placement: .primaryAction) {
             Button { onFind(true) } label: {
