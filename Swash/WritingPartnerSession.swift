@@ -261,6 +261,8 @@ final class WritingPartnerSession {
 
     // MARK: - Bandleader & Pause Tier (#101, #120)
     private var testingBandleader: (any WritingBandleader)?
+    /// Whether a test bandleader comes with Swash Pro (`setBandleaderForTesting(_:hasPro:)`).
+    private var testingBandleaderHasPro = true
     private var activeBandleader: (any WritingBandleader)?
     private var pauseDetector: WritingPauseDetector = WritingPauseDetector()
     private let sessionMemory: BandleaderSessionMemory = BandleaderSessionMemory()
@@ -282,7 +284,7 @@ final class WritingPartnerSession {
     }
 
     private var effectiveMode: WritingPartnerMode {
-        let hasPro = testingBandleader != nil
+        let hasPro = (testingBandleader != nil && testingBandleaderHasPro)
             || MainActor.assumeIsolated { WritingBandleaderFactory.overrideBandleader != nil }
             || WritingBandleaderFactory.isPixerateAvailable()
         return WritingPartnerDefaults.effectiveMode(defaults, hasPro: hasPro)
@@ -2417,8 +2419,12 @@ final class WritingPartnerSession {
         activeBandleader
     }
 
-    func setBandleaderForTesting(_ bandleader: (any WritingBandleader)?) {
+    /// Uses `bandleader` instead of the factory's. A test bandleader counts as Swash Pro, so
+    /// Ghostwrite runs, unless `hasPro` is false: then a stored Ghostwrite runs as Copyedit, as it
+    /// does for someone whose Pro has lapsed (#268, GOTCHAS #178).
+    func setBandleaderForTesting(_ bandleader: (any WritingBandleader)?, hasPro: Bool = true) {
         self.testingBandleader = bandleader
+        self.testingBandleaderHasPro = hasPro
         self.activeBandleader = bandleader
     }
 
