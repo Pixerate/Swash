@@ -94,7 +94,7 @@ private struct FolderBrowserView: View {
         } detail: {
             detail
         }
-        .toolbar { sidebarToggle }
+        .toolbar(id: "folderToolbar") { sidebarToggle }
         .navigationTitle(workspace.folderURL.lastPathComponent)
         .navigationSubtitle(workspace.selectedFile.map { workspace.relativePath(of: $0) } ?? "")
     }
@@ -183,14 +183,17 @@ private struct FolderBrowserView: View {
 
     /// The sidebar button in the same place as a document window's (#324). Swash's own, declared on
     /// the window's root where it never comes and goes: SwiftUI's would share an identifier with
-    /// every other window's "mainToolbar" (GOTCHAS #62).
-    private var sidebarToggle: some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
+    /// every other window's "mainToolbar" (GOTCHAS #62). It has its own toolbar and item identifiers:
+    /// an item without one gets a new random identifier on every update, and AppKit then crashes
+    /// sizing the replaced item ("min/max size is nan", #323, GOTCHAS #174).
+    private var sidebarToggle: some CustomizableToolbarContent {
+        ToolbarItem(id: "folderSidebar", placement: .navigation) {
             Toggle(isOn: isSidebarShown) {
                 Label("Sidebar", systemImage: "sidebar.left")
             }
             .help(columnVisibility != .detailOnly ? "Hide the sidebar" : "Show the sidebar")
         }
+        .customizationBehavior(.disabled)
     }
 
     private var isSidebarShown: Binding<Bool> {
