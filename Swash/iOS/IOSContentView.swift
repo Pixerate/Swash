@@ -22,6 +22,7 @@ struct IOSContentView: View {
     @SceneStorage("outlineColumnVisible") private var outlineVisible = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editor = IOSEditorController()
     /// Whether this document is being read or written. `@State`, not scene storage: reopening the
     /// document, or the system restoring the scene, starts again (READING_AND_WRITING.md).
@@ -29,6 +30,11 @@ struct IOSContentView: View {
     @State private var showingSettings = false
     @State private var distractionFree = false
     @State private var partnerPaused = false
+    /// The bar's copy of `activity.isWriting`, set inside `SwashMotion.chrome` so the writing-only
+    /// items fade in as writing starts (#396), without animating everything else that update
+    /// touches (the editor, its insets). Starts as the activity does (`init`), so the bar never reads
+    /// `activity.isWriting` directly: that read would change the bar outside the animation.
+    @State private var barIsWriting: Bool
     /// Matches the find bar can't show in Formatted (in tables and images), or that Replace All
     /// skipped (#271).
     @State private var findHint: EditorFindHint?
@@ -74,6 +80,7 @@ struct IOSContentView: View {
         }
         model.fileURL = fileURL
         _activity = State(initialValue: model)
+        _barIsWriting = State(initialValue: model.isWriting)
     }
 
     /// What the document screen shows around the editor.
@@ -191,14 +198,12 @@ struct IOSContentView: View {
             editor.onPartnerPauseChange = { partnerPaused = $0 }
             editor.onRequestProPaywall = { features.showingProPaywall = true }
             editor.onFindHintChange = { hint in
-                withAnimation(.easeInOut(duration: 0.2)) { findHint = hint }
+                withAnimation(SwashMotion.chrome()) { findHint = hint }
             }
             editor.onFormatCommand = { handleFormatCommand($0) }
             sceneActions.onFormatCommand = { handleFormatCommand($0) }
             sceneActions.onToggleDistractionFree = {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    distractionFree.toggle()
-                }
+                withChromeAnimation { distractionFree.toggle() }
             }
             sceneActions.onSelectViewMode = { viewMode = $0 }
             sceneActions.onShowProPaywall = { features.showingProPaywall = true }
@@ -209,6 +214,15 @@ struct IOSContentView: View {
         }
         .onChange(of: document.flavor) { _, flavor in
             editor.flavor = flavor
+        }
+        .onChange(of: activity.isWriting) { _, isWriting in
+            // On the next turn of the run loop: set in the same update as the change (which UIKit
+            // starts, from the text view taking focus), the bar took the new items without animating
+            // (GOTCHAS #170)
+            let motion = SwashMotion.chrome(reduceMotion: reduceMotion)
+            DispatchQueue.main.async {
+                withAnimation(motion) { barIsWriting = isWriting }
+            }
         }
         .onChange(of: viewMode) { _, _ in
             findHint = nil
@@ -274,15 +288,17 @@ struct IOSContentView: View {
                 distractionFreeControl
                     .padding(.trailing, 16)
                     .padding(.top, 8)
+                    // Grows out of the corner the bar's items left from, and shrinks back into it
+                    .transition(SwashMotion.popTransition(anchor: .topTrailing, reduceMotion: reduceMotion))
             }
         }
         .overlay(alignment: .bottom) {
             // Above the find bar, which sits over the keyboard or at the bottom of the screen
             if let findHint, viewMode == .preview {
                 EditorFindHintView(hint: findHint, onShowInSource: { showInSource(findHint) },
-                                   onDismiss: { self.findHint = nil })
+                                   onDismiss: { withAnimation(SwashMotion.chrome(reduceMotion: reduceMotion)) { self.findHint = nil } })
                     .padding(.bottom, 8)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(SwashMotion.edgeTransition(.bottom, reduceMotion: reduceMotion))
             }
         }
         .safeAreaBar(edge: .top) {
@@ -410,7 +426,7 @@ struct IOSContentView: View {
     }
 
     private func exitDistractionFree() {
-        withAnimation(.easeInOut(duration: 0.2)) {
+        withAnimation(SwashMotion.chrome(reduceMotion: reduceMotion)) {
             distractionFree = false
         }
     }
@@ -455,7 +471,7 @@ struct IOSContentView: View {
     private var toolbar: some ToolbarContent {
         IOSDocumentToolbar(model: features, text: document.text, editor: editor,
                            regularWidth: horizontalSizeClass == .regular,
-                           isWriting: activity.isWriting, aids: activity.aidsBinding,
+                           isWriting: barIsWriting, aids: activity.aidsBinding,
                            distractionFree: $distractionFree, partnerPaused: $partnerPaused,
                            viewMode: $viewMode, flavor: flavorBinding,
                            isSharing: features.exporting != nil,

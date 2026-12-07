@@ -1122,9 +1122,9 @@ final class IOSDocumentFeaturesModel {
 
     /// Typesets the document, writes it to a temporary file and offers it in the share sheet.
     func export(_ format: IOSExportFormat, source: DocumentExporter.Source, completion: ((Result<URL, Error>) -> Void)? = nil) {
-        withAnimation { exporting = "Preparing \(format.rawValue)…" }
+        withChromeAnimation { exporting = "Preparing \(format.rawValue)…" }
         Task {
-            defer { withAnimation { exporting = nil } }
+            defer { withChromeAnimation { exporting = nil } }
             do {
                 let url = try await Self.writeExportFile(format, source: source)
                 IOSPresenter.share([url], subject: source.title)
@@ -1317,9 +1317,7 @@ struct IOSDocumentMoreMenuContent: View {
                 Section {
                     IOSWritingAidsMenuItems(aids: aids)
                     Button("Distraction-Free Writing", systemImage: "arrow.up.left.and.arrow.down.right") {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            distractionFree.wrappedValue = true
-                        }
+                        withChromeAnimation { distractionFree.wrappedValue = true }
                     }
                 }
             }
@@ -1392,9 +1390,7 @@ struct IOSWritingAidsMenuItems: View {
         Toggle("Focus Mode", systemImage: "viewfinder", isOn: Binding(
             get: { aids.wrappedValue.focusMode },
             set: { newValue in
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    aids.wrappedValue.focusMode = newValue
-                }
+                withChromeAnimation { aids.wrappedValue.focusMode = newValue }
             }
         ))
         // The unit only matters while Focus Mode is on (#381). A "Focus On" submenu with the current
@@ -1533,7 +1529,8 @@ struct IOSDocumentFeatures: ViewModifier {
                 .padding(.vertical, 10)
                 .background(.regularMaterial, in: Capsule())
                 .padding(.bottom, 24)
-                .transition(.opacity)
+                // Grows up from where it sits over the bottom edge, and shrinks back into it (#396)
+                .transition(SwashMotion.popTransition(anchor: .bottom))
             }
         }
         .alert("Couldn’t Export", isPresented: Binding(get: { model.exportError != nil }, set: { if !$0 { model.exportError = nil } })) {

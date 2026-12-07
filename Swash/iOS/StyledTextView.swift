@@ -1287,7 +1287,7 @@ final class StyledUITextView: MarkdownEditingTextView {
 
         let wasShowing = button.isShowing
         let rightToLeft = selectedTextRange.map { insertAffordanceIsRightToLeft(at: $0.start) } ?? false
-        button.frame = Self.insertAffordanceFrame(at: caretRect, rightToLeft: rightToLeft)
+        button.place(in: Self.insertAffordanceFrame(at: caretRect, rightToLeft: rightToLeft))
         button.fadeIn()
         guard !wasShowing, UIAccessibility.isVoiceOverRunning else { return }
         // Queued after whatever VoiceOver is reading; the Insert Block action on the text view (or
@@ -1351,7 +1351,7 @@ final class StyledUITextView: MarkdownEditingTextView {
         guard let selectedTextRange = selectedTextRange else { return }
         let caret = caretRect(for: selectedTextRange.start)
         guard !caret.isNull, !caret.isInfinite else { return }
-        button.frame = Self.insertAffordanceFrame(at: caret, rightToLeft: insertAffordanceIsRightToLeft(at: selectedTextRange.start))
+        button.place(in: Self.insertAffordanceFrame(at: caret, rightToLeft: insertAffordanceIsRightToLeft(at: selectedTextRange.start)))
     }
 
     // MARK: - Caret geometry
@@ -1955,23 +1955,45 @@ final class InsertAffordanceButton: UIButton {
     /// Shown, or fading in.
     var isShowing: Bool { !isHidden && alpha > 0 }
 
+    /// Moves the circle without disturbing a running scale: `frame` is undefined while the
+    /// transform isn't the identity.
+    func place(in frame: CGRect) {
+        bounds = CGRect(origin: .zero, size: frame.size)
+        center = CGPoint(x: frame.midX, y: frame.midY)
+    }
+
+    /// Appears after a pause on an empty line (#396): fades in while growing from just under full
+    /// size, on the chrome spring (`SwashMotion`); a fade alone with Reduce Motion. From the current
+    /// state, so a hide part-way through simply stops it.
     func fadeIn() {
-        layer.removeAllAnimations()
-        isHidden = false
         isAccessibilityElement = true
-        UIView.animate(withDuration: 0.25, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+        if isHidden || alpha == 0 {
+            isHidden = false
+            alpha = 0
+            if !SwashMotion.reduceMotion {
+                transform = CGAffineTransform(scaleX: SwashMotion.enteringScale, y: SwashMotion.enteringScale)
+            }
+        }
+        SwashMotion.animate {
             self.alpha = 1
+            self.transform = .identity
         }
     }
 
+    /// Fades out the way it came in. The text view hides it at once instead whenever the person
+    /// types, moves the caret or scrolls (`hideImmediate`), so it never lingers over new text.
     func fadeOut() {
-        layer.removeAllAnimations()
         isAccessibilityElement = false
-        UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .curveEaseIn], animations: {
+        let reduceMotion = SwashMotion.reduceMotion
+        SwashMotion.animate({
             self.alpha = 0
-        }, completion: { finished in
-            if finished && self.alpha == 0 {
+            if !reduceMotion {
+                self.transform = CGAffineTransform(scaleX: SwashMotion.enteringScale, y: SwashMotion.enteringScale)
+            }
+        }, completion: { _ in
+            if self.alpha == 0 {
                 self.isHidden = true
+                self.transform = .identity
             }
         })
     }
@@ -1980,6 +2002,7 @@ final class InsertAffordanceButton: UIButton {
         layer.removeAllAnimations()
         isAccessibilityElement = false
         alpha = 0
+        transform = .identity
         isHidden = true
     }
 }
