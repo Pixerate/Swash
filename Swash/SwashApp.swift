@@ -62,6 +62,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     
+    /// File › Open… reaches the app delegate before SwiftUI's document controller in the
+    /// responder chain; this panel also takes folders (GOTCHAS #175).
+    @objc func openDocument(_ sender: Any?) {
+        DocumentOpener.shared.runOpenPanel(contentTypes: SwashDocument.readableContentTypes)
+    }
+
     func application(_ sender: NSApplication, openFiles filenames: [String]) {
         DocumentOpener.shared.open(filenames.map { URL(fileURLWithPath: $0) })
         sender.reply(toOpenOrPrint: .success)
@@ -170,7 +176,7 @@ struct SwashApp: App {
         }
         .windowToolbarStyle(.unified)
         .defaultSize(width: 1040, height: 750)
-        // Folder windows open only through File › Open Folder…, not File › New
+        // Folder windows open only through File › Open… with a folder, not File › New
         .commandsRemoved()
 
         Settings {
