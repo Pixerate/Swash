@@ -4,7 +4,7 @@
 //
 //  A window for a whole folder: a sidebar lists its Markdown files and subfolders as a tree,
 //  filters them by name and searches their text, and the editor shows the selected file. Links to
-//  other notes in the folder open in the same window. Opened with File › Open Folder… (⇧⌘O).
+//  other notes in the folder open in the same window. Opened by choosing a folder in File › Open… (⌘O).
 //
 
 #if os(macOS)
@@ -45,18 +45,9 @@ struct FolderWindowView: View {
         }
     }
 
-    /// Asks for a folder and opens it in a folder window.
-    static func chooseFolder(openWindow: OpenWindowAction) {
-        let panel = NSOpenPanel()
-        panel.title = "Open Folder"
-        panel.message = "Choose a folder of Markdown files."
-        panel.prompt = "Open"
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        // Keeps a bookmark so the window can be restored after a relaunch
+    /// Opens `url`, a folder the person chose, in a folder window. Keeps a bookmark so the window
+    /// can be restored after a relaunch.
+    static func open(_ url: URL, openWindow: OpenWindowAction) {
         FolderAccessManager.shared.grantAccess(to: url) { _ in
             openWindow(id: Self.windowID, value: url.standardizedFileURL)
         }
@@ -631,17 +622,17 @@ private struct SaveFailureAlertModifier: ViewModifier {
     }
 }
 
-/// File › Open Folder…
+/// Folders open through File › Open…, Finder and the Dock (`DocumentOpener`); this hands it
+/// SwiftUI's `openWindow`, which only views and commands can read. Also File › New File in Folder.
 struct OpenFolderCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     @FocusedValue(\.folderActions) private var folderActions
 
     var body: some Commands {
+        let _ = (DocumentOpener.shared.folderHandler = { [openWindow] url in
+            FolderWindowView.open(url, openWindow: openWindow)
+        })
         CommandGroup(after: .newItem) {
-            Button("Open Folder…") {
-                FolderWindowView.chooseFolder(openWindow: openWindow)
-            }
-            .keyboardShortcut("o", modifiers: [.command, .shift])
             // In a folder window: a Markdown file beside the selected one (#325)
             Button("New File in Folder") { folderActions?.newFile() }
                 .keyboardShortcut("n", modifiers: [.command, .option])
