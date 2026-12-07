@@ -53,6 +53,22 @@ final class IOSEditorController {
 
     var isAttached: Bool { textView != nil }
 
+    /// The toolbar's search field (#394), kept here so it outlives editor rebuilds.
+    let inlineFind = InlineFindModel()
+
+    init() {
+        inlineFind.resolveTarget = { [weak self] in self?.textView }
+        inlineFind.presentReplace = { [weak self] query in
+            guard self?.enterWriting(.command, focus: false) == true else { return }
+            self?.textView?.presentFind(showingReplace: true, query: query)
+        }
+        inlineFind.presentFindBar = { [weak self] query in
+            self?.textView?.presentFind(showingReplace: false, query: query)
+            // Setting the bar's text doesn't search: go to the first match, as typing would
+            DispatchQueue.main.async { self?.textView?.editorFindInteraction?.findNext() }
+        }
+    }
+
     /// Whether the writing partner is paused for this document (#112, #109). Kept here rather than
     /// in the editor's session, so switching between Source and Formatted keeps it.
     private(set) var partnerPaused = false
@@ -113,6 +129,7 @@ final class IOSEditorController {
 
         self.textView = textView
         textView.controller = self
+        if isNewEditor { inlineFind.targetDidChange() }
         if isNewEditor, let handoff {
             textView.setMarkdownSelection(handoff.selection)
             if handoff.hadFocus && isWriting {
@@ -268,6 +285,15 @@ final class IOSEditorController {
     /// Shows the find bar (with Replace when `showingReplace`) in the editor on screen.
     func presentFind(showingReplace: Bool) {
         textView?.presentFind(showingReplace: showingReplace)
+    }
+
+    /// Find: the toolbar's search field where the toolbar shows it (#394), the find bar elsewhere.
+    func find() {
+        if inlineFind.isHosted {
+            inlineFind.begin()
+        } else {
+            presentFind(showingReplace: false)
+        }
     }
 
     /// Searches for `query` in the editor that attaches next, once it's on screen.
@@ -591,6 +617,7 @@ class MarkdownEditingTextView: UITextView {
     override func layoutSubviews() {
         super.layoutSubviews()
         keepReadingPositionAcrossWidthChange()
+        inlineFindHighlights?.layoutIfWidthChanged(in: self)
     }
 
     /// Restores the reading position once the width or top inset has changed. Called after layout
@@ -843,6 +870,8 @@ class MarkdownEditingTextView: UITextView {
     private(set) var textSearcher: EditorTextSearcher?
     private nonisolated(unsafe) var storageObserver: NSObjectProtocol?
     private var isFindRefreshScheduled = false
+    /// The toolbar search's highlights (#394), while it runs.
+    var inlineFindHighlights: InlineFindHighlights?
 
     /// UITextView's find actions (`find(_:)`, the system's Find menu items) present this one.
     override var findInteraction: UIFindInteraction? { editorFindInteraction }
@@ -859,7 +888,10 @@ class MarkdownEditingTextView: UITextView {
         ) { [weak self] notification in
             let characters = (notification.object as? NSTextStorage)?.editedMask.contains(.editedCharacters) ?? true
             MainActor.assumeIsolated {
-                if characters { self?.scheduleFindRefresh() }
+                if characters {
+                    self?.scheduleFindRefresh()
+                    self?.controller?.inlineFind.textDidChange()
+                }
             }
         }
     }
@@ -886,16 +918,34 @@ class MarkdownEditingTextView: UITextView {
         return [find, replace, next, previous]
     }
 
-    @objc private func showFindNavigator() { presentFind(showingReplace: false) }
-    @objc private func showFindAndReplaceNavigator() { presentFind(showingReplace: true) }
+    @objc private func showFindNavigator() {
+        guard let controller, controller.inlineFind.isHosted else { return presentFind(showingReplace: false) }
+        controller.inlineFind.begin(query: selectedSearchText)
+    }
+
+    @objc private func showFindAndReplaceNavigator() {
+        if let inline = controller?.inlineFind, inline.isActive {
+            return inline.showReplace()
+        }
+        presentFind(showingReplace: true)
+    }
+
+    /// The selection, as a search, when it's a short run of text on one line.
+    private var selectedSearchText: String? {
+        guard selectedRange.length > 0, selectedRange.length <= 200 else { return nil }
+        let text = textStorage.attributedSubstring(from: selectedRange).string
+        return text.contains(where: \.isNewline) ? nil : text
+    }
 
     @objc private func findNextMatch() {
+        if let inline = controller?.inlineFind, inline.isActive { return inline.next() }
         guard let interaction = editorFindInteraction else { return }
         guard interaction.activeFindSession != nil else { return presentFind(showingReplace: false) }
         interaction.findNext()
     }
 
     @objc private func findPreviousMatch() {
+        if let inline = controller?.inlineFind, inline.isActive { return inline.previous() }
         guard let interaction = editorFindInteraction else { return }
         guard interaction.activeFindSession != nil else { return presentFind(showingReplace: false) }
         interaction.findPrevious()
@@ -904,6 +954,8 @@ class MarkdownEditingTextView: UITextView {
     /// Shows the find bar, searching for `query` if given (otherwise the last search).
     func presentFind(showingReplace: Bool, query: String? = nil) {
         guard let interaction = editorFindInteraction else { return }
+        // One search at a time: the toolbar's field closes as the bar opens
+        controller?.inlineFind.end(focusEditor: false)
         if let query { interaction.searchText = query }
         interaction.presentFindNavigator(showingReplace: showingReplace)
     }
@@ -2733,6 +2785,95 @@ private extension UIView {
             if let found = subview.firstResponderView { return found }
         }
         return nil
+    }
+}
+
+// MARK: - Find in the toolbar (#394)
+
+extension MarkdownEditingTextView: InlineFindTarget {
+    var inlineFindString: NSString { textStorage.string as NSString }
+    var inlineFindSelection: NSRange { selectedRange }
+    var inlineFindHasFocus: Bool { isFirstResponder }
+
+    func showInlineFindMatches(_ matches: [NSRange], current: Int?, reveal: Bool) {
+        let highlights = inlineFindHighlights ?? InlineFindHighlights(in: self)
+        inlineFindHighlights = highlights
+        highlights.show(matches, current: current, in: self)
+        if reveal, let current, current < matches.count, NSMaxRange(matches[current]) <= textStorage.length {
+            scrollRangeToVisible(matches[current])
+        }
+    }
+
+    func finishInlineFind(selecting range: NSRange?, focus: Bool) {
+        inlineFindHighlights?.remove()
+        inlineFindHighlights = nil
+        if let range, NSMaxRange(range) <= textStorage.length {
+            selectedRange = range
+        }
+        if focus { becomeFirstResponder() }
+    }
+}
+
+/// Highlights for the toolbar search, drawn beneath the text. Not UITextView's found-text
+/// decorations, which draw only while a find session (the find bar) is up, and not the layout
+/// manager's temporary attributes, which iOS doesn't have (GOTCHAS #171). Shape layers in the
+/// text view's content coordinates, so they scroll with the text.
+@MainActor
+final class InlineFindHighlights {
+    private let others = CAShapeLayer()
+    private let current = CAShapeLayer()
+    private var matches: [NSRange] = []
+    private var currentIndex: Int?
+    private var laidOutWidth: CGFloat = 0
+
+    init(in textView: UITextView) {
+        others.fillColor = UIColor.systemYellow.withAlphaComponent(0.35).cgColor
+        current.fillColor = UIColor.systemYellow.cgColor
+        // Beneath the text container view, which draws the text
+        textView.layer.insertSublayer(current, at: 0)
+        textView.layer.insertSublayer(others, at: 0)
+    }
+
+    nonisolated deinit {}
+
+    func show(_ matches: [NSRange], current index: Int?, in textView: UITextView) {
+        self.matches = matches
+        currentIndex = index
+        layout(in: textView)
+    }
+
+    /// The text reflowed (a rotation, a fold, the sidebar): the highlights follow.
+    func layoutIfWidthChanged(in textView: UITextView) {
+        guard textView.bounds.width != laidOutWidth else { return }
+        layout(in: textView)
+    }
+
+    func remove() {
+        others.removeFromSuperlayer()
+        current.removeFromSuperlayer()
+    }
+
+    private func layout(in textView: UITextView) {
+        laidOutWidth = textView.bounds.width
+        let layoutManager = textView.layoutManager
+        let container = textView.textContainer
+        let length = textView.textStorage.length
+        let inset = textView.textContainerInset
+        let otherPath = UIBezierPath()
+        let currentPath = UIBezierPath()
+        for (index, range) in matches.enumerated() where NSMaxRange(range) <= length {
+            let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            layoutManager.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                                  in: container) { rect, _ in
+                let box = UIBezierPath(roundedRect: rect.offsetBy(dx: inset.left, dy: inset.top).insetBy(dx: -1, dy: 0), cornerRadius: 3)
+                (index == self.currentIndex ? currentPath : otherPath).append(box)
+            }
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        others.path = otherPath.cgPath
+        current.path = currentPath.cgPath
+        CATransaction.commit()
     }
 }
 

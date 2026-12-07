@@ -85,6 +85,22 @@ struct PartnerMenuState: Equatable {
 final class SwashEditorController {
     weak var textView: NSTextView?
     weak var coordinator: SwashTextView.Coordinator?
+    /// The toolbar's search field (#394), kept here so it outlives editor rebuilds.
+    @MainActor lazy var inlineFind: InlineFindModel = {
+        let model = InlineFindModel()
+        model.resolveTarget = { [weak self] in self?.textView as? SwashNSTextView }
+        model.presentReplace = { [weak self] query in
+            guard let self else { return }
+            FindPasteboard.setQuery(query)
+            guard self.enterWriting(.command, focus: false) else { return }
+            self.presentFind(showingReplace: true)
+        }
+        model.presentFindBar = { [weak self] query in
+            FindPasteboard.setQuery(query)
+            self?.presentFind(showingReplace: false)
+        }
+        return model
+    }()
     /// Whether the document is being read or written, set by `ContentView`, which owns it (one
     /// per document). The text view asks it and moves it into writing; nil only before the
     /// document screen first appears.
@@ -173,6 +189,8 @@ final class SwashEditorController {
     @MainActor
     func presentFind(showingReplace: Bool) {
         guard let textView = textView as? SwashNSTextView else { return }
+        // One search at a time: the toolbar's field closes as the bar opens
+        inlineFind.end(focusEditor: false)
         textView.window?.makeFirstResponder(textView)
         textView.textFinder.performAction(showingReplace ? .showReplaceInterface : .showFindInterface)
         textView.refreshFindHint()
@@ -858,7 +876,10 @@ class SwashNSTextView: NSTextView {
             ) { [weak self] notification in
                 let characters = (notification.object as? NSTextStorage)?.editedMask.contains(.editedCharacters) ?? true
                 MainActor.assumeIsolated {
-                    if characters { self?.textFinder.noteClientStringWillChange() }
+                    if characters {
+                        self?.textFinder.noteClientStringWillChange()
+                        (self?.delegate as? SwashTextView.Coordinator)?.parent.controller?.inlineFind.textDidChange()
+                    }
                 }
             }
         }
@@ -1784,6 +1805,7 @@ struct SwashTextView: NSViewRepresentable {
         controller?.coordinator = context.coordinator
         controller?.applyActivity()
         controller?.showPendingFind(in: textView, isNewEditor: isNewEditor)
+        if isNewEditor { controller?.inlineFind.targetDidChange() }
         if controller?.agentCarets != nil { controller?.attachAgentCarets() }
         
         // The binding usually just echoes what the editor published from its last edit: skip
@@ -3408,4 +3430,39 @@ struct SwashTextView: NSViewRepresentable {
         }
     }
 }
+// MARK: - Find in the toolbar (#394)
+
+extension SwashNSTextView: InlineFindTarget {
+    var inlineFindString: NSString { string as NSString }
+    var inlineFindSelection: NSRange { selectedRange() }
+    var inlineFindHasFocus: Bool { window?.firstResponder === self }
+
+    /// Temporary background colours (the layout manager's, so the storage and undo don't see them)
+    /// in the find highlight colour, the current match fully, and the find indicator on it.
+    func showInlineFindMatches(_ matches: [NSRange], current: Int?, reveal: Bool) {
+        guard let layoutManager else { return }
+        let length = (string as NSString).length
+        layoutManager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: length))
+        let color = NSColor.findHighlightColor
+        for (index, range) in matches.enumerated() where NSMaxRange(range) <= length {
+            layoutManager.addTemporaryAttribute(.backgroundColor, value: index == current ? color : color.withAlphaComponent(0.35),
+                                                forCharacterRange: range)
+        }
+        if reveal, let current, current < matches.count, NSMaxRange(matches[current]) <= length {
+            scrollRangeToVisible(matches[current])
+            showFindIndicator(for: matches[current])
+        }
+    }
+
+    func finishInlineFind(selecting range: NSRange?, focus: Bool) {
+        let length = (string as NSString).length
+        layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: length))
+        if let range, NSMaxRange(range) <= length {
+            setSelectedRange(range)
+            scrollRangeToVisible(range)
+        }
+        if focus { window?.makeFirstResponder(self) }
+    }
+}
+
 #endif

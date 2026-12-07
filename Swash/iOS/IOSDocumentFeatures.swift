@@ -1225,12 +1225,20 @@ struct IOSDocumentToolbar: ToolbarContent {
             }
             .overflowPriority(.low)
         }
-        ToolbarItem(placement: .primaryAction) {
-            // The only way into find without a hardware keyboard (#271); replace is offered in
-            // the find bar itself (#378)
-            Button("Find", systemImage: "magnifyingglass", action: actions.find)
+        // The only way into find without a hardware keyboard (#271). It turns into a search field
+        // in the bar (#394); Replace is in the field's menu, which opens the find bar (#378). As a
+        // field it keeps its place; as a button it gives way first.
+        if editor.inlineFind.isActive {
+            ToolbarItem(placement: .primaryAction) { findField }
+        } else {
+            ToolbarItem(placement: .primaryAction) { findField }
+                .overflowPriority(.low)
         }
-        .overflowPriority(.low)
+    }
+
+    private var findField: some View {
+        InlineFindToolbarField(model: editor.inlineFind,
+                               canReplace: isWriting || editor.activity?.canWrite == true)
     }
 
     private var actions: IOSDocumentMoreMenuContent.Actions {
@@ -1238,7 +1246,7 @@ struct IOSDocumentToolbar: ToolbarContent {
             outline: { model.showOutlineSheet(text: text, editor: editor) },
             info: { model.showInfo(text: text, editor: editor) },
             newDocument: { IOSDocumentToolbar.createNewDocument() },
-            find: { editor.presentFind(showingReplace: false) },
+            find: { editor.find() },
             undo: { editor.undo() },
             redo: { editor.redo() },
             settings: onShowSettings

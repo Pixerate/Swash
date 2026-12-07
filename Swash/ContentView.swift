@@ -372,6 +372,7 @@ struct ContentView: View {
                 selectionStatistics: selectionStatistics,
                 onToggleDistractionFree: { toggleDistractionFree() },
                 onShowPartnerEdits: { showPartnerEdits = true },
+                inlineFind: editor.inlineFind,
                 onFind: { showingReplace in
                     if showingReplace {
                         guard editor.enterWriting(.command, focus: false) else { return }

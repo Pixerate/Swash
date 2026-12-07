@@ -2,10 +2,10 @@
 //  DocumentToolbar.swift
 //  Swash
 //
-//  Opt-in customizable toolbar items for the macOS document window (ContentView,
-//  .toolbar(id: "mainToolbar")). Every item stays declared unconditionally with
-//  .defaultCustomization(.hidden) so Customize Toolbar always offers the full set
-//  and transitioning from reading to writing never reshuffles the bar.
+//  Customizable toolbar items for the macOS document window (ContentView,
+//  .toolbar(id: "mainToolbar")). Every item stays declared unconditionally so
+//  Customize Toolbar always offers the full set and transitioning from reading to
+//  writing never reshuffles the bar. All but Find are opt-in (.defaultCustomization(.hidden)).
 //
 
 #if os(macOS)
@@ -59,21 +59,19 @@ struct WritingAidsToolbarContent: CustomizableToolbarContent {
     }
 }
 
-/// Find and Find & Replace toolbar items.
+/// Find and Find & Replace toolbar items. Find turns into a search field in the toolbar (#394).
 struct FindToolbarContent: CustomizableToolbarContent {
     let canEdit: Bool
     let distractionFree: Bool
+    let inlineFind: InlineFindModel
     let onFind: (Bool) -> Void
 
     var body: some CustomizableToolbarContent {
         ToolbarItem(id: "find", placement: .primaryAction) {
-            Button { onFind(false) } label: {
-                Label("Find", systemImage: "magnifyingglass")
-            }
-            .help("Find text in this document (⌘F)")
-            .disabled(distractionFree)
+            InlineFindToolbarField(model: inlineFind, canReplace: canEdit, isDisabled: distractionFree)
         }
-        .defaultCustomization(.hidden)
+        // In the default toolbar, at the trailing end as in Notes: clicking it opens the search
+        // field in place (#394). Find & Replace stays opt-in; the field's menu offers it.
 
         ToolbarItem(id: "findAndReplace", placement: .primaryAction) {
             Button { onFind(true) } label: {
@@ -332,6 +330,7 @@ struct DocumentCustomizableToolbarContent: CustomizableToolbarContent {
     let selectionStatistics: MarkdownStatistics?
     let onToggleDistractionFree: () -> Void
     let onShowPartnerEdits: () -> Void
+    let inlineFind: InlineFindModel
     let onFind: (Bool) -> Void
     let onFormat: (FormatCommand) -> Void
     let onInsertImage: () -> Void
@@ -353,6 +352,7 @@ struct DocumentCustomizableToolbarContent: CustomizableToolbarContent {
         FindToolbarContent(
             canEdit: canEdit,
             distractionFree: distractionFree,
+            inlineFind: inlineFind,
             onFind: onFind
         )
         FormatToolbarContent(
@@ -394,6 +394,7 @@ private struct DocumentToolbarPreview: View {
     let isWriting: Bool
 
     private let sampleStats = MarkdownStatistics(text: String(repeating: "word ", count: 340))
+    @State private var inlineFind = InlineFindModel()
 
     var body: some View {
         Text(isWriting ? "Writing mode (all items enabled)" : "Reading mode (writing items disabled)")
@@ -407,7 +408,7 @@ private struct DocumentToolbarPreview: View {
                     onToggleDistractionFree: {},
                     onShowPartnerEdits: {}
                 )
-                FindToolbarContent(canEdit: isWriting, distractionFree: false, onFind: { _ in })
+                FindToolbarContent(canEdit: isWriting, distractionFree: false, inlineFind: inlineFind, onFind: { _ in })
                 FormatToolbarContent(canEdit: isWriting, flavor: flavor, onFormat: { _ in })
                 InsertToolbarContent(canEdit: isWriting, flavor: flavor, onFormat: { _ in }, onInsertImage: {})
                 ExportToolbarContent(distractionFree: false, onExportPDF: {}, onExportHTML: {}, onPrint: {}, onCopyRichText: {}, onCopyHTML: {})

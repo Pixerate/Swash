@@ -148,5 +148,50 @@ enum FindPasteboard {
         }
         return (query, options, wordMatch)
     }
+
+    /// Makes `query` the search, as Use Selection for Find does, so the find bar opens on it.
+    static func setQuery(_ query: String) {
+        guard !query.isEmpty else { return }
+        let pasteboard = NSPasteboard(name: .find)
+        pasteboard.clearContents()
+        pasteboard.setString(query, forType: .string)
+    }
+}
+
+extension InlineFindModel {
+    /// Models whose field is in a toolbar on screen, for Edit › Find (`TextFinderCommand`).
+    private static let hosted = NSHashTable<InlineFindModel>.weakObjects()
+
+    static func noteHosted(_ model: InlineFindModel) {
+        if model.isHosted { hosted.add(model) } else { hosted.remove(model) }
+    }
+
+    /// The search field in `window`'s toolbar, if it has one.
+    static func hosted(in window: NSWindow?) -> InlineFindModel? {
+        guard let window else { return nil }
+        return hosted.allObjects.first { ($0.resolveTarget() as? NSView)?.window === window && $0.isHosted }
+    }
+
+    /// Edit › Find's items, while the window's toolbar has the search field (#394). Returns false
+    /// for those it leaves to the find bar.
+    func perform(_ action: NSTextFinder.Action) -> Bool {
+        switch action {
+        case .showFindInterface:
+            begin()
+        case .setSearchString:
+            guard let textView = resolveTarget() as? NSTextView else { return false }
+            let selected = (textView.string as NSString).substring(with: textView.selectedRange())
+            begin(query: selected)
+        case .nextMatch where isActive:
+            next()
+        case .previousMatch where isActive:
+            previous()
+        case .showReplaceInterface where isActive:
+            showReplace()
+        default:
+            return false
+        }
+        return true
+    }
 }
 #endif
