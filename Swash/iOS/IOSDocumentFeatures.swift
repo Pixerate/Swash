@@ -1147,11 +1147,11 @@ final class IOSDocumentFeaturesModel {
 }
 
 /// The document screen's toolbar (#377), matching the Mac's default: the writing partner switch
-/// (while writing) and Share, then a chevron for the More menu with everything else. With room
-/// (regular width), New Document, Undo / Redo (while writing) and Find sit in the bar too; in
-/// compact width they're in the More menu. Nothing goes in `.secondaryAction`, which would add
-/// the system's own overflow menu beside the chevron. Export and Copy actions live in the system
-/// share sheet (#183).
+/// (while writing) and Share, with everything else in the system's own overflow (#395). With room
+/// (regular width), New Document, Undo / Redo (while writing) and Find sit in the bar too, and the
+/// system folds them into its » when space runs out; the rest are `.secondaryAction` items, shown
+/// in the bar's centre or the system "…". In compact width they're all in the "…". Export and
+/// Copy actions live in the system share sheet (#183).
 struct IOSDocumentToolbar: ToolbarContent {
     let model: IOSDocumentFeaturesModel
     let text: String
@@ -1188,28 +1188,25 @@ struct IOSDocumentToolbar: ToolbarContent {
             }
             .disabled(isSharing)
         }
-        ToolbarItem(placement: .primaryAction) {
-            Menu {
-                IOSDocumentMoreMenuContent(
-                    showsBarItems: !regularWidth,
-                    showsSidebarItems: !regularWidth,
-                    isWriting: isWriting,
-                    canUndo: model.canUndo,
-                    canRedo: model.canRedo,
-                    viewMode: viewMode,
-                    flavor: flavor,
-                    aids: aids,
-                    distractionFree: distractionFree,
-                    actions: actions
-                )
-            } label: {
-                Label("More", systemImage: "chevron.forward.2")
-            }
-            .accessibilityHint("Shows more document actions")
+        // The system's own overflow menu holds the rest, and takes whatever the bar has no room
+        // for, so there's one overflow button rather than ours nested in the system's (#395)
+        ToolbarItemGroup(placement: .secondaryAction) {
+            IOSDocumentMoreMenuContent(
+                showsBarItems: !regularWidth,
+                showsSidebarItems: !regularWidth,
+                isWriting: isWriting,
+                showsIcons: regularWidth,
+                canUndo: model.canUndo,
+                canRedo: model.canRedo,
+                viewMode: viewMode,
+                flavor: flavor,
+                aids: aids,
+                distractionFree: distractionFree,
+                actions: actions
+            )
         }
-        // Kept in the bar ahead of everything else, which it also reaches. Only this one item is
-        // high: several high items left the closed iPhone Duo with no bar at all (GOTCHAS #164)
-        .overflowPriority(.high)
+        // Gives way before the partner switch and Share
+        .overflowPriority(.low)
     }
 
     /// Items that join the bar when it has room; they give way first.
@@ -1255,9 +1252,11 @@ struct IOSDocumentToolbar: ToolbarContent {
     }
 }
 
-/// The toolbar's More menu (#377): what isn't in the bar, as text only (#380). Writing-only items
-/// appear only while writing; items the iPad keeps in its bar or sidebar appear only in compact
-/// width. Extracted so `#Preview` can show each state.
+/// The toolbar's secondary actions (#377, #395): in compact width the system's overflow menu, as
+/// text only (#380); in regular width the system lays them in the bar with their icons and moves
+/// what doesn't fit into its overflow menu. Writing-only items appear only while writing; items the
+/// iPad keeps in its bar or sidebar appear only in compact width. Extracted so `#Preview` can show
+/// each state.
 struct IOSDocumentMoreMenuContent: View {
     struct Actions {
         var outline: () -> Void = {}
@@ -1274,6 +1273,8 @@ struct IOSDocumentMoreMenuContent: View {
     /// Outline, Document Info, Markdown Flavor and Settings, when there's no sidebar.
     var showsSidebarItems: Bool
     var isWriting: Bool
+    /// In regular width the items sit in the bar, so they keep their icons.
+    var showsIcons = false
     var canUndo = false
     var canRedo = false
     var viewMode: Binding<ViewMode>
@@ -1286,12 +1287,12 @@ struct IOSDocumentMoreMenuContent: View {
         Group {
             if showsBarItems {
                 Section {
-                    Button("New Document", action: actions.newDocument)
-                    Button("Find", action: actions.find)
+                    Button("New Document", systemImage: "square.and.pencil", action: actions.newDocument)
+                    Button("Find", systemImage: "magnifyingglass", action: actions.find)
                     if isWriting {
-                        Button("Undo", action: actions.undo)
+                        Button("Undo", systemImage: "arrow.uturn.backward", action: actions.undo)
                             .disabled(!canUndo)
-                        Button("Redo", action: actions.redo)
+                        Button("Redo", systemImage: "arrow.uturn.forward", action: actions.redo)
                             .disabled(!canRedo)
                     }
                 }
@@ -1303,17 +1304,19 @@ struct IOSDocumentMoreMenuContent: View {
                 }
             }
             Section {
-                Picker("View", selection: viewMode) {
+                Picker(selection: viewMode) {
                     ForEach(ViewMode.menuOrder) { mode in
-                        Text(mode.rawValue).tag(mode)
+                        Label(mode.rawValue, systemImage: mode.icon).tag(mode)
                     }
+                } label: {
+                    Label("View", systemImage: viewMode.wrappedValue.icon)
                 }
                 .pickerStyle(.menu)
             }
             if isWriting {
                 Section {
                     IOSWritingAidsMenuItems(aids: aids)
-                    Button("Distraction-Free Writing") {
+                    Button("Distraction-Free Writing", systemImage: "arrow.up.left.and.arrow.down.right") {
                         withAnimation(.easeInOut(duration: 0.2)) {
                             distractionFree.wrappedValue = true
                         }
@@ -1332,7 +1335,19 @@ struct IOSDocumentMoreMenuContent: View {
                 }
             }
         }
-        .labelStyle(.titleOnly)
+        .menuItemLabels(showingIcons: showsIcons)
+    }
+}
+
+extension View {
+    /// Text-only labels, as every menu has (#380), unless the items sit in the bar.
+    @ViewBuilder
+    func menuItemLabels(showingIcons: Bool) -> some View {
+        if showingIcons {
+            self
+        } else {
+            labelStyle(.titleOnly)
+        }
     }
 }
 
@@ -1367,14 +1382,14 @@ struct IOSWritingPartnerToolbarButton: View {
     }
 }
 
-/// Focus Mode, its unit and Typewriter Scrolling for one document, in the More menu and the
+/// Focus Mode, its unit and Typewriter Scrolling for one document, in the toolbar's overflow and the
 /// distraction-free control, as text only like every menu item (#380). Changing one changes this document only, and is remembered as what
 /// the next document starts writing with (READING_AND_WRITING_PLAN.md, section 4).
 struct IOSWritingAidsMenuItems: View {
     var aids: Binding<WritingAids>
 
     var body: some View {
-        Toggle("Focus Mode", isOn: Binding(
+        Toggle("Focus Mode", systemImage: "viewfinder", isOn: Binding(
             get: { aids.wrappedValue.focusMode },
             set: { newValue in
                 withAnimation(.easeInOut(duration: 0.2)) {
@@ -1397,7 +1412,7 @@ struct IOSWritingAidsMenuItems: View {
                 Text(aids.wrappedValue.focusUnit.title)
             }
         }
-        Toggle("Typewriter Scrolling", isOn: aids.typewriter)
+        Toggle("Typewriter Scrolling", systemImage: "arrow.up.and.down.text.horizontal", isOn: aids.typewriter)
     }
 }
 
@@ -1858,12 +1873,12 @@ extension View {
     IOSWritingPartnerToolbarButton(proBridge: .preview(isSubscribed: true), previewMode: .ghostwrite, isPaused: false) {}
 }
 
-#Preview("iOS More Menu - Compact, Writing", traits: .sizeThatFitsLayout) {
+#Preview("iOS Overflow Menu - Compact, Writing", traits: .sizeThatFitsLayout) {
     @Previewable @State var viewMode = ViewMode.preview
     @Previewable @State var flavor = MarkdownFlavor.github
     @Previewable @State var aids = WritingAids(focusMode: true, typewriter: false)
     @Previewable @State var distractionFree = false
-    Menu("More") {
+    Menu("Overflow") {
         IOSDocumentMoreMenuContent(showsBarItems: true, showsSidebarItems: true, isWriting: true,
                                    canUndo: true, viewMode: $viewMode, flavor: $flavor, aids: $aids,
                                    distractionFree: $distractionFree)
@@ -1871,10 +1886,25 @@ extension View {
     .padding()
 }
 
+#Preview("iOS Toolbar Items - Regular Width, Writing", traits: .sizeThatFitsLayout) {
+    @Previewable @State var viewMode = ViewMode.preview
+    @Previewable @State var flavor = MarkdownFlavor.github
+    @Previewable @State var aids = WritingAids(focusMode: true, typewriter: false)
+    @Previewable @State var distractionFree = false
+    HStack {
+        IOSDocumentMoreMenuContent(showsBarItems: false, showsSidebarItems: false, isWriting: true,
+                                   showsIcons: true, viewMode: $viewMode, flavor: $flavor, aids: $aids,
+                                   distractionFree: $distractionFree)
+    }
+    .labelStyle(.iconOnly)
+    .padding()
+}
+
 #Preview("iOS Writing Aids - Distraction-Free Menu", traits: .sizeThatFitsLayout) {
     @Previewable @State var aids = WritingAids(focusMode: true, typewriter: true)
     Menu("Focus Options") {
         IOSWritingAidsMenuItems(aids: $aids)
+            .labelStyle(.titleOnly)
         Divider()
         Button("Exit Distraction-Free Writing") {}
     }
@@ -1886,16 +1916,17 @@ extension View {
     @Previewable @State var aids = WritingAids(focusMode: false, typewriter: false)
     Menu("Writing") {
         IOSWritingAidsMenuItems(aids: $aids)
+            .labelStyle(.titleOnly)
     }
     .padding()
 }
 
-#Preview("iOS More Menu - Compact, Reading", traits: .sizeThatFitsLayout) {
+#Preview("iOS Overflow Menu - Compact, Reading", traits: .sizeThatFitsLayout) {
     @Previewable @State var viewMode = ViewMode.preview
     @Previewable @State var flavor = MarkdownFlavor.github
     @Previewable @State var aids = WritingAids(focusMode: true, typewriter: false)
     @Previewable @State var distractionFree = false
-    Menu("More") {
+    Menu("Overflow") {
         IOSDocumentMoreMenuContent(showsBarItems: true, showsSidebarItems: true, isWriting: false,
                                    canUndo: true, viewMode: $viewMode, flavor: $flavor, aids: $aids,
                                    distractionFree: $distractionFree)
@@ -1903,12 +1934,12 @@ extension View {
     .padding()
 }
 
-#Preview("iOS More Menu - Regular, Writing", traits: .sizeThatFitsLayout) {
+#Preview("iOS Overflow Menu - Regular, Writing", traits: .sizeThatFitsLayout) {
     @Previewable @State var viewMode = ViewMode.preview
     @Previewable @State var flavor = MarkdownFlavor.github
     @Previewable @State var aids = WritingAids(focusMode: true, typewriter: false)
     @Previewable @State var distractionFree = false
-    Menu("More") {
+    Menu("Overflow") {
         IOSDocumentMoreMenuContent(showsBarItems: false, showsSidebarItems: false, isWriting: true,
                                    canUndo: true, viewMode: $viewMode, flavor: $flavor, aids: $aids,
                                    distractionFree: $distractionFree)

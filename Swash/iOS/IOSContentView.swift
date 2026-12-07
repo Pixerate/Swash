@@ -391,6 +391,7 @@ struct IOSContentView: View {
     private var distractionFreeControl: some View {
         Menu {
             IOSWritingAidsMenuItems(aids: activity.aidsBinding)
+                .labelStyle(.titleOnly)
             Divider()
             Button("Exit Distraction-Free Writing") {
                 exitDistractionFree()
@@ -448,8 +449,8 @@ struct IOSContentView: View {
         )
     }
 
-    /// The Mac's default toolbar (#377): the partner switch while writing, Share and a chevron for
-    /// the More menu; New Document, Undo / Redo and Find join them when there's room.
+    /// The Mac's default toolbar (#377): the partner switch while writing, Share and the system
+    /// overflow; New Document, Undo / Redo and Find join them when there's room.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         IOSDocumentToolbar(model: features, text: document.text, editor: editor,
