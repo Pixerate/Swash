@@ -690,7 +690,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "# Release-AppStore leaves Sparkle out (EXCLUDED_SOURCE_FILE_NAMES), but Xcode only generates\n# known keys from INFOPLIST_KEY_* settings, so Sparkle's keys stay in Swash/Info.plist for direct\n# builds and are deleted here. The input path runs this after Info.plist is processed.\nif [ \"${CONFIGURATION}\" = \"Release-AppStore\" ]; then\n  for KEY in SUFeedURL SUPublicEDKey SUEnableAutomaticChecks; do\n    /usr/libexec/PlistBuddy -c \"Delete :${KEY}\" \"${TARGET_BUILD_DIR}/${INFOPLIST_PATH}\" 2>/dev/null || true\n  done\nfi\n";
+			shellScript = "# Release-AppStore leaves Sparkle out (EXCLUDED_SOURCE_FILE_NAMES), but Xcode only generates\n# known keys from INFOPLIST_KEY_* settings, so Sparkle's keys stay in Swash/Info.plist for direct\n# builds and are deleted here. The input path runs this after Info.plist is processed.\nif [ \"${CONFIGURATION}\" = \"Release-AppStore\" ]; then\n  for KEY in SUFeedURL SUPublicEDKey SUEnableAutomaticChecks SUEnableInstallerLauncherService; do\n    /usr/libexec/PlistBuddy -c \"Delete :${KEY}\" \"${TARGET_BUILD_DIR}/${INFOPLIST_PATH}\" 2>/dev/null || true\n  done\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
