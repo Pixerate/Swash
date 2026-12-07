@@ -1,5 +1,16 @@
 # swash
 
+## 1.71.0
+
+### Minor Changes
+
+- bf27997: Find now opens a search field right in the toolbar, as in Notes, on the iPad, the open iPhone Duo and the Mac, where Find is now in the default toolbar. Typing highlights every match and shows "3 of 12"; Return, Shift-Return, ⌘G and ⇧⌘G or the arrows move between matches, Esc or the close button ends the search, and the magnifying glass menu opens Find and Replace with the same text. Where the toolbar has no room, such as the closed iPhone Duo, Find opens the find bar as before, and a search in progress moves there when the Duo is closed.
+
+### Patch Changes
+
+- 3806aef: App Store readiness: Swash now ships a privacy manifest (`PrivacyInfo.xcprivacy`) that declares why it uses the APIs Apple requires a reason for (settings, file dates, free disk space and elapsed time). It also declares that it uses no non-exempt encryption, so App Store Connect no longer asks about export compliance on every upload. Nothing changes for users.
+- bea159b: Interface that comes and goes now moves the same way, on a short system spring that fades only with Reduce Motion on: the writing-only toolbar items as writing starts, the distraction-free control, the find hint, the export capsule and the empty-line + button.
+
 ## 1.70.0
 
 ### Minor Changes
