@@ -383,11 +383,13 @@ final class PixerateAccess {
         )
     }
 
+    /// Names, descriptions and US prices as in App Store Connect (docs/APP_STORE_LISTING.md); the
+    /// subscriptions' App Review screenshot is taken from these.
     nonisolated static let previewProducts: [PixerateStoreProduct] = [
         PixerateStoreProduct(
             id: "com.pixerate.swash.pro.monthly",
             displayName: "Swash Pro Monthly",
-            description: "Writing partner suggestions on pause, billed monthly",
+            description: "Ghostwrite and Quick Note tidy-up, monthly",
             displayPrice: "$3.99",
             price: 3.99,
             periodDescription: "month",
@@ -396,7 +398,7 @@ final class PixerateAccess {
         PixerateStoreProduct(
             id: "com.pixerate.swash.pro.yearly",
             displayName: "Swash Pro Yearly",
-            description: "Writing partner suggestions on pause, billed yearly",
+            description: "Ghostwrite and Quick Note tidy-up, yearly",
             displayPrice: "$29.99",
             price: 29.99,
             periodDescription: "year",
