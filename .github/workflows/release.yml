@@ -125,7 +125,8 @@ jobs:
               -derivedDataPath build \
               CODE_SIGN_STYLE="Manual" \
               CODE_SIGN_IDENTITY="$CODE_SIGN_IDENTITY" \
-              OTHER_CODE_SIGN_FLAGS="--options runtime --keychain $KEYCHAIN_PATH" \
+              CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
+              OTHER_CODE_SIGN_FLAGS="--options runtime --timestamp --keychain $KEYCHAIN_PATH" \
               MARKETING_VERSION="$VERSION" \
               CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
           else
@@ -145,14 +146,16 @@ jobs:
           APP_PATH="build/Build/Products/Release/Swash.app"
 
           if [ -n "$CODE_SIGN_IDENTITY" ]; then
-            echo "Verifying Swash.app code signature..."
-            codesign --verify --verbose=4 --deep --strict "$APP_PATH" || true
+            # Sign Sparkle's ad hoc helpers with the Developer ID and check every binary is ready
+            # for notarization (GOTCHAS #178).
+            scripts/sign_for_notarization.sh "$APP_PATH" "$CODE_SIGN_IDENTITY" "$KEYCHAIN_PATH"
             codesign -dv --verbose=4 "$APP_PATH"
           fi
 
-          # Create ZIP archive
+          # Create ZIP archive. ditto, not zip -r: zip turns the symlinks inside Sparkle.framework into
+          # copies, which breaks the app's signature once Sparkle unpacks an update (GOTCHAS #178).
           cd build/Build/Products/Release
-          zip -r "$GITHUB_WORKSPACE/Swash-macOS.zip" Swash.app
+          ditto -c -k --sequesterRsrc --keepParent Swash.app "$GITHUB_WORKSPACE/Swash-macOS.zip"
           cd "$GITHUB_WORKSPACE"
 
           # Create DMG Disk Image
@@ -165,7 +168,7 @@ jobs:
           # Code Sign DMG if identity is available
           if [ -n "$CODE_SIGN_IDENTITY" ]; then
             echo "Codesigning Swash-macOS.dmg..."
-            codesign --force --sign "$CODE_SIGN_IDENTITY" --keychain "$KEYCHAIN_PATH" Swash-macOS.dmg
+            codesign --force --timestamp --sign "$CODE_SIGN_IDENTITY" --keychain "$KEYCHAIN_PATH" Swash-macOS.dmg
             echo "Verifying Swash-macOS.dmg code signature..."
             codesign --verify --verbose=4 --strict Swash-macOS.dmg
             codesign -dv --verbose=4 Swash-macOS.dmg
@@ -185,24 +188,39 @@ jobs:
 
           APP_PATH="build/Build/Products/Release/Swash.app"
 
+          # Notarisation needs a secure timestamp and the hardened runtime on every binary, and no
+          # get-task-allow entitlement (GOTCHAS #178). notarytool exits 0 even when Apple rejects
+          # the submission, so check the status and print Apple's log when it isn't Accepted.
           echo "Submitting Swash-macOS.dmg for Apple Notarization..."
           xcrun notarytool submit Swash-macOS.dmg \
             --apple-id "$APPLE_ID" \
             --password "$PASSWORD" \
             --team-id "$TEAM_ID" \
-            --wait
+            --wait \
+            --output-format json | tee notarization.json
+          SUBMISSION_ID=$(plutil -extract id raw -o - notarization.json)
+          STATUS=$(plutil -extract status raw -o - notarization.json)
+          if [ "$STATUS" != "Accepted" ]; then
+            echo "::error::Notarization status: $STATUS"
+            xcrun notarytool log "$SUBMISSION_ID" \
+              --apple-id "$APPLE_ID" \
+              --password "$PASSWORD" \
+              --team-id "$TEAM_ID"
+            exit 1
+          fi
 
           echo "Stapling notarization ticket to Swash-macOS.dmg..."
-          xcrun staple Swash-macOS.dmg
+          xcrun stapler staple Swash-macOS.dmg
 
+          # The DMG's ticket covers the app inside it, so this is for the ZIP that Sparkle downloads.
           echo "Stapling notarization ticket to Swash.app..."
-          xcrun staple "$APP_PATH" || true
+          xcrun stapler staple "$APP_PATH" || true
 
           # Update Swash-macOS.zip with the stapled app bundle
           echo "Updating Swash-macOS.zip with stapled Swash.app..."
           rm -f "$GITHUB_WORKSPACE/Swash-macOS.zip"
           cd build/Build/Products/Release
-          zip -r "$GITHUB_WORKSPACE/Swash-macOS.zip" Swash.app
+          ditto -c -k --sequesterRsrc --keepParent Swash.app "$GITHUB_WORKSPACE/Swash-macOS.zip"
           cd "$GITHUB_WORKSPACE"
 
       - name: Generate Sparkle Appcast

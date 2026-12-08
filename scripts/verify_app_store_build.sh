@@ -4,7 +4,7 @@ set -euo pipefail
 # verify_app_store_build.sh
 # Verifies that an app bundle built for the Mac App Store is completely free of Sparkle artifacts:
 # 1. No Sparkle.framework in Contents/Frameworks/
-# 2. No Sparkle Info.plist keys (SUFeedURL, SUPublicEDKey, SUEnableAutomaticChecks)
+# 2. No Sparkle Info.plist keys (SUFeedURL, SUPublicEDKey, SUEnableAutomaticChecks, SUEnableInstallerLauncherService)
 # 3. No Sparkle dynamic library load commands in the Mach-O executable
 # 4. No Sparkle Mach lookup exception entitlements
 
@@ -40,13 +40,13 @@ echo "  ✓ No Sparkle.framework anywhere in bundle"
 # 2. Check Info.plist for Sparkle keys
 INFO_PLIST="${APP_PATH}/Contents/Info.plist"
 if [ -f "${INFO_PLIST}" ]; then
-  for KEY in SUFeedURL SUPublicEDKey SUEnableAutomaticChecks; do
+  for KEY in SUFeedURL SUPublicEDKey SUEnableAutomaticChecks SUEnableInstallerLauncherService; do
     if /usr/libexec/PlistBuddy -c "Print :${KEY}" "${INFO_PLIST}" >/dev/null 2>&1; then
       echo "FAIL: Sparkle key '${KEY}' found in ${INFO_PLIST}" >&2
       exit 1
     fi
   done
-  echo "  ✓ No Sparkle keys (SUFeedURL, SUPublicEDKey, SUEnableAutomaticChecks) in Info.plist"
+  echo "  ✓ No Sparkle keys (SUFeedURL, SUPublicEDKey, SUEnableAutomaticChecks, SUEnableInstallerLauncherService) in Info.plist"
 else
   echo "FAIL: Info.plist not found at ${INFO_PLIST}" >&2
   exit 1
