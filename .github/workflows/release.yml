@@ -250,7 +250,23 @@ jobs:
       # runs after the macOS release files are uploaded: the open-source macOS release must never
       # see the private package. Without the secret this step is skipped and iOS keeps the stub.
       # Only the Swift package is copied in, never the checkout's .git (its remote holds the token).
+      # The App Store Connect key for signing and uploading, written once for both the iOS and the
+      # Mac App Store steps, so the Mac steps don't depend on the iOS archive having run.
+      - name: Write App Store Connect API Key
+        if: (steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch') && env.HAS_APP_STORE_CONNECT == 'true'
+        env:
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+        run: |
+          API_KEY_PATH="$RUNNER_TEMP/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
+          echo "$APP_STORE_CONNECT_API_KEY" | base64 --decode -o "$API_KEY_PATH"
+          echo "API_KEY_PATH=$API_KEY_PATH" >> "$GITHUB_ENV"
+
+      # The iOS steps (stickers, archive, TestFlight upload) continue on error, so an iOS failure
+      # can't stop the Mac App Store upload below. "Fail If iOS Didn't Ship" fails the job afterwards.
       - name: Inject Proprietary Stickers
+        id: ios_stickers
+        continue-on-error: true
         if: (steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch') && env.HAS_PIXERATE_PACKAGES_TOKEN == 'true'
         env:
           PIXERATE_PACKAGES_TOKEN: ${{ secrets.PIXERATE_PACKAGES_TOKEN }}
@@ -265,15 +281,16 @@ jobs:
           rm -rf "$RUNNER_TEMP/stickers"
           test -d Packages/PixerateStickers/swift/Sources/PixerateStickers/Resources/Stickers.xcassets
 
-      # iPhone and iPad. The macOS release is published by its own job, which runs even when these
-      # fail, so an iOS failure can't hold it up. Without App Store Connect secrets the archive is unsigned: it checks that the
-      # iOS release build works (with the real sticker pack when it was injected just above). With
+      # iPhone and iPad. Neither the direct-download release (its own job) nor the Mac App Store
+      # upload (below) waits on these. Without App Store Connect secrets the archive is unsigned: it
+      # checks that the iOS release build works (with the real sticker pack when it was injected just above). With
       # them, Xcode signs automatically through the API key and the build is uploaded to TestFlight.
       - name: Archive iOS App
+        id: ios_archive
+        continue-on-error: true
         timeout-minutes: 30
-        if: steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch'
+        if: (steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch') && steps.ios_stickers.outcome != 'failure'
         env:
-          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -287,9 +304,6 @@ jobs:
 
           if [ "$HAS_APP_STORE_CONNECT" = "true" ]; then
             echo "Archiving a signed iOS build for TestFlight..."
-            API_KEY_PATH="$RUNNER_TEMP/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
-            echo "$APP_STORE_CONNECT_API_KEY" | base64 --decode -o "$API_KEY_PATH"
-            echo "API_KEY_PATH=$API_KEY_PATH" >> "$GITHUB_ENV"
             xcodebuild archive -scheme Swash \
               -destination 'generic/platform=iOS' \
               -configuration Release \
@@ -324,7 +338,9 @@ jobs:
           fi
 
       - name: Upload iOS App to TestFlight
-        if: (steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch') && env.HAS_APP_STORE_CONNECT == 'true'
+        id: ios_upload
+        continue-on-error: true
+        if: (steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch') && env.HAS_APP_STORE_CONNECT == 'true' && steps.ios_archive.outcome == 'success'
         env:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -448,6 +464,12 @@ jobs:
             -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" \
             -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
           echo "Uploaded Swash v${{ env.VERSION }} (${{ github.run_number }}) for the Mac App Store."
+
+      - name: Fail If iOS Didn't Ship
+        if: ${{ !cancelled() && (steps.ios_stickers.outcome == 'failure' || steps.ios_archive.outcome == 'failure' || steps.ios_upload.outcome == 'failure') }}
+        run: |
+          echo "::error::The iOS build didn't ship (stickers: ${{ steps.ios_stickers.outcome }}, archive: ${{ steps.ios_archive.outcome }}, TestFlight upload: ${{ steps.ios_upload.outcome }}). The Mac steps ran regardless; see their own results above."
+          exit 1
 
       - name: Clean up Keychain
         if: always()
