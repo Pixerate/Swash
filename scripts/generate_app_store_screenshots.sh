@@ -120,7 +120,7 @@ capture focus "$ROOT/site/sample/Field Notes.md" no yes -appearance dark -startI
 capture dark "$ROOT/docs/images/Trip Planning.md" yes no -appearance dark
 rm -f "$DRIVE"
 
-compose 1 editor "Tidies up as you type" "Spelling, capitals and full stops, fixed a few words behind you."
+compose 1 editor "Tidies up as you type" "Spelling, grammar, punctuation and formatting, fixed as you write."
 compose 2 rich "Diagrams, maths and tables" "Mermaid and LaTeX render in place, even offline."
 compose 3 focus "Nothing on screen but the sentence" "Focus Mode dims everything but what you're writing."
 compose 4 dark "Plain Markdown, the way it looks" "Formatted as you type, with plain .md files underneath."
