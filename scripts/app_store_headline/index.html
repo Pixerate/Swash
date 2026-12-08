@@ -1,0 +1,62 @@
+<!doctype html>
+<!--
+  Renders an App Store screenshot headline with Flair's `swash-text` shader (the ribbon curl from
+  the marketing site's "Just write." headline, site/src/components/SwashHeadline.svelte) as one
+  still frame on a transparent background. Driven by scripts/render_app_store_headline.swift,
+  which serves the repository root over HTTP and calls window.renderHeadline().
+-->
+<meta charset="utf-8">
+<script type="importmap">
+  { "imports": {
+      "@pixerate/flair": "/site/node_modules/@pixerate/flair/dist/index.js",
+      "@pixerate/flair/catalog": "/site/node_modules/@pixerate/flair/dist/catalog/index.js"
+  } }
+</script>
+<script type="module">
+  import { ShaderFrames } from '@pixerate/flair';
+  import { getEffect } from '@pixerate/flair/catalog';
+
+  /** How much of the frame's height the words take; the rest is room for the ribbon's loop. */
+  const SIZE = 0.6;
+  /** The site's dark-theme ribbon, in the app icon's colours. */
+  const RIBBON = { uTail: [1, 0.7, 0.54], uMid: [0.93, 0.42, 1], uHead: [0.71, 0.55, 1], uFrostColor: [0.73, 0.65, 1], uGlow: 0.4, uOpacity: 0.9 };
+  const FONT = "ui-serif, 'New York', Georgia, serif";
+
+  /** The words as an SVG the size of their own box, white, in the site's headline font (New York bold, tight). */
+  function textImage(text, size, scale) {
+    const measure = document.createElement('canvas').getContext('2d');
+    measure.font = `bold ${size}px ${FONT}`;
+    measure.letterSpacing = `${-0.025 * size}px`;
+    const m = measure.measureText(text);
+    const width = Math.ceil(m.width), ascent = m.fontBoundingBoxAscent;
+    const height = Math.ceil(ascent + m.fontBoundingBoxDescent);
+    const escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width * scale}" height="${height * scale}"><text x="0" y="${ascent}" font-family="${FONT.replace(/"/g, "'")}" font-weight="bold" font-size="${size}" letter-spacing="${-0.025 * size}" fill="#fff">${escaped}</text></svg>`;
+    return { url: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg), width, height };
+  }
+
+  /**
+   * One frame as a PNG data URL: the words at `size` pixels with the ribbon at `progress` (0–1
+   * through one swash), `scale` times over for crisp downsampling. Resolves to
+   * { png, width, height, textHeight } in unscaled pixels.
+   */
+  window.renderHeadline = async ({ text, size = 120, progress = 0.5, scale = 2, ink = [0.957, 0.933, 0.984] }) => {
+    await document.fonts.ready;
+    const image = textImage(text, size, scale);
+    const height = Math.ceil(image.height / SIZE);
+    const width = Math.ceil(image.width + (height - image.height) * 1.2);
+    const frames = new ShaderFrames({
+      source: getEffect('swash-text').source,
+      width: width * scale, height: height * scale, alpha: true,
+      values: { uText: image.url, uInk: ink, uSize: SIZE, uBackgroundAlpha: 0, uSparkle: 0.35, uAnimate: false, uProgress: progress, ...RIBBON },
+    });
+    await frames.ready();
+    frames.render(0);
+    const pixels = new ImageData(new Uint8ClampedArray(frames.readPixels()), width * scale, height * scale);
+    const canvas = document.createElement('canvas');
+    canvas.width = width * scale; canvas.height = height * scale;
+    canvas.getContext('2d').putImageData(pixels, 0, 0);
+    return { png: canvas.toDataURL('image/png'), width, height, textHeight: image.height };
+  };
+  window.headlineReady = true;
+</script>
