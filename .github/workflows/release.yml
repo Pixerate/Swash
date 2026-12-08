@@ -18,6 +18,10 @@ jobs:
     name: Build, Package & Release
     runs-on: xcode-27
     timeout-minutes: 90
+    outputs:
+      ready: ${{ steps.ready.outputs.ready }}
+      version: ${{ steps.prepare.outputs.version }}
+      submission_id: ${{ steps.notarize.outputs.submission_id }}
     env:
       # Secrets can't be read in a step's `if`, so expose only whether this one is set.
       HAS_PIXERATE_PACKAGES_TOKEN: ${{ secrets.PIXERATE_PACKAGES_TOKEN != '' }}
@@ -174,8 +178,12 @@ jobs:
             codesign -dv --verbose=4 Swash-macOS.dmg
           fi
 
-      - name: Notarize & Staple
+      # Apple can take hours over a team's first notarisations, which outlasted this job's limit
+      # and held one of the few xcode-27 runners (GOTCHAS #179). So this only submits the DMG; the
+      # publish job below waits for Apple on a GitHub-hosted Mac, then staples and publishes.
+      - name: Submit for Notarization
         if: steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch'
+        id: notarize
         env:
           APPLE_ID: ${{ secrets.NOTARIZATION_APPLE_ID }}
           PASSWORD: ${{ secrets.NOTARIZATION_PASSWORD }}
@@ -186,77 +194,17 @@ jobs:
             exit 0
           fi
 
-          APP_PATH="build/Build/Products/Release/Swash.app"
-
           # Notarisation needs a secure timestamp and the hardened runtime on every binary, and no
-          # get-task-allow entitlement (GOTCHAS #178). notarytool exits 0 even when Apple rejects
-          # the submission, so check the status and print Apple's log when it isn't Accepted.
+          # get-task-allow entitlement (GOTCHAS #178).
           echo "Submitting Swash-macOS.dmg for Apple Notarization..."
           xcrun notarytool submit Swash-macOS.dmg \
             --apple-id "$APPLE_ID" \
             --password "$PASSWORD" \
             --team-id "$TEAM_ID" \
-            --wait \
             --output-format json | tee notarization.json
           SUBMISSION_ID=$(plutil -extract id raw -o - notarization.json)
-          STATUS=$(plutil -extract status raw -o - notarization.json)
-          if [ "$STATUS" != "Accepted" ]; then
-            echo "::error::Notarization status: $STATUS"
-            xcrun notarytool log "$SUBMISSION_ID" \
-              --apple-id "$APPLE_ID" \
-              --password "$PASSWORD" \
-              --team-id "$TEAM_ID"
-            exit 1
-          fi
-
-          echo "Stapling notarization ticket to Swash-macOS.dmg..."
-          xcrun stapler staple Swash-macOS.dmg
-
-          # The DMG's ticket covers the app inside it, so this is for the ZIP that Sparkle downloads.
-          echo "Stapling notarization ticket to Swash.app..."
-          xcrun stapler staple "$APP_PATH" || true
-
-          # Update Swash-macOS.zip with the stapled app bundle
-          echo "Updating Swash-macOS.zip with stapled Swash.app..."
-          rm -f "$GITHUB_WORKSPACE/Swash-macOS.zip"
-          cd build/Build/Products/Release
-          ditto -c -k --sequesterRsrc --keepParent Swash.app "$GITHUB_WORKSPACE/Swash-macOS.zip"
-          cd "$GITHUB_WORKSPACE"
-
-      - name: Generate Sparkle Appcast
-        if: steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch'
-        env:
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-        run: |
-          echo "Downloading Sparkle CLI tools for appcast generation..."
-          SPARKLE_TOOL_URL="https://github.com/sparkle-project/Sparkle/releases/download/2.6.4/Sparkle-2.6.4.tar.xz"
-          mkdir -p sparkle_tools
-          curl -sL "$SPARKLE_TOOL_URL" | tar -xJ -C sparkle_tools
-
-          echo "Preparing release directory for Sparkle appcast generation..."
-          mkdir -p sparkle_release
-          cp Swash-macOS.zip sparkle_release/
-          
-          VERSION="${{ env.VERSION }}"
-          if [ -z "$VERSION" ]; then
-            VERSION=$(node -p "require('./package.json').version")
-          fi
-          DOWNLOAD_URL_PREFIX="https://github.com/Pixerate/Swash/releases/download/v${VERSION}/"
-
-          if [ -n "$SPARKLE_PRIVATE_KEY" ]; then
-            echo "Generating and signing appcast.xml with SPARKLE_PRIVATE_KEY..."
-            echo "$SPARKLE_PRIVATE_KEY" | ./sparkle_tools/bin/generate_appcast \
-              --ed-key-file - \
-              --download-url-prefix "$DOWNLOAD_URL_PREFIX" \
-              sparkle_release/
-          else
-            echo "No SPARKLE_PRIVATE_KEY provided. Generating unsigned appcast.xml..."
-            ./sparkle_tools/bin/generate_appcast \
-              --download-url-prefix "$DOWNLOAD_URL_PREFIX" \
-              sparkle_release/
-          fi
-
-          cp sparkle_release/appcast.xml appcast.xml
+          echo "Notarization submission: $SUBMISSION_ID"
+          echo "submission_id=$SUBMISSION_ID" >> "$GITHUB_OUTPUT"
 
       - name: Generate README Screenshot
         if: steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch'
@@ -264,43 +212,42 @@ jobs:
           chmod +x scripts/generate_screenshot.sh
           ./scripts/generate_screenshot.sh || echo "Screenshot generation skipped or failed gracefully."
 
-      - name: Commit Version Bumps & Repository Assets on Main Branch
+      # The version bump is committed by the publish job, once the release is notarised, so pass it
+      # on as a patch. Only these paths: the builds also rewrite files such as Swash/Info.plist.
+      - name: Prepare Release Commit
         if: steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        id: prepare
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
           VERSION="${{ env.VERSION }}"
           if [ -z "$VERSION" ]; then
             VERSION=$(node -p "require('./package.json').version")
           fi
           sed -i '' "s/MARKETING_VERSION = [^;]*;/MARKETING_VERSION = $VERSION;/" Swash.xcodeproj/project.pbxproj
-          git add Screenshot.png appcast.xml package.json package-lock.json CHANGELOG.md .changeset Swash.xcodeproj/project.pbxproj
-          if git commit -m "chore(release): v${{ env.VERSION }} [skip ci]"; then
-            git push origin HEAD:main || true
-          fi
+          git add -A -- Screenshot.png package.json package-lock.json CHANGELOG.md .changeset Swash.xcodeproj/project.pbxproj
+          git diff --cached --binary > release.patch
+          git reset -q
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Create GitHub Release
+      - name: Upload Release Files
         if: steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch'
-        id: create_release
-        uses: softprops/action-gh-release@v3
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        uses: actions/upload-artifact@v7
         with:
-          tag_name: v${{ env.VERSION }}
-          name: Swash v${{ env.VERSION }}
-          generate_release_notes: true
-          draft: false
-          prerelease: false
-          files: |
+          name: mac-release
+          path: |
             Swash-macOS.dmg
             Swash-macOS.zip
-            appcast.xml
+            release.patch
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Mark Release Ready
+        if: steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch'
+        id: ready
+        run: echo "ready=true" >> "$GITHUB_OUTPUT"
 
       # Packages/PixerateStickers is an MIT-safe stub with no artwork, so anyone can build Swash.
       # Only the iOS App Store build swaps in the private Pixerate/stickers package (#62), so this
-      # runs after the macOS app is built and published: the open-source macOS release must never
+      # runs after the macOS release files are uploaded: the open-source macOS release must never
       # see the private package. Without the secret this step is skipped and iOS keeps the stub.
       # Only the Swift package is copied in, never the checkout's .git (its remote holds the token).
       - name: Inject Proprietary Stickers
@@ -318,8 +265,8 @@ jobs:
           rm -rf "$RUNNER_TEMP/stickers"
           test -d Packages/PixerateStickers/swift/Sources/PixerateStickers/Resources/Stickers.xcassets
 
-      # iPhone and iPad. These run after the macOS release is published, so an iOS failure can't
-      # hold it up. Without App Store Connect secrets the archive is unsigned: it checks that the
+      # iPhone and iPad. The macOS release is published by its own job, which runs even when these
+      # fail, so an iOS failure can't hold it up. Without App Store Connect secrets the archive is unsigned: it checks that the
       # iOS release build works (with the real sticker pack when it was injected just above). With
       # them, Xcode signs automatically through the API key and the build is uploaded to TestFlight.
       - name: Archive iOS App
@@ -515,3 +462,137 @@ jobs:
           git config --global --get-regexp '^url\..*\.insteadof$' | awk '/Pixerate\/pixie/ {print $1}' | while read -r key; do
             git config --global --unset-all "$key" || true
           done
+
+  # Waits for Apple's notarisation, staples the ticket, then commits the version bump and publishes
+  # the GitHub release and appcast. GitHub-hosted, so a slow notarisation doesn't hold an xcode-27
+  # runner. It runs even if the App Store steps failed, as long as the release files were uploaded.
+  # If Apple takes longer than this job's limit, re-run this job: the submission keeps going.
+  publish:
+    name: Notarize & Publish
+    needs: release
+    if: ${{ !cancelled() && needs.release.outputs.ready == 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 350
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+      SUBMISSION_ID: ${{ needs.release.outputs.submission_id }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Download Release Files
+        uses: actions/download-artifact@v7
+        with:
+          name: mac-release
+
+      - name: Wait for Notarization & Staple
+        env:
+          APPLE_ID: ${{ secrets.NOTARIZATION_APPLE_ID }}
+          PASSWORD: ${{ secrets.NOTARIZATION_PASSWORD }}
+          TEAM_ID: ${{ secrets.NOTARIZATION_TEAM_ID }}
+        run: |
+          if [ -z "$SUBMISSION_ID" ]; then
+            echo "No notarization submission. Publishing without notarization."
+            exit 0
+          fi
+
+          # notarytool exits 0 even when Apple rejects the submission, so check the status and
+          # print Apple's log when it isn't Accepted (GOTCHAS #178).
+          echo "Waiting for notarization submission $SUBMISSION_ID..."
+          xcrun notarytool wait "$SUBMISSION_ID" \
+            --apple-id "$APPLE_ID" \
+            --password "$PASSWORD" \
+            --team-id "$TEAM_ID" \
+            --timeout 5h30m || true
+          xcrun notarytool info "$SUBMISSION_ID" \
+            --apple-id "$APPLE_ID" \
+            --password "$PASSWORD" \
+            --team-id "$TEAM_ID" \
+            --output-format json | tee notarization.json
+          STATUS=$(plutil -extract status raw -o - notarization.json)
+          if [ "$STATUS" = "In Progress" ]; then
+            echo "::error::Apple is still notarizing submission $SUBMISSION_ID. Re-run this job to keep waiting."
+            exit 1
+          fi
+          if [ "$STATUS" != "Accepted" ]; then
+            echo "::error::Notarization status: $STATUS"
+            xcrun notarytool log "$SUBMISSION_ID" \
+              --apple-id "$APPLE_ID" \
+              --password "$PASSWORD" \
+              --team-id "$TEAM_ID"
+            exit 1
+          fi
+
+          echo "Stapling notarization ticket to Swash-macOS.dmg..."
+          xcrun stapler staple Swash-macOS.dmg
+
+          # The DMG's ticket covers the app inside it, so this is for the ZIP that Sparkle downloads.
+          # ditto, not zip -r, so Sparkle.framework's symlinks survive (GOTCHAS #178).
+          echo "Stapling notarization ticket to Swash.app and rebuilding Swash-macOS.zip..."
+          mkdir -p stapled
+          ditto -x -k Swash-macOS.zip stapled
+          xcrun stapler staple stapled/Swash.app || true
+          rm -f Swash-macOS.zip
+          ditto -c -k --sequesterRsrc --keepParent stapled/Swash.app Swash-macOS.zip
+          rm -rf stapled
+
+      - name: Generate Sparkle Appcast
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          echo "Downloading Sparkle CLI tools for appcast generation..."
+          SPARKLE_TOOL_URL="https://github.com/sparkle-project/Sparkle/releases/download/2.6.4/Sparkle-2.6.4.tar.xz"
+          mkdir -p sparkle_tools
+          curl -sL "$SPARKLE_TOOL_URL" | tar -xJ -C sparkle_tools
+
+          echo "Preparing release directory for Sparkle appcast generation..."
+          mkdir -p sparkle_release
+          cp Swash-macOS.zip sparkle_release/
+          DOWNLOAD_URL_PREFIX="https://github.com/Pixerate/Swash/releases/download/v${VERSION}/"
+
+          if [ -n "$SPARKLE_PRIVATE_KEY" ]; then
+            echo "Generating and signing appcast.xml with SPARKLE_PRIVATE_KEY..."
+            echo "$SPARKLE_PRIVATE_KEY" | ./sparkle_tools/bin/generate_appcast \
+              --ed-key-file - \
+              --download-url-prefix "$DOWNLOAD_URL_PREFIX" \
+              sparkle_release/
+          else
+            echo "No SPARKLE_PRIVATE_KEY provided. Generating unsigned appcast.xml..."
+            ./sparkle_tools/bin/generate_appcast \
+              --download-url-prefix "$DOWNLOAD_URL_PREFIX" \
+              sparkle_release/
+          fi
+
+          cp sparkle_release/appcast.xml appcast.xml
+
+      # main may have moved on while Apple was notarising, so rebase onto it before pushing.
+      - name: Commit Version Bumps & Repository Assets on Main Branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git apply --index release.patch
+          git add appcast.xml
+          if git commit -m "chore(release): v${VERSION} [skip ci]"; then
+            git pull --rebase origin main && git push origin HEAD:main \
+              || echo "::warning::Couldn't push the v${VERSION} version bump to main."
+          fi
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: Swash v${{ env.VERSION }}
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+          files: |
+            Swash-macOS.dmg
+            Swash-macOS.zip
+            appcast.xml
