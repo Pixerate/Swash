@@ -174,7 +174,11 @@ EOF
     screencapture -o -l "$id" "$RAW/subscription.png"
     kill "$pid"
     while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
-    sips -s format jpeg -s formatOptions 90 "$RAW/subscription.png" --out "$OUT/subscription-review.jpg" >/dev/null
+    # App Review wants a store screenshot size (it rejects the bare window: IMAGE_BAD_DIMENSION_SM_LESS_MIN,
+    # IMAGE_BAD_ASPECT_RATIO), so the window goes in the middle of a light 2880×1800 canvas.
+    sips --resampleHeight 1700 "$RAW/subscription.png" --out "$RAW/subscription-scaled.png" >/dev/null
+    sips --padToHeightWidth 1800 2880 --padColor F2F2F7 "$RAW/subscription-scaled.png" --out "$RAW/subscription-padded.png" >/dev/null
+    sips -s format jpeg -s formatOptions 90 "$RAW/subscription-padded.png" --out "$OUT/subscription-review.jpg" >/dev/null
     echo "Wrote $OUT/subscription-review.jpg"
 fi
 

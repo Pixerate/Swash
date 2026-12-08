@@ -42,7 +42,10 @@ ONLY=subscription scripts/generate_app_store_screenshots.sh
 ```
 
 It writes `build/app-store-screenshots/en-GB/subscription-review.jpg`, a capture of Settings ›
-Account showing both Swash Pro plans and their prices, as JPEG so there's no alpha channel. It
+Account showing both Swash Pro plans and their prices, centred on a light 2880×1800 canvas, as
+JPEG so there's no alpha channel. App Review rejects the bare window (1000×2082) with
+`IMAGE_BAD_DIMENSION_SM_LESS_MIN` and `IMAGE_BAD_ASPECT_RATIO`: it has to be a store screenshot
+size. A failed upload shows as `FAILED` in `assetDeliveryState`; delete it before uploading again. It
 uses a separate build, `build/DerivedData-appstore-demo`: Release-AppStore with
 `SWIFT_ACTIVE_COMPILATION_CONDITIONS=APP_STORE DEBUG`. That gives the App Store build's Settings
 (no Updates tab, no Check for Updates) together with the Debug-only demo store. With
