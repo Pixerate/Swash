@@ -90,8 +90,15 @@ final class SizeClassContinuityTests: XCTestCase {
         let editor = try XCTUnwrap(EditorHarness.find(MarkdownEditingTextView.self, in: host.view), "no editor in the document screen")
         // A new document takes the keyboard as it opens (READING_AND_WRITING_PLAN.md PR 7); these
         // tests start with it down, as if the person had dismissed it, and raise it when they need it
+        // Focus waits for the scene to be foreground-active, and a system alert (the StoreKit
+        // sign-in of GOTCHAS #184) keeps it inactive, so the message says what focus waited for
         wait(until: { editor.controller?.activity?.wantsOpeningFocus != true }, timeout: 3)
-        XCTAssertFalse(editor.controller?.activity?.wantsOpeningFocus ?? false, "the new document never took focus")
+        XCTAssertFalse(
+            editor.controller?.activity?.wantsOpeningFocus ?? false,
+            "the new document never took focus (scene activation state: "
+                + "\(editor.window?.windowScene?.activationState.rawValue ?? -9), key window: "
+                + "\(editor.window?.isKeyWindow ?? false), first responder: \(editor.isFirstResponder))"
+        )
         // A new editor takes the focus back for a moment after taking it (`keepOpeningFocus`, a
         // chain of 0.25 s timers), and on a slow CI runner those fire late: put the keyboard away
         // until it stays away for longer than that, not after a fixed pause (GOTCHAS #154)

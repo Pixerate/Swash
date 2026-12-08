@@ -3,7 +3,7 @@ set -euo pipefail
 
 # sign_for_notarization.sh
 # Re-signs what Xcode leaves ad hoc inside a Developer ID build of Swash.app, so Apple's notary
-# service accepts it (GOTCHAS #178). The Sparkle Swift package ships its helpers (Autoupdate,
+# service accepts it (GOTCHAS #182). The Sparkle Swift package ships its helpers (Autoupdate,
 # Updater.app and the Downloader and Installer XPC services) signed ad hoc, and Xcode only re-signs
 # the framework itself, not the code nested inside it. Following Sparkle's documentation, each
 # helper is signed inside out with the hardened runtime and a secure timestamp, then the framework,
