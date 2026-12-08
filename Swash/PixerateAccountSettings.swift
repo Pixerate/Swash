@@ -308,12 +308,15 @@ struct PixerateAccountSections: View {
     }
 
     /// The writing partner's pause tier runs on iPhone and iPad too (#109); Quick Note is Mac-only.
+    /// Vocabulary and house style are kept on the server per Pixerate user or team, so they need a
+    /// Pixerate account; keeping them in iCloud for people without one isn't built yet
+    /// (Pixerate/pixerate#719). Say so here and in `SwashProBenefits.more` until it is.
     static func proFeatures() -> [String] {
         #if os(iOS)
         return [
             "Ghostwrite: prose rewritten and filled out in place when you pause",
             "Paragraph structure and grammar suggestions when you pause",
-            "Personal vocabulary and house style across devices",
+            "Your vocabulary and house style across devices, with a Pixerate account",
             "Quick Note tidy-up on pause or save, on the Mac"
         ]
         #else
@@ -321,7 +324,7 @@ struct PixerateAccountSections: View {
             "Ghostwrite: prose rewritten and filled out in place when you pause",
             "Paragraph structure and grammar suggestions when you pause",
             "Quick Note tidy-up on pause or save",
-            "Personal vocabulary and house style across devices"
+            "Your vocabulary and house style across devices, with a Pixerate account"
         ]
         #endif
     }
@@ -358,8 +361,8 @@ enum SwashProBenefits {
         lines += [
             onDevice ? "Structure the device can't suggest: titles, quotes, callouts and math"
                      : "Paragraph structure: lists, headings, titles, quotes, callouts and math",
-            onDevice ? "Remembers your vocabulary and house style across devices, not just one paragraph"
-                     : "Personal vocabulary and house style across devices"
+            onDevice ? "With a Pixerate account, remembers your vocabulary and house style across devices"
+                     : "Your vocabulary and house style across devices, with a Pixerate account"
         ]
         #if os(macOS)
         lines.append("Quick Note tidy-up on pause or save")
