@@ -834,7 +834,12 @@ struct InteractionRunner {
                  let overlay = tvV.subviews.compactMap { $0 as? WritingPartnerOverlay }.first
                  let during = overlay?.layer?.sublayers?.count ?? 0
                  let textDuring = v.text
-                 waitForPartner(tvV); pump(0.45)
+                 // Timed from the fix landing, not from the partner going idle: a pause check can
+                 // keep it busy for a second afterwards (longer with an on-device model), by when a
+                 // short landing like the soft sweep's (900 ms) is over
+                 let fixDeadline = Date().addingTimeInterval(10)
+                 while Date() < fixDeadline, v.text == "so i " { pump(0.01) }
+                 pump(0.45)
                  let landing = overlay?.layer?.sublayers?.count ?? 0
                  // The layers behind the text are drawn by the text view, under its glyphs: a picture
                  // of the editor mid-landing shows the ribbon passing under the letters
@@ -850,6 +855,7 @@ struct InteractionRunner {
                      }
                      overlay?.isHidden = false
                  }
+                 waitForPartner(tvV)
                  pump(2.6)
                  let afterwards = overlay?.layer?.sublayers?.count ?? 0
                  log("writing-partner-cursor-\(style)", "so i ",
@@ -1628,7 +1634,8 @@ struct InteractionRunner {
                  let detLapsed = WritingPauseDetector(pauseDelay: 0)
                  detLapsed.noteTyping(character: 0x0A, paragraph: split, range: NSRange(location: 0, length: (split as NSString).length),
                                       caret: (split as NSString).length, enterEndedSentence: true)
-                 coordLapsed.writingPartner.setBandleaderForTesting(makeSplitStub())
+                 // Without `hasPro: false` a test bandleader counts as Swash Pro, and Ghostwrite runs
+                 coordLapsed.writingPartner.setBandleaderForTesting(makeSplitStub(), hasPro: false)
                  coordLapsed.writingPartner.setPauseDetectorForTesting(detLapsed)
                  coordLapsed.writingPartner.triggerPauseCheckForTesting(in: tvLapsed, coordinator: coordLapsed)
                  waitForPartner(tvLapsed)

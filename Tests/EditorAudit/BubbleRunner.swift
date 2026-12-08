@@ -183,11 +183,15 @@ struct BubbleRunner {
                 let allowedIDs = Set((toolbar.delegate?.toolbarAllowedItemIdentifiers?(toolbar) ?? []).map(\.rawValue))
                 let expectedOptInIDs = [
                     "viewMode", "focusMode", "typewriterScrolling", "distractionFree", "writingPartnerEdits",
-                    "find", "findAndReplace", "bold", "italic", "link", "heading",
+                    "findAndReplace", "bold", "italic", "link", "heading",
                     "insertTable", "insertImage", "insertCallout", "insertCodeBlock", "insertFootnote", "insertTableOfContents",
                     "exportPDF", "exportHTML", "print", "copyRichText", "copyHTML",
                     "statistics", "markdownFlavor"
                 ]
+                // The search field is in the default toolbar, at the trailing end (#394)
+                if !defaultIDs.contains("find") {
+                    failures.append("toolbar: 'find' should be in default toolbar items")
+                }
                 for id in expectedOptInIDs {
                     if !allowedIDs.contains(id) {
                         failures.append("toolbar: missing allowedItemIdentifier '\(id)'")

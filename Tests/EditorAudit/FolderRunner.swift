@@ -14,8 +14,9 @@ func wait(_ timeout: Double = 3, until condition: () -> Bool) {
     let end = Date().addingTimeInterval(timeout)
     while !condition() && Date() < end { pump(0.05) }
 }
+/// The editor's text view. Not only an editable one: existing files open for reading.
 func findTextView(in v: NSView) -> NSTextView? {
-    if let tv = v as? NSTextView, tv.isEditable, tv.enclosingScrollView?.frame.width ?? 0 > 300 { return tv }
+    if let tv = v as? NSTextView, tv.enclosingScrollView?.frame.width ?? 0 > 300 { return tv }
     for s in v.subviews { if let f = findTextView(in: s) { return f } }
     return nil
 }
@@ -416,9 +417,10 @@ enum FolderRunner {
             _ = recoveryWorkspace.save(prompting: false)
             wait { pickerCalls == 2 }
             pump(0.1)
-            check("cancelling access prompt preserves unsaved edits and sets errorMessage",
-                  recoveryWorkspace.document.text == cancelledText && recoveryWorkspace.hasUnsavedChanges && recoveryWorkspace.errorMessage != nil,
-                  "error=\(recoveryWorkspace.errorMessage ?? "nil")")
+            // Save failures are reported through `saveFailure` (the banner and alert), not `errorMessage`
+            check("cancelling access prompt preserves unsaved edits and reports a save failure",
+                  recoveryWorkspace.document.text == cancelledText && recoveryWorkspace.hasUnsavedChanges && recoveryWorkspace.saveFailure != nil,
+                  "saveFailure=\(recoveryWorkspace.saveFailure.map { "\($0)" } ?? "nil")")
 
             recoveryWorkspace.errorMessage = nil
             _ = recoveryWorkspace.save(prompting: false)
