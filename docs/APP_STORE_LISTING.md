@@ -1,6 +1,6 @@
 # App Store listing (Mac, 1.0)
 
-> **Draft, written by AI. A person must review it before it's submitted.** This is what gets written to App Store Connect (app `6844467484`, primary locale en-GB) through the API. Change it here first, then re-apply it.
+> **Draft, written by AI. A person must review it before it's submitted.** This is what gets written to App Store Connect (app `6844467484`, primary locale en-GB, plus en-US) through the API. Change it here first, then re-apply it.
 
 ## App information
 
@@ -76,6 +76,27 @@ Privacy Policy: https://pixerate.com/privacy
 PRIVATE BY DESIGN
 No tracking and no account needed. Your files stay where you put them.
 
+## en-US localisation
+
+Added on 2026-12-08 so the US store reads in American English. Same as en-GB except:
+
+| Field | en-US |
+| --- | --- |
+| Promotional text | "…fixing spelling, capitalization, punctuation and formatting." ("as you go" dropped to stay within 170) |
+| Description | "capitalization" for "capitals" (intro and the Capitals bullet), a "Periods" bullet for "Full stops" ("the period or question mark"), and "math" for "maths" (twice) |
+| Name, subtitle, keywords, URLs | Same as en-GB |
+| Screenshots | `LOCALE=en-US scripts/generate_app_store_screenshots.sh`: "Diagrams, math and tables", and US copies of the sample documents (dollars, "period", a Seattle trip) in `scripts/app_store_samples/en-US/` |
+| Subscription group and plans | Same names and descriptions as en-GB |
+
+## Screenshots
+
+Four Mac screenshots per localisation, made with `scripts/generate_app_store_screenshots.sh` (see `.agents/skills/app-store-screenshots`) and uploaded to each version localisation's `APP_DESKTOP` set.
+
+1. Tidies up as you type / Spelling, grammar, punctuation and formatting, fixed as you write.
+2. Diagrams, maths and tables (en-US: math) / Mermaid and LaTeX render in place, even offline.
+3. Nothing on screen but the sentence / Focus Mode dims everything but what you're writing.
+4. Plain Markdown, the way it looks / Formatted as you type, with plain .md files underneath.
+
 ## Naming options considered
 
 No "AI" in the name or subtitle: it puts some people off.
@@ -99,7 +120,7 @@ Created through the API on 2026-12-08: group `22678127`, monthly `6844468439`, y
 | Field | Value |
 | --- | --- |
 | Group reference name | Swash Pro |
-| Group display name (en-GB) | Swash Pro |
+| Group display name (en-GB, en-US) | Swash Pro |
 | Monthly | `com.pixerate.swash.pro.monthly`, reference name "Swash Pro Monthly", 1 month, level 1 |
 | Yearly | `com.pixerate.swash.pro.yearly`, reference name "Swash Pro Yearly", 1 year, level 1 |
 | Monthly display name / description | Swash Pro Monthly / Ghostwrite and Quick Note tidy-up, monthly |
