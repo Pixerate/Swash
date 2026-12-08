@@ -18,20 +18,9 @@ struct WritingPartnerStyleSection: View {
     var level: WritingPartnerMode = .copyedit
     @AppStorage(WritingPartnerDefaults.style) private var style = WritingPartnerDefaults.defaultStyle
 
-    /// Every treatment, the partner's default first.
-    private var styles: [FlairTextTreatment] {
-        FlairTextTreatments.all.sorted { a, b in
-            (a.id == WritingPartnerDefaults.defaultStyle ? 0 : 1) < (b.id == WritingPartnerDefaults.defaultStyle ? 0 : 1)
-        }
-    }
-
     var body: some View {
         Section {
-            Picker("Partner style", selection: $style) {
-                ForEach(styles, id: \.id) { treatment in
-                    Text(treatment.name).tag(treatment.id)
-                }
-            }
+            WritingPartnerStylePicker(style: $style)
             WritingPartnerStylePreview(style: style, level: level)
                 .frame(height: 64)
                 .accessibilityLabel(WritingPartnerPreviewScript.script(for: level).accessibilityLabel)

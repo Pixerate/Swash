@@ -72,6 +72,8 @@ This builds the `PixerateMarkdown` module and compiles `Tests/MarkdownConformanc
 
 The Format menu, shortcuts, bubble-menu labels and code languages come from the manifest, generated into the engine in the editor repo (`scripts/gen-swift-markdown.mjs`). To take a new manifest or engine, bump the PixerateMarkdown dependency, then fix (or locally skip, with a reason) any new conformance failures. See GOTCHAS #45, #46 and #63.
 
+To take a new Flair release (`Pixerate/flair`, the `FlairEffects` package), bump its package reference and `Package.resolved`, then run `WritingPartnerStyleTests` (in the iOS test target) and look at Settings › Writing › Partner style on the Mac and in the simulator (iPhone, iPad, iPhone Duo). Every text treatment the release offers must be listed there with a live preview, and ribbon curl must stay the default: the picker reads Flair's catalogue (`FlairTextTreatments.all`) at run time, so new treatments need no Swash change, and a style the release drops falls back to ribbon curl. Never list styles by hand. See GOTCHAS #179.
+
 ## 4. Other Test Suites
 
 ```bash
