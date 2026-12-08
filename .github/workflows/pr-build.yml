@@ -23,6 +23,8 @@ jobs:
   build:
     name: Build macOS App
     runs-on: xcode-27
+    # A normal run takes about 40 minutes; see build-ios.
+    timeout-minutes: 75
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -108,6 +110,9 @@ jobs:
   build-ios:
     name: Build iOS App (Simulator)
     runs-on: xcode-27
+    # A normal run takes 25–50 minutes. Without a limit a stalled simulator holds one of the few
+    # xcode-27 runners for GitHub's 6-hour default (GOTCHAS #181).
+    timeout-minutes: 75
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -127,6 +132,7 @@ jobs:
 
       # The Edit Text editor tests (Tests/SwashiOSTests), hosted by the app on an iPhone simulator
       - name: iOS editor tests (Simulator)
+        timeout-minutes: 55
         run: |
           DEVICE_ID=$(xcrun simctl list devices available --json | python3 -c '
           import itertools, json, sys
@@ -143,6 +149,7 @@ jobs:
             -configuration Debug \
             -derivedDataPath build-tests \
             -resultBundlePath build-tests/SwashiOSTests.xcresult \
+            -test-timeouts-enabled YES \
             CODE_SIGNING_ALLOWED=NO
 
       - name: Upload iOS preview screenshots
