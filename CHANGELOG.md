@@ -1,5 +1,22 @@
 # swash
 
+## 1.72.0
+
+### Minor Changes
+
+- 05588ec: On the Mac, File › Open… (⌘O) now opens folders as well as Markdown files, replacing File › Open Folder…. Choosing a folder opens it in a folder window, and so does dropping a folder on the Dock icon or opening one from Finder.
+
+### Patch Changes
+
+- 9cd73cd: Add a script and a workspace skill that make the Mac App Store screenshots: the app editing the sample documents on the brand background, with headlines carrying the marketing site’s ribbon curl, for the en-GB and en-US listings. Also add the App Store listing copy (docs/APP_STORE_LISTING.md).
+- 32797d7: Sign the app and all of its extensions with the Pixerate organisation team, so signed macOS builds and App Store archives no longer fail embedded-binary validation.
+- 4776a4f: Settings › Writing › Partner style now lists every text treatment the adopted Flair release offers from one shared picker on Mac, iPhone and iPad, with ribbon curl the default and first, and a saved style that Flair no longer offers shows and plays as ribbon curl instead of leaving the picker blank.
+- 6c8e2bb: Fix a crash when opening a second folder window on the Mac. Each folder window's toolbar now has its own identity, so AppKit no longer tries to keep them in step.
+- 90cf4c0: Fix a crash when opening a folder window, or switching its sidebar to Outline (#323). The folder window's sidebar button now has a stable toolbar identity.
+- 9e0ad88: Notarize direct-download releases: sign Sparkle's helpers with the Developer ID, add secure timestamps, drop the debugging entitlement from extensions, keep framework symlinks in the update ZIP, and let the sandboxed app install Sparkle updates.
+- 4c356ee: Releases no longer time out while Apple notarizes the Mac download. The build job sends the app to Apple and goes on to the App Store uploads, and a separate job waits for Apple, staples the ticket and publishes the release.
+- 0c53a99: The Swash Pro screens now say that your vocabulary and house style follow you across devices with a Pixerate account. They no longer suggest this works without one.
+
 ## 1.71.0
 
 ### Minor Changes
