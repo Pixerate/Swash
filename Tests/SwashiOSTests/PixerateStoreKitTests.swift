@@ -68,6 +68,42 @@ private struct StubStoreKitClient: PixerateStoreKitClient {
     }
 }
 
+/// Resumes a continuation once, from whichever of two tasks finishes first.
+private final class ResumeOnce<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T?, Error>?
+
+    init(_ continuation: CheckedContinuation<T?, Error>) { self.continuation = continuation }
+
+    func resume(with result: Result<T?, Error>) {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        pending?.resume(with: result)
+    }
+}
+
+/// StoreKit in the simulator sometimes never answers, and then the test hung CI for hours
+/// (GOTCHAS #181). Waits at most `seconds` for `operation` and returns nil if it hasn't finished.
+/// StoreKit's calls can't be cancelled, so the operation is left running.
+@MainActor
+private func awaitStoreKit<T: Sendable>(
+    seconds: Double,
+    _ operation: @escaping @MainActor () async throws -> T
+) async throws -> T? {
+    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T?, Error>) in
+        let once = ResumeOnce(continuation)
+        Task { @MainActor in
+            do { once.resume(with: .success(try await operation())) } catch { once.resume(with: .failure(error)) }
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            once.resume(with: .success(nil))
+        }
+    }
+}
+
 @MainActor
 final class PixerateStoreKitTests: XCTestCase {
     private func makeSession() -> URLSession {
@@ -163,9 +199,16 @@ final class PixerateStoreKitTests: XCTestCase {
         defer { skSession.clearTransactions() }
 
         let liveClient = LiveStoreKitClient()
+        let storeKitWait = 60.0
+        let silent = "StoreKit didn't answer within \(Int(storeKitWait)) seconds in this simulator (GOTCHAS #181)"
         let products: [PixerateStoreProduct]
         do {
-            products = try await liveClient.products(for: PixerateAccess.proProductIds)
+            guard let answer = try await awaitStoreKit(seconds: storeKitWait, {
+                try await liveClient.products(for: PixerateAccess.proProductIds)
+            }) else { throw XCTSkip(silent) }
+            products = answer
+        } catch let skip as XCTSkip {
+            throw skip
         } catch {
             throw XCTSkip("StoreKit products unavailable: \(error)")
         }
@@ -177,9 +220,13 @@ final class PixerateStoreKitTests: XCTestCase {
         MockAccountURLProtocol.handler = { _ in (404, #"{"message":"Not Found"}"#) }
 
         let access = makeAccess(storeKit: liveClient, trustLocalTestTransactions: true)
-        await access.start()
+        guard try await awaitStoreKit(seconds: storeKitWait, { await access.start() }) != nil else {
+            throw XCTSkip(silent)
+        }
 
-        let bought = await access.store.buy("com.pixerate.swash.pro.monthly")
+        guard let bought = try await awaitStoreKit(seconds: storeKitWait, {
+            await access.store.buy("com.pixerate.swash.pro.monthly")
+        }) else { throw XCTSkip(silent) }
         XCTAssertTrue(bought)
         XCTAssertTrue(access.store.hasLocalTestPro)
         XCTAssertTrue(access.isSubscribed)
