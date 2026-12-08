@@ -8,6 +8,7 @@
 # sizes the window and presses View menu items). Only the copy of Swash this
 # script launches is driven and quit.
 #
+# ONLY=subscription makes the subscriptions' App Review screenshot instead (see below).
 # Usage: [LOCALE=en-US] [ONLY="editor focus"] [RIBBON=0.6] scripts/generate_app_store_screenshots.sh [path/to/Swash.app]
 # LOCALE is the listing localisation (en-GB, the primary, or en-US): it picks the captions and the
 # sample documents (en-US uses US-English copies in scripts/app_store_samples/en-US).
@@ -139,6 +140,43 @@ capture rich "$LAUNCH_PLAN" no no -appearance light
 capture focus "$FIELD_NOTES" no yes -appearance dark -startInWriting YES
 capture dark "$TRIP_PLANNING" yes no -appearance dark
 rm -f "$DRIVE"
+
+# The subscriptions' App Review screenshot, only with ONLY=subscription: Settings › Account
+# showing the Swash Pro plans and prices. It comes from a Release-AppStore build with DEBUG
+# added, so it has the App Store build's Settings (no Updates tab) and its demo store
+# (--demo-unauth: signed out, the real product names and US prices, no keychain). Written as
+# JPEG, which has no alpha channel, to build/app-store-screenshots/<locale>/subscription-review.jpg.
+if [[ " ${ONLY:-} " == *" subscription "* ]]; then
+    DEMO="$ROOT/build/DerivedData-appstore-demo/Build/Products/Release-AppStore/Swash.app"
+    if [ ! -d "$DEMO" ]; then
+        echo "Building Swash (App Store), Release-AppStore with demo mode, signed ad hoc..."
+        xcodebuild -scheme "Swash (App Store)" -configuration Release-AppStore \
+            -destination 'generic/platform=macOS' -derivedDataPath "$ROOT/build/DerivedData-appstore-demo" \
+            CODE_SIGN_IDENTITY="-" 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=APP_STORE DEBUG' build >/dev/null
+        git -C "$ROOT" diff --quiet -- Swash/Info.plist || echo "Note: the build changed Swash/Info.plist (CFBundleVersion); restore it with git checkout if that's all it changed."
+    fi
+    # With a document open, Settings opens in front of it and active.
+    open -n -a "$DEMO" "$FIELD_NOTES" --args -ApplePersistenceIgnoreState YES -NSQuitAlwaysKeepsWindows NO \
+        -suppressDefaultAppPrompt YES -appearance light -settingsSelectedTab account --demo-unauth
+    sleep 7
+    pid="$(pgrep -n -f "$DEMO/Contents/MacOS/Swash")"
+    osascript -l JavaScript - "$pid" >/dev/null <<'EOF'
+function run([pid]) {
+  const p = Application('System Events').processes.whose({ unixId: Number(pid) })[0];
+  p.frontmost = true;
+  for (let i = 0; i < 20 && !p.frontmost(); i++) delay(0.25);
+  if (!p.frontmost()) throw new Error("Swash isn't in front; not opening Settings.");
+  p.menuBars[0].menuBarItems[1].menus[0].menuItems.byName('Settings…').click();
+}
+EOF
+    sleep 3
+    id="$(swift "$ROOT/scripts/get_window_id.swift" "$pid")"
+    screencapture -o -l "$id" "$RAW/subscription.png"
+    kill "$pid"
+    while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
+    sips -s format jpeg -s formatOptions 90 "$RAW/subscription.png" --out "$OUT/subscription-review.jpg" >/dev/null
+    echo "Wrote $OUT/subscription-review.jpg"
+fi
 
 compose 1 editor "Tidies up as you type" "Spelling, grammar, punctuation and formatting, fixed as you write."
 compose 2 rich "$RICH_HEADLINE" "Mermaid and LaTeX render in place, even offline."

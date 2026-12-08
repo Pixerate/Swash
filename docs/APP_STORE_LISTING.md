@@ -128,4 +128,4 @@ Created through the API on 2026-12-08: group `22678127`, monthly `6844468439`, y
 | Availability | All territories |
 | Family Sharing | On for both plans (it can't be turned off again), matching `Swash.storekit`. |
 | Prices | US $3.99 monthly, $29.99 yearly; every other country uses Apple's equalised price for those (for example £3.99 / £29.99, €3.99 / €34.99). |
-| Review screenshot | To do: a screenshot of the Swash Pro purchase screen. |
+| Review screenshot | Settings › Account with both plans and prices, from `ONLY=subscription scripts/generate_app_store_screenshots.sh`. |

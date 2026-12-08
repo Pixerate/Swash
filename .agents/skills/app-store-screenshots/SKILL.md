@@ -33,6 +33,26 @@ and `raw/` beside them (the bare window captures and the rendered headlines).
 composes the rest from their last capture. `RIBBON=0.5` changes how far through its swash the
 ribbon is drawn (default 0.6, the whole curl before it frosts away).
 
+## The subscriptions' review screenshot
+
+App Review needs a screenshot of the purchase screen on each subscription:
+
+```bash
+ONLY=subscription scripts/generate_app_store_screenshots.sh
+```
+
+It writes `build/app-store-screenshots/en-GB/subscription-review.jpg`, a capture of Settings ›
+Account showing both Swash Pro plans and their prices, as JPEG so there's no alpha channel. It
+uses a separate build, `build/DerivedData-appstore-demo`: Release-AppStore with
+`SWIFT_ACTIVE_COMPILATION_CONDITIONS=APP_STORE DEBUG`. That gives the App Store build's Settings
+(no Updates tab, no Check for Updates) together with the Debug-only demo store. With
+`--demo-unauth` it shows the products from `PixerateAccess.previewProducts`, signed out, without
+the keychain. If the plans or prices change, update `previewProducts` first. Settings opens on
+top of a document, so it's the active window when captured.
+
+Upload it to each subscription as a `subscriptionAppStoreReviewScreenshots` record (the same
+create, upload, then PATCH `uploaded` steps as the store screenshots). Ask the person first.
+
 ## What it's made of
 
 | Piece | Does |
