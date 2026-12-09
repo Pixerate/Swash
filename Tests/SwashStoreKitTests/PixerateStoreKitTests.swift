@@ -10,6 +10,7 @@
 import Foundation
 import PixerateAccount
 import PixerateStore
+import StoreKit
 import StoreKitTest
 import XCTest
 @testable import Swash
@@ -178,7 +179,19 @@ final class PixerateStoreKitTests: XCTestCase {
         XCTAssertFalse(MockAccountURLProtocol.seenPaths.contains("/api/billing/apple/verify"))
     }
 
-    func testStoreKitConfigurationPurchaseUnlocksProLocally() async throws {
+    /// What a purchase through `Swash.storekit` leaves behind, for the tests that then expire or
+    /// refund it.
+    private struct LocalPurchase {
+        let skSession: SKTestSession
+        let access: PixerateAccess
+        let transaction: StoreKit.Transaction
+        let storeKitWait: Double
+    }
+
+    /// Buys Swash Pro monthly through an `SKTestSession` on `Swash.storekit`, checks that it
+    /// unlocks Pro locally, and returns the session for the caller to clear. Skips when StoreKit
+    /// testing isn't available or doesn't answer (GOTCHAS #181, #184).
+    private func purchaseThroughTestSession() async throws -> LocalPurchase {
         let storeKitURL = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -196,7 +209,6 @@ final class PixerateStoreKitTests: XCTestCase {
         }
         skSession.disableDialogs = true
         skSession.clearTransactions()
-        defer { skSession.clearTransactions() }
 
         let liveClient = LiveStoreKitClient()
         let storeKitWait = 60.0
@@ -237,12 +249,32 @@ final class PixerateStoreKitTests: XCTestCase {
         // first, so the full run's host app launches with Swash.storekit. `PixerateStore.buy`
         // itself is covered with a stub client above.
         let productId = "com.pixerate.swash.pro.monthly"
+        // On macOS `SKTestSession.buyProduct` fails inside StoreKit (`SKInternalErrorDomain` 2 or 12)
+        // while `Product.purchase()` works: the host app runs in the Xcode environment there, and
+        // `disableDialogs` keeps the purchase sheet away (GOTCHAS #192).
+        #if os(macOS)
+        guard let transaction = try await awaitStoreKit(seconds: storeKitWait, { () async throws -> StoreKit.Transaction in
+            guard let product = try await StoreKit.Product.products(for: [productId]).first else {
+                throw XCTSkip("StoreKit returned no \(productId)")
+            }
+            guard case .success(.verified(let transaction)) = try await product.purchase() else {
+                throw XCTSkip("Product.purchase() didn't return a verified transaction")
+            }
+            return transaction
+        }) else { throw XCTSkip(silent("Product.purchase()")) }
+        #else
         guard let transaction = try await awaitStoreKit(seconds: storeKitWait, {
             try await skSession.buyProduct(identifier: productId, options: [])
         }) else { throw XCTSkip(silent("SKTestSession.buyProduct")) }
+        #endif
         XCTAssertEqual(transaction.environment, .xcode)
-        guard let seen = try await awaitStoreKit(seconds: storeKitWait, {
-            await liveClient.currentEntitlements().contains { $0.productId == productId }
+        // A purchase takes a moment to show up in the current entitlements on macOS.
+        guard let seen = try await awaitStoreKit(seconds: storeKitWait, { () async -> Bool in
+            for _ in 0..<20 {
+                if await liveClient.currentEntitlements().contains(where: { $0.productId == productId }) { return true }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            return false
         }) else { throw XCTSkip(silent("Transaction.currentEntitlements")) }
         guard seen else {
             throw XCTSkip("This app process was launched before Swash.storekit was set for it, so its StoreKit is the App Store sandbox (a fresh install); run the test again (GOTCHAS #184)")
@@ -255,5 +287,48 @@ final class PixerateStoreKitTests: XCTestCase {
         XCTAssertEqual(access.store.proSource, .appStore(familyShared: false))
         XCTAssertNil(access.store.lastError)
         XCTAssertFalse(MockAccountURLProtocol.seenPaths.contains("/api/billing/apple/verify"))
+        return LocalPurchase(skSession: skSession, access: access, transaction: transaction, storeKitWait: storeKitWait)
+    }
+
+    /// Waits until StoreKit itself no longer lists the subscription among the current
+    /// entitlements (an expiry or refund through `SKTestSession` takes a few seconds to apply),
+    /// then refreshes, so the check is on where Swash settles rather than on StoreKit's lag.
+    private func settle(_ purchase: LocalPurchase) async throws {
+        let productId = purchase.transaction.productID
+        let deadline = Date().addingTimeInterval(purchase.storeKitWait)
+        while await LiveStoreKitClient().currentEntitlements().contains(where: { $0.productId == productId }) {
+            guard Date() < deadline else {
+                throw XCTSkip("StoreKit still listed \(productId) as current \(Int(purchase.storeKitWait)) seconds after it was expired or refunded")
+            }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        guard try await awaitStoreKit(seconds: purchase.storeKitWait, { await purchase.access.refresh() }) != nil else {
+            throw XCTSkip("StoreKit didn't answer PixerateAccess.refresh() within \(Int(purchase.storeKitWait)) seconds (GOTCHAS #181, #184)")
+        }
+    }
+
+    func testStoreKitConfigurationPurchaseUnlocksProLocally() async throws {
+        let purchase = try await purchaseThroughTestSession()
+        purchase.skSession.clearTransactions()
+    }
+
+    /// An expired subscription no longer unlocks Pro (#405: "Expiry and refund remove access").
+    func testExpiredSubscriptionRemovesLocalPro() async throws {
+        let purchase = try await purchaseThroughTestSession()
+        defer { purchase.skSession.clearTransactions() }
+        try purchase.skSession.expireSubscription(productIdentifier: purchase.transaction.productID)
+        try await settle(purchase)
+        XCTAssertFalse(purchase.access.store.hasLocalTestPro, "an expired subscription still unlocks Pro")
+        XCTAssertFalse(purchase.access.isSubscribed)
+    }
+
+    /// A refunded subscription no longer unlocks Pro (#405: "Expiry and refund remove access").
+    func testRefundedSubscriptionRemovesLocalPro() async throws {
+        let purchase = try await purchaseThroughTestSession()
+        defer { purchase.skSession.clearTransactions() }
+        try purchase.skSession.refundTransaction(identifier: UInt(purchase.transaction.id))
+        try await settle(purchase)
+        XCTAssertFalse(purchase.access.store.hasLocalTestPro, "a refunded subscription still unlocks Pro")
+        XCTAssertFalse(purchase.access.isSubscribed)
     }
 }

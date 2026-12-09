@@ -560,7 +560,7 @@ do {
     check(!FakeServer.seen.contains { $0.path == "/api/auth/handoff" }, "signed out: no handoff is asked for")
 }
 
-// The live SKTestSession purchase runs in Tests/SwashiOSTests/PixerateStoreKitTests.swift: StoreKit
+// The live SKTestSession purchase runs in Tests/SwashStoreKitTests/PixerateStoreKitTests.swift: StoreKit
 // testing needs an app or test bundle, and in this bare runner it aborts on Xcode 27.
 
 print("\(passes) passed, \(failures) failed")
