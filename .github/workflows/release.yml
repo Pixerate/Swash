@@ -151,13 +151,13 @@ jobs:
 
           if [ -n "$CODE_SIGN_IDENTITY" ]; then
             # Sign Sparkle's ad hoc helpers with the Developer ID and check every binary is ready
-            # for notarization (GOTCHAS #178).
+            # for notarization (GOTCHAS #182).
             scripts/sign_for_notarization.sh "$APP_PATH" "$CODE_SIGN_IDENTITY" "$KEYCHAIN_PATH"
             codesign -dv --verbose=4 "$APP_PATH"
           fi
 
           # Create ZIP archive. ditto, not zip -r: zip turns the symlinks inside Sparkle.framework into
-          # copies, which breaks the app's signature once Sparkle unpacks an update (GOTCHAS #178).
+          # copies, which breaks the app's signature once Sparkle unpacks an update (GOTCHAS #182).
           cd build/Build/Products/Release
           ditto -c -k --sequesterRsrc --keepParent Swash.app "$GITHUB_WORKSPACE/Swash-macOS.zip"
           cd "$GITHUB_WORKSPACE"
@@ -179,7 +179,7 @@ jobs:
           fi
 
       # Apple can take hours over a team's first notarisations, which outlasted this job's limit
-      # and held one of the few xcode-27 runners (GOTCHAS #179). So this only submits the DMG; the
+      # and held one of the few xcode-27 runners (GOTCHAS #183). So this only submits the DMG; the
       # publish job below waits for Apple on a GitHub-hosted Mac, then staples and publishes.
       - name: Submit for Notarization
         if: steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch'
@@ -195,7 +195,7 @@ jobs:
           fi
 
           # Notarisation needs a secure timestamp and the hardened runtime on every binary, and no
-          # get-task-allow entitlement (GOTCHAS #178).
+          # get-task-allow entitlement (GOTCHAS #182).
           echo "Submitting Swash-macOS.dmg for Apple Notarization..."
           xcrun notarytool submit Swash-macOS.dmg \
             --apple-id "$APPLE_ID" \
@@ -522,7 +522,7 @@ jobs:
           fi
 
           # notarytool exits 0 even when Apple rejects the submission, so check the status and
-          # print Apple's log when it isn't Accepted (GOTCHAS #178).
+          # print Apple's log when it isn't Accepted (GOTCHAS #182).
           echo "Waiting for notarization submission $SUBMISSION_ID..."
           xcrun notarytool wait "$SUBMISSION_ID" \
             --apple-id "$APPLE_ID" \
@@ -552,7 +552,7 @@ jobs:
           xcrun stapler staple Swash-macOS.dmg
 
           # The DMG's ticket covers the app inside it, so this is for the ZIP that Sparkle downloads.
-          # ditto, not zip -r, so Sparkle.framework's symlinks survive (GOTCHAS #178).
+          # ditto, not zip -r, so Sparkle.framework's symlinks survive (GOTCHAS #182).
           echo "Stapling notarization ticket to Swash.app and rebuilding Swash-macOS.zip..."
           mkdir -p stapled
           ditto -x -k Swash-macOS.zip stapled

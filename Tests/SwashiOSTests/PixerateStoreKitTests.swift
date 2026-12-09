@@ -200,12 +200,16 @@ final class PixerateStoreKitTests: XCTestCase {
 
         let liveClient = LiveStoreKitClient()
         let storeKitWait = 60.0
-        let silent = "StoreKit didn't answer within \(Int(storeKitWait)) seconds in this simulator (GOTCHAS #181)"
+        // Names the call that went unanswered. On CI it has been AppleMediaServices (amsaccountsd)
+        // stalling under StoreKit, not Swash (GOTCHAS #184)
+        func silent(_ call: String) -> String {
+            "StoreKit didn't answer \(call) within \(Int(storeKitWait)) seconds in this simulator (GOTCHAS #181, #184)"
+        }
         let products: [PixerateStoreProduct]
         do {
             guard let answer = try await awaitStoreKit(seconds: storeKitWait, {
                 try await liveClient.products(for: PixerateAccess.proProductIds)
-            }) else { throw XCTSkip(silent) }
+            }) else { throw XCTSkip(silent("Product.products(for:)")) }
             products = answer
         } catch let skip as XCTSkip {
             throw skip
@@ -221,13 +225,31 @@ final class PixerateStoreKitTests: XCTestCase {
 
         let access = makeAccess(storeKit: liveClient, trustLocalTestTransactions: true)
         guard try await awaitStoreKit(seconds: storeKitWait, { await access.start() }) != nil else {
-            throw XCTSkip(silent)
+            throw XCTSkip(silent("PixerateAccess.start() (entitlements and unfinished transactions)"))
         }
 
-        guard let bought = try await awaitStoreKit(seconds: storeKitWait, {
-            await access.store.buy("com.pixerate.swash.pro.monthly")
-        }) else { throw XCTSkip(silent) }
-        XCTAssertTrue(bought)
+        // Bought through the test session, not `Product.purchase()`, so no purchase sheet can come
+        // up. A configuration an `SKTestSession` sets only reaches app processes launched after
+        // it, and survives reinstalling but not uninstalling, so a freshly installed host app
+        // (every CI run) is still on the App Store sandbox. There `Product.purchase()` put up a
+        // "Sign in to Apple Account" alert that no one answers, which stalled this test and kept the
+        // scene inactive for the tests after it (GOTCHAS #184). CI runs this test once on its own
+        // first, so the full run's host app launches with Swash.storekit. `PixerateStore.buy`
+        // itself is covered with a stub client above.
+        let productId = "com.pixerate.swash.pro.monthly"
+        guard let transaction = try await awaitStoreKit(seconds: storeKitWait, {
+            try await skSession.buyProduct(identifier: productId, options: [])
+        }) else { throw XCTSkip(silent("SKTestSession.buyProduct")) }
+        XCTAssertEqual(transaction.environment, .xcode)
+        guard let seen = try await awaitStoreKit(seconds: storeKitWait, {
+            await liveClient.currentEntitlements().contains { $0.productId == productId }
+        }) else { throw XCTSkip(silent("Transaction.currentEntitlements")) }
+        guard seen else {
+            throw XCTSkip("This app process was launched before Swash.storekit was set for it, so its StoreKit is the App Store sandbox (a fresh install); run the test again (GOTCHAS #184)")
+        }
+        guard try await awaitStoreKit(seconds: storeKitWait, { await access.refresh() }) != nil else {
+            throw XCTSkip(silent("PixerateAccess.refresh() (current entitlements)"))
+        }
         XCTAssertTrue(access.store.hasLocalTestPro)
         XCTAssertTrue(access.isSubscribed)
         XCTAssertEqual(access.store.proSource, .appStore(familyShared: false))
