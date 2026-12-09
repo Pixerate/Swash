@@ -1,4 +1,4 @@
-# App Store listing (Mac, 1.0)
+# App Store listing (Mac, first release)
 
 > **Draft, written by AI. A person must review it before it's submitted.** This is what gets written to App Store Connect (app `6844467484`, primary locale en-GB, plus en-US) through the API. Change it here first, then re-apply it.
 
@@ -14,7 +14,7 @@
 | Content rights | Contains no third-party content |
 | Age rating | 4+ (every questionnaire answer "None" / "No") |
 
-## Version 1.0
+## Version 1.72.0 (first release; App Store Connect's version record was renamed from 1.0)
 
 | Field | Value |
 | --- | --- |

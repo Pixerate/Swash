@@ -53,6 +53,8 @@ Swash supports Universal Purchase on the App Store under bundle identifier `com.
 ### Archiving and Uploading
 Releases do this automatically after the direct download is published: "Inject Pixie (Mac App Store)" swaps in Pixie (below), "Archive Mac App Store App" archives the `Swash (App Store)` scheme and checks it (`scripts/verify_app_store_build.sh`, and that Pixie is in when she was injected), and "Upload Mac App to App Store Connect" uploads it with the App Store Connect secrets. Without those secrets the archive is unsigned and nothing is uploaded. The app record needs the macOS platform added in App Store Connect (Universal Purchase) before the first upload.
 
+The uploaded build takes its version from `package.json` (the release's `MARKETING_VERSION`), and its build number from the run number. App Store Connect only lets a version record use builds with the same version, so before submitting, rename the record in Prepare for Submission to match the build. For the first submission it was renamed from 1.0 to 1.72.0 on 9 December 2026.
+
 To archive the macOS app for Mac App Store distribution by hand:
 ```bash
 xcodebuild archive \
