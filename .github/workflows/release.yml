@@ -459,6 +459,16 @@ jobs:
           echo "::error::The iOS build didn't ship (stickers: ${{ steps.ios_stickers.outcome }}, archive: ${{ steps.ios_archive.outcome }}, TestFlight upload: ${{ steps.ios_upload.outcome }}). The Mac steps ran regardless; see their own results above."
           exit 1
 
+      # Automatic signing created an "Apple Development: Created via API" certificate for this
+      # runner. Its keychain is deleted next, so revoke it rather than leave one behind per release:
+      # Apple caps how many a team can have (GOTCHAS #190). Never fails the job.
+      - name: Revoke This Run's Development Certificate
+        if: always() && env.HAS_APP_STORE_CONNECT == 'true' && env.KEYCHAIN_PATH != '' && env.API_KEY_PATH != ''
+        env:
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: python3 scripts/revoke_ci_dev_certs.py --keychain "$KEYCHAIN_PATH"
+
       - name: Clean up Keychain
         if: always()
         run: |
