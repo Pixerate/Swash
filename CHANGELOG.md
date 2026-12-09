@@ -1,5 +1,11 @@
 # swash
 
+## 1.72.2
+
+### Patch Changes
+
+- 8808bad: Retry App Store Connect uploads when the connection drops, so a network blip doesn't lose the Mac App Store or TestFlight build.
+
 ## 1.72.1
 
 ### Patch Changes
