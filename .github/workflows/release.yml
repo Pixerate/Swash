@@ -477,11 +477,13 @@ jobs:
   # the GitHub release and appcast. GitHub-hosted, so a slow notarisation doesn't hold an xcode-27
   # runner. It runs even if the App Store steps failed, as long as the release files were uploaded.
   # If Apple takes longer than this job's limit, re-run this job: the submission keeps going.
+  # Intel, because Apple silicon runners are often short and this job needs nothing arm64-only:
+  # notarytool and stapler come with Xcode, and Sparkle's generate_appcast is universal (GOTCHAS #189).
   publish:
     name: Notarize & Publish
     needs: release
     if: ${{ !cancelled() && needs.release.outputs.ready == 'true' }}
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 350
     env:
       VERSION: ${{ needs.release.outputs.version }}
