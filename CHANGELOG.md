@@ -1,5 +1,11 @@
 # swash
 
+## 1.73.0
+
+### Minor Changes
+
+- 0aff6dc: Add Quick Look and Share menu extension shortcuts to Settings › General, and add explicit macOS App Sandbox entitlements so the Thumbnail, Share, and Widget extensions register in Developer ID builds.
+
 ## 1.72.3
 
 ### Patch Changes
