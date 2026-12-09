@@ -1,5 +1,11 @@
 # swash
 
+## 1.72.3
+
+### Patch Changes
+
+- f7f4b16: Set the app category (Productivity) in the Mac app's Info.plist, which the Mac App Store requires.
+
 ## 1.72.2
 
 ### Patch Changes
