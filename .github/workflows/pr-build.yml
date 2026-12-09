@@ -43,13 +43,16 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
+      # Through ci_trim_long_lines.sh: Flair's Metal link prints an 88,000-character line, after
+      # which the runner drops the rest of the step's output (GOTCHAS #184)
       - name: Build (Release, ad-hoc signed)
         run: |
+          set -o pipefail
           xcodebuild -scheme Swash \
             -destination 'generic/platform=macOS' \
             -configuration Release \
             -derivedDataPath build \
-            CODE_SIGN_IDENTITY="-"
+            CODE_SIGN_IDENTITY="-" 2>&1 | scripts/ci_trim_long_lines.sh
 
       - name: Math and Mermaid rendering tests
         run: scripts/run_rich_render_tests.sh
@@ -122,13 +125,15 @@ jobs:
         with:
           xcode-version: '^27.1'
 
+      # Long lines cut, as in the macOS build (GOTCHAS #184)
       - name: Build (Release, iOS Simulator, unsigned)
         run: |
+          set -o pipefail
           xcodebuild -scheme Swash \
             -destination 'generic/platform=iOS Simulator' \
             -configuration Release \
             -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO 2>&1 | scripts/ci_trim_long_lines.sh
 
       # The Edit Text editor tests (Tests/SwashiOSTests), hosted by the app on an iPhone simulator
       - name: iOS editor tests (Simulator)
@@ -141,16 +146,48 @@ jobs:
           print(next(d["udid"] for r in ios for d in runtimes[r] if d["name"].startswith("iPhone")))
           ')
           echo "Testing on $(xcrun simctl list devices | grep "$DEVICE_ID")"
+          # Boot it and wait until it has finished starting up, rather than leave that to xcodebuild
+          xcrun simctl boot "$DEVICE_ID" || true
+          xcrun simctl bootstatus "$DEVICE_ID" -b
+          # Long lines cut, or the log stops at Flair's Metal link and never shows the tests
+          # (GOTCHAS #184)
+          set -o pipefail
+          DESTINATION="platform=iOS Simulator,id=$DEVICE_ID"
+          xcodebuild build-for-testing -scheme Swash \
+            -destination "$DESTINATION" \
+            -configuration Debug \
+            -derivedDataPath build-tests \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | scripts/ci_trim_long_lines.sh
+          # The StoreKit purchase test once on its own first. Its SKTestSession sets Swash.storekit
+          # for the app, but only app processes launched afterwards get it: this run's freshly
+          # installed host app is still on the App Store sandbox, so the test skips here, and in
+          # the full run below it buys from Swash.storekit (GOTCHAS #184)
+          xcodebuild test-without-building -scheme Swash \
+            -destination "$DESTINATION" \
+            -configuration Debug \
+            -derivedDataPath build-tests \
+            -resultBundlePath build-tests/StoreKitSetUp.xcresult \
+            -only-testing:SwashiOSTests/PixerateStoreKitTests/testStoreKitConfigurationPurchaseUnlocksProLocally \
+            -test-timeouts-enabled YES \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | scripts/ci_trim_long_lines.sh
           # PreviewSnapshotTests also writes its SwiftUI preview screenshots here, for review
           mkdir -p build-tests/previews
           TEST_RUNNER_SWASH_PREVIEW_EXPORT_DIR="$PWD/build-tests/previews" \
-          xcodebuild test -scheme Swash \
-            -destination "platform=iOS Simulator,id=$DEVICE_ID" \
+          xcodebuild test-without-building -scheme Swash \
+            -destination "$DESTINATION" \
             -configuration Debug \
             -derivedDataPath build-tests \
             -resultBundlePath build-tests/SwashiOSTests.xcresult \
             -test-timeouts-enabled YES \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO 2>&1 | scripts/ci_trim_long_lines.sh
+
+      # Every failed and skipped test with its message, in the log and the job summary, pass or
+      # fail: a skip (the StoreKit fallback, GOTCHAS #181) is otherwise invisible on a green run
+      - name: iOS test summary
+        if: always()
+        run: |
+          scripts/xcresult_summary.py build-tests/SwashiOSTests.xcresult
+          scripts/xcresult_summary.py build-tests/SwashiOSTests.xcresult --markdown >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload iOS preview screenshots
         if: always()
