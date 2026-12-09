@@ -1094,6 +1094,7 @@
 				ENABLE_APP_SANDBOX = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SwashShareExtension/Info.plist;
+				CODE_SIGN_ENTITLEMENTS = SwashShareExtension/SwashShareExtension.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "SwashShareExtension/SwashShareExtension-iOS.entitlements";
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				"LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]" = (
@@ -1139,6 +1140,7 @@
 				ENABLE_APP_SANDBOX = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SwashShareExtension/Info.plist;
+				CODE_SIGN_ENTITLEMENTS = SwashShareExtension/SwashShareExtension.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "SwashShareExtension/SwashShareExtension-iOS.entitlements";
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				"LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]" = (
@@ -1183,6 +1185,7 @@
 				DEVELOPMENT_TEAM = U5Z57NU758;
 				ENABLE_APP_SANDBOX = YES;
 				GENERATE_INFOPLIST_FILE = NO;
+				CODE_SIGN_ENTITLEMENTS = SwashThumbnailExtension/SwashThumbnailExtension.entitlements;
 				INFOPLIST_FILE = SwashThumbnailExtension/Info.plist;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1215,6 +1218,7 @@
 				DEVELOPMENT_TEAM = U5Z57NU758;
 				ENABLE_APP_SANDBOX = YES;
 				GENERATE_INFOPLIST_FILE = NO;
+				CODE_SIGN_ENTITLEMENTS = SwashThumbnailExtension/SwashThumbnailExtension.entitlements;
 				INFOPLIST_FILE = SwashThumbnailExtension/Info.plist;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1248,6 +1252,7 @@
 				ENABLE_APP_SANDBOX = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SwashWidgetExtension/Info.plist;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = SwashWidgetExtension/SwashWidgetExtension.entitlements;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				"LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]" = (
 					"$(inherited)",
@@ -1291,6 +1296,7 @@
 				ENABLE_APP_SANDBOX = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SwashWidgetExtension/Info.plist;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = SwashWidgetExtension/SwashWidgetExtension.entitlements;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				"LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]" = (
 					"$(inherited)",
@@ -1612,6 +1618,7 @@
 				ENABLE_APP_SANDBOX = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SwashShareExtension/Info.plist;
+				CODE_SIGN_ENTITLEMENTS = SwashShareExtension/SwashShareExtension.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "SwashShareExtension/SwashShareExtension-iOS.entitlements";
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				"LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]" = (
@@ -1656,6 +1663,7 @@
 				DEVELOPMENT_TEAM = U5Z57NU758;
 				ENABLE_APP_SANDBOX = YES;
 				GENERATE_INFOPLIST_FILE = NO;
+				CODE_SIGN_ENTITLEMENTS = SwashThumbnailExtension/SwashThumbnailExtension.entitlements;
 				INFOPLIST_FILE = SwashThumbnailExtension/Info.plist;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1689,6 +1697,7 @@
 				ENABLE_APP_SANDBOX = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SwashWidgetExtension/Info.plist;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = SwashWidgetExtension/SwashWidgetExtension.entitlements;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				"LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]" = (
 					"$(inherited)",

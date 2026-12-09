@@ -58,6 +58,17 @@ while IFS= read -r -d '' FILE; do
   fi
 done < <(find "${APP_PATH}" -type f -perm -u+x -print0)
 
+# Every embedded app extension must carry com.apple.security.app-sandbox, or macOS pkd rejects
+# it at registration time ("plug-ins must be sandboxed") when CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO
+# suppresses Xcode's synthesized base entitlements.
+for APPEX in "${APP_PATH}/Contents/PlugIns/"*.appex; do
+  [ -d "${APPEX}" ] || continue
+  if ! codesign -d --entitlements - --xml "${APPEX}" 2>/dev/null | grep -q 'com.apple.security.app-sandbox'; then
+    echo "Missing com.apple.security.app-sandbox entitlement: ${APPEX#"${APP_PATH}"/}" >&2
+    FAILED=1
+  fi
+done
+
 if [ "${FAILED}" -ne 0 ]; then
   exit 1
 fi

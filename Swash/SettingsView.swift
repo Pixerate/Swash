@@ -4,6 +4,7 @@
 //
 
 #if os(macOS)
+import AppKit
 import SwiftUI
 import MacAppKitExtras
 import PixerateCore
@@ -96,8 +97,29 @@ private struct GeneralSettingsView: View {
                          ? "Markdown files open in Swash."
                          : "Markdown files open in another app.")
                 }
+
+                LabeledContent {
+                    Button("Extension Settings…") {
+                        openExtensionSettings("com.apple.quicklook.preview")
+                    }
+                } label: {
+                    Text("Quick Look")
+                    Text("Preview Markdown files and show thumbnails in Finder.")
+                }
+
+                LabeledContent {
+                    Button("Extension Settings…") {
+                        openExtensionSettings("com.apple.share-services")
+                    }
+                } label: {
+                    Text("Share menu")
+                    Text("Create notes in Swash from other apps’ Share menus.")
+                }
             } header: {
                 Text("File Associations")
+            } footer: {
+                Text("macOS manages Quick Look and Share extensions in System Settings › General › Login Items & Extensions.")
+                    .settingsFooterStyle()
             }
 
             Section {
@@ -140,6 +162,13 @@ private struct GeneralSettingsView: View {
         .onAppear {
             defaultAppManager.refreshDefaultStatus()
         }
+    }
+
+    private func openExtensionSettings(_ extensionPointIdentifier: String) {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.ExtensionsPreferences?\(extensionPointIdentifier)") else {
+            return
+        }
+        NSWorkspace.shared.open(url)
     }
 }
 
