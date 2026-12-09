@@ -141,7 +141,7 @@ import PixerateMarkdown
 /// inbox; Swash moves it into its documents and opens it when it next comes to the front.
 class ShareViewController: UIViewController {
     /// Must match `DocumentOpener.appGroupIdentifier` in the app.
-    private static let appGroupIdentifier = "group.com.pixerate.Swash"
+    private static let appGroupIdentifier = "group.com.pixerate.Swash.shared"
 
     override func viewDidLoad() {
         super.viewDidLoad()
