@@ -14,7 +14,7 @@ import UIKit
 @MainActor
 enum DocumentOpener {
     /// Shared with the share extension, which leaves notes in its `Inbox` folder.
-    nonisolated static let appGroupIdentifier = "group.com.pixerate.Swash"
+    nonisolated static let appGroupIdentifier = "group.com.pixerate.Swash.shared"
     /// Posted when saving an open `UIDocument` fails (e.g., on backgrounding or fold transition).
     static let documentSaveDidFailNotification = Notification.Name("SwashIOSDocumentSaveDidFail")
 

@@ -32,8 +32,8 @@ After the macOS release is published, the workflow archives the iOS app. An iOS 
 
 To turn on TestFlight uploads:
 
-1. In App Store Connect, register the bundle IDs: `com.pixerate.Swash`, `com.pixerate.Swash.ShareExtension`, `com.pixerate.Swash.WidgetExtension` and `com.pixerate.Swash.Stickers`. Create the app record for `com.pixerate.Swash`, and the App Group `group.com.pixerate.Swash` that the app and share extension use (`Swash/Swash-iOS.entitlements`).
-2. Under **Users and Access › Integrations › App Store Connect API**, create a team key with the **App Manager** role and download the `.p8` file (it can only be downloaded once).
+1. In App Store Connect, register the bundle IDs: `com.pixerate.Swash`, `com.pixerate.Swash.ShareExtension`, `com.pixerate.Swash.WidgetExtension` and `com.pixerate.Swash.Stickers`. Create the app record for `com.pixerate.Swash`, and the App Group `group.com.pixerate.Swash.shared` that the app and share extension use (`Swash/Swash-iOS.entitlements`). The API can't create App Groups: register it on the developer site's Identifiers page and assign it to `com.pixerate.Swash` and `.ShareExtension` (GOTCHAS #186).
+2. Under **Users and Access › Integrations › App Store Connect API**, create a team key with the **Admin** role and download the `.p8` file (it can only be downloaded once).
 3. Add these repository secrets:
    - `APP_STORE_CONNECT_API_KEY`: the Base64 of the `.p8` file (`base64 -i AuthKey_XXXX.p8 | pbcopy`).
    - `APP_STORE_CONNECT_KEY_ID`: the key's ID.
