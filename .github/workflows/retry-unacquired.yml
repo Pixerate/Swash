@@ -1,0 +1,50 @@
+name: Retry Unacquired Release Jobs
+
+# When GitHub has no macOS runner to give a Build & Release job, it cancels the job after about
+# 15 minutes ("The job was not acquired by Runner of type hosted even after multiple attempts").
+# This re-runs just those jobs, and the jobs that need them, up to three more times. Jobs that
+# failed or were cancelled for any other reason are left alone (GOTCHAS #189).
+on:
+  workflow_run:
+    workflows: ["Build & Release"]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    name: Re-run Jobs That Never Got a Runner
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - name: Find and Re-run Unacquired Jobs
+        run: |
+          set -euo pipefail
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" \
+            --jq '.jobs[] | select(.conclusion == "cancelled" or .conclusion == "failure") | "\(.id)\t\(.name)"')
+          rerun=0
+          while IFS=$'\t' read -r id name; do
+            [ -n "$id" ] || continue
+            if gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message' \
+                | grep -q "was not acquired by Runner"; then
+              echo "\"$name\" never got a runner (attempt $ATTEMPT). Re-running it."
+              # Re-running a job also re-runs the jobs that depend on it.
+              gh api -X POST "repos/$REPO/actions/jobs/$id/rerun" --silent
+              rerun=1
+              # One re-run request per run: the run is re-queued after the first.
+              break
+            fi
+          done <<< "$jobs"
+          if [ "$rerun" -eq 0 ]; then
+            echo "No job in attempt $ATTEMPT was left without a runner. Nothing to re-run."
+          fi
