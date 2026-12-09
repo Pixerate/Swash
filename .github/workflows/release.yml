@@ -359,14 +359,8 @@ jobs:
           </dict>
           </plist>
           PLIST
-          xcodebuild -exportArchive \
-            -archivePath build/Swash-iOS.xcarchive \
-            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
-            -exportPath build/Swash-iOS-export \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$API_KEY_PATH" \
-            -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" \
-            -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
+          # Retries when the connection drops (GOTCHAS #187).
+          scripts/app_store_upload.sh build/Swash-iOS.xcarchive "$RUNNER_TEMP/ExportOptions.plist" build/Swash-iOS-export
           echo "Uploaded Swash v${{ env.VERSION }} (${{ github.run_number }}) to TestFlight."
 
       # Mac App Store: the same app as the direct download, plus Pixie's chat (Packages/SwashPixieFull,
@@ -455,14 +449,8 @@ jobs:
           </dict>
           </plist>
           PLIST
-          xcodebuild -exportArchive \
-            -archivePath build/Swash-macOS-AppStore.xcarchive \
-            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions-macOS.plist" \
-            -exportPath build/Swash-macOS-AppStore-export \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$API_KEY_PATH" \
-            -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" \
-            -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
+          # Retries when the connection drops (GOTCHAS #187).
+          scripts/app_store_upload.sh build/Swash-macOS-AppStore.xcarchive "$RUNNER_TEMP/ExportOptions-macOS.plist" build/Swash-macOS-AppStore-export
           echo "Uploaded Swash v${{ env.VERSION }} (${{ github.run_number }}) for the Mac App Store."
 
       - name: Fail If iOS Didn't Ship
