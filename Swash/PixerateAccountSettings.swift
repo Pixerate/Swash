@@ -71,6 +71,10 @@ struct PixerateAccountSections: View {
                     Button("Manage Subscription…") {
                         activeStore.openManageSubscriptions { openURL($0) }
                     }
+                } else if Self.isManagedOnWebsite(source) {
+                    // Bought on pixerate.com: its account page opens Stripe's portal to change
+                    // plan, update the card or cancel
+                    webPageButton("Manage Subscription…", path: PixerateAccess.accountPagePath)
                 }
                 if activeStore.canPurchase {
                     Button("Restore Purchases") {
@@ -239,6 +243,15 @@ struct PixerateAccountSections: View {
             let url = await access.webPageURL(path: path)
             openingPath = nil
             openURL(url)
+        }
+    }
+
+    /// Whether Pro from `source` is a subscription bought on pixerate.com, managed on its account
+    /// page: Swash Pro or Pixerate Pro from a plan, not the App Store, a gift or offline.
+    static func isManagedOnWebsite(_ source: PixerateProSource) -> Bool {
+        switch source {
+        case .plan, .pixeratePro: true
+        case .appStore, .complimentary, .offline: false
         }
     }
 
@@ -733,6 +746,16 @@ private struct AccountSectionsPreview: View {
     AccountSectionsPreview(
         access: .preview(
             entitlements: previewEntitlements(PixerateEntitlement.pixeratePro, source: "plan"),
+            signedIn: true
+        ),
+        signedIn: true
+    )
+}
+
+#Preview("Swash Pro bought on pixerate.com") {
+    AccountSectionsPreview(
+        access: .preview(
+            entitlements: previewEntitlements(PixerateEntitlement.swashPro, source: "plan"),
             signedIn: true
         ),
         signedIn: true
