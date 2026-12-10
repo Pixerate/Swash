@@ -93,6 +93,7 @@ struct PixerateAccountSections: View {
                     directMessage: Self.directDistributionMessage
                 )
             } else {
+                GetSwashProButton(access: access)
                 Text(Self.directDistributionMessage)
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -402,6 +403,45 @@ struct SwashProModeDemo: View {
 
 /// Standalone Swash Pro paywall sheet presented when a Pro-only feature (such as Ghostwrite) is
 /// chosen without an active subscription (#268).
+/// How the direct download sells Swash Pro: it can't use the App Store, so it opens pixerate.com's
+/// pricing page (#405), signed in when the person is. Shown only outside the App Store build.
+struct GetSwashProButton: View {
+    var access: PixerateAccess = .shared
+
+    @Environment(\.openURL) private var openURL
+    @State private var isOpening = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                isOpening = true
+                Task {
+                    let url = await access.webPageURL(path: PixerateAccess.pricingPagePath)
+                    isOpening = false
+                    openURL(url)
+                }
+            } label: {
+                HStack {
+                    Text("Get Swash Pro…")
+                    if isOpening {
+                        ProgressView().controlSize(.small)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(isOpening)
+            Text(access.account.isAuthenticated
+                 ? "Opens pixerate.com to subscribe. Swash Pro turns on here when you have."
+                 : "Opens pixerate.com. Subscribe with a Pixerate account, then sign in here with the same account.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 struct SwashProPaywallSheet: View {
     var access: PixerateAccess = .shared
     var onUnlocked: (@MainActor () -> Void)?
@@ -477,6 +517,9 @@ struct SwashProPaywallSheet: View {
                         privacyURL: PixerateAccess.privacyURL,
                         directMessage: PixerateAccountSections.directDistributionMessage
                     )
+                    if activeStore.distribution == .direct {
+                        GetSwashProButton(access: access)
+                    }
                 }
 
                 if !account.isAuthenticated {
@@ -734,4 +777,17 @@ private struct AccountSectionsPreview: View {
 
 #Preview("Swash Pro sheet, without Apple Intelligence") {
     SwashProPaywallSheet(access: .preview(distribution: .appStore), hasAppleIntelligence: false)
+}
+
+#Preview("Swash Pro sheet, direct download") {
+    SwashProPaywallSheet(access: .preview(distribution: .direct), hasAppleIntelligence: true)
+}
+
+#Preview("Get Swash Pro button", traits: .sizeThatFitsLayout) {
+    @Previewable @State var signedIn = false
+    Form {
+        Toggle("Signed in", isOn: $signedIn)
+        GetSwashProButton(access: .preview(distribution: .direct, signedIn: signedIn))
+    }
+    .formStyle(.grouped)
 }
