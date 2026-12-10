@@ -1,5 +1,16 @@
 # swash
 
+## 1.74.0
+
+### Minor Changes
+
+- 89d9d1a: Mac: Help › Swash Help (⌘?) opens a user guide that ships with the app, read-only, with pictures and links, and Help › Swash Support… opens the support page.
+
+### Patch Changes
+
+- 8f4a78a: The direct download now has a "Get Swash Pro…" button in the Swash Pro sheet and in Settings › Writing and Settings › Account. It opens pixerate.com's pricing page, signed in when you are, since that build can't buy through the App Store.
+- 6745f77: The Open panel shown at launch can now choose folders, and folders you open appear in File › Open Recent, after your recent documents.
+
 ## 1.73.2
 
 ### Patch Changes
