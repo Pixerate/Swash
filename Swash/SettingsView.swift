@@ -429,16 +429,13 @@ private struct WritingPartnerSettingsView: View {
                 Toggle("Tidy Quick Notes on pause or save", isOn: $quickNoteTidy)
                     .disabled(!access.isSubscribed && WritingPartnerDefaults.provider() != .pixerate)
                 if !access.isSubscribed {
-                    PixerateProPaywall(
-                        store: access.store,
-                        title: "Swash Pro",
-                        features: PixerateAccountSections.proFeatures(),
-                        termsURL: PixerateAccess.termsURL,
-                        privacyURL: PixerateAccess.privacyURL,
-                        directMessage: PixerateAccountSections.directDistributionMessage
-                    )
-                    if access.store.distribution == .direct {
-                        GetSwashProButton(access: access)
+                    // The plans and prices are in the Swash Pro sheet, as in the Account tab
+                    LabeledContent {
+                        Button("See Plans…") { SwashProPaywallPresenter.present(access: access) }
+                        .buttonStyle(.borderedProminent)
+                    } label: {
+                        Text("Swash Pro")
+                        Text(PixerateAccountSections.proSummary)
                     }
                 }
             } footer: {

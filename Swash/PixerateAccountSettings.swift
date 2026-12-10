@@ -23,6 +23,7 @@ struct PixerateAccountSections: View {
 
     @Environment(\.openURL) private var openURL
     @State private var showMovePurchaseAlert = false
+    @State private var showPlans = false
     @State private var linkError: String?
     /// The website path being opened, while its sign-in link is fetched.
     @State private var openingPath: String?
@@ -87,20 +88,21 @@ struct PixerateAccountSections: View {
                         .font(.footnote)
                         .foregroundStyle(.red)
                 }
-            } else if activeStore.distribution == .appStore {
-                PixerateProPaywall(
-                    store: activeStore,
-                    title: "Swash Pro",
-                    features: proFeatures,
-                    termsURL: PixerateAccess.termsURL,
-                    privacyURL: PixerateAccess.privacyURL,
-                    directMessage: Self.directDistributionMessage
-                )
             } else {
-                GetSwashProButton(access: access)
-                Text(Self.directDistributionMessage)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                // The plans, their prices and the full pitch are in the Swash Pro sheet
+                LabeledContent {
+                    Button("See Plans…") { showPlans = true }
+                        .buttonStyle(.borderedProminent)
+                } label: {
+                    Text("Not subscribed")
+                    Text(Self.proSummary)
+                }
+                if activeStore.canPurchase {
+                    Button("Restore Purchases") {
+                        Task { await activeStore.restore() }
+                    }
+                    .disabled(activeStore.isPurchasing)
+                }
                 if let error = displayedStoreError {
                     Text(error)
                         .font(.footnote)
@@ -114,6 +116,9 @@ struct PixerateAccountSections: View {
             }
         } header: {
             Text("Swash Pro")
+        }
+        .sheet(isPresented: $showPlans) {
+            SwashProPaywallSheet(access: access, onDismiss: { showPlans = false })
         }
     }
 
@@ -145,9 +150,11 @@ struct PixerateAccountSections: View {
         } header: {
             Text("Pixerate Account")
         } footer: {
-            Text(Self.accountFooter(signedIn: isSignedIn))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            if let footer = Self.accountFooter(signedIn: isSignedIn) {
+                Text(footer)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         }
         .alert(
             "This App Store purchase is linked to another Pixerate account. Move it to this account?",
@@ -259,10 +266,11 @@ struct PixerateAccountSections: View {
         }
     }
 
-    static func accountFooter(signedIn: Bool) -> String {
+    /// Only signed in, where deleting the account could be mistaken for cancelling.
+    static func accountFooter(signedIn: Bool) -> String? {
         signedIn
             ? "Your account, its teams and subscriptions are on pixerate.com. Deleting the account doesn't cancel App Store subscriptions."
-            : "Optional: sign in or create a free Pixerate account to collaborate and to manage your account on pixerate.com."
+            : nil
     }
 
     private func signInAndLink() async {
@@ -295,17 +303,26 @@ struct PixerateAccountSections: View {
 
     // MARK: - Privacy Section
 
+    /// One line here; the details are on the linked page and in the Swash Pro sheet.
     @ViewBuilder private var privacySection: some View {
         Section {
-            Label("None of your writing is sent unless you have Swash Pro and the writing partner is on.", systemImage: "lock")
-            Label("Swash sends only the paragraph you're writing and a little context around it, never the whole document, and never code blocks, math or tables.", systemImage: "text.alignleft")
-            Label("Pixerate doesn't keep your text. It learns only which suggestions you kept or undid.", systemImage: "hand.raised")
-            Label("Copyedit's fixes while you type, and its suggestions from Apple Intelligence, stay on this device and are free. Ghostwrite and suggestions from Pixerate are part of Swash Pro.", systemImage: "sparkles")
+            Label(Self.privacySummary, systemImage: "lock")
             Link("What the writing partner sends", destination: WritingPartnerPrivacy.url)
         } header: {
             Text("Writing Partner Privacy")
         }
         .font(.callout)
+    }
+
+    static let privacySummary = "With Swash Pro, Swash sends only the paragraph you're writing, and Pixerate doesn't keep it."
+
+    /// What Swash Pro adds, in one line, for the Account tab before subscribing.
+    static var proSummary: String {
+        #if os(macOS)
+        "Ghostwrite, suggestions from Pixerate and Quick Note tidy-up"
+        #else
+        "Ghostwrite and suggestions from Pixerate"
+        #endif
     }
 
     private var displayedStoreError: String? {
@@ -321,32 +338,6 @@ struct PixerateAccountSections: View {
             return error
         }
         return nil
-    }
-
-    private var proFeatures: [String] {
-        Self.proFeatures()
-    }
-
-    /// The writing partner's pause tier runs on iPhone and iPad too (#109); Quick Note is Mac-only.
-    /// Vocabulary and house style are kept on the server per Pixerate user or team, so they need a
-    /// Pixerate account; keeping them in iCloud for people without one isn't built yet
-    /// (Pixerate/pixerate#719). Say so here and in `SwashProBenefits.more` until it is.
-    static func proFeatures() -> [String] {
-        #if os(iOS)
-        return [
-            "Ghostwrite: prose rewritten and filled out in place when you pause",
-            "Paragraph structure and grammar suggestions when you pause",
-            "Your vocabulary and house style across devices, with a Pixerate account",
-            "Quick Note tidy-up on pause or save, on the Mac"
-        ]
-        #else
-        return [
-            "Ghostwrite: prose rewritten and filled out in place when you pause",
-            "Paragraph structure and grammar suggestions when you pause",
-            "Quick Note tidy-up on pause or save",
-            "Your vocabulary and house style across devices, with a Pixerate account"
-        ]
-        #endif
     }
 }
 
@@ -373,6 +364,12 @@ enum SwashProBenefits {
         "Rewrites rough notes as finished prose when you pause",
         "Fills out shorthand, names and punctuation in your own style",
         "Every rewrite is its own undo step, and the partner learns from what you undo"
+    ]
+
+    /// The writing partner's privacy, shown before subscribing.
+    static let privacy = [
+        "Swash sends only the paragraph you're writing and a little context, never the whole document, code blocks, math or tables.",
+        "Pixerate doesn't keep your text. It learns only which suggestions you kept or undid."
     ]
 
     static func more(onDevice: Bool) -> [String] {
@@ -538,6 +535,16 @@ struct SwashProPaywallSheet: View {
                         GetSwashProButton(access: access)
                     }
                 }
+
+                Section {
+                    ForEach(SwashProBenefits.privacy, id: \.self) { line in
+                        Label(line, systemImage: "lock")
+                    }
+                    Link("What the writing partner sends", destination: WritingPartnerPrivacy.url)
+                } header: {
+                    Text("Your Writing")
+                }
+                .font(.callout)
 
                 if !account.isAuthenticated {
                     Section {
