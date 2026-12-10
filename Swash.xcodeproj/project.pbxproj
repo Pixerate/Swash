@@ -65,6 +65,13 @@
 			remoteGlobalIDString = 0460133F30045F6800853817;
 			remoteInfo = Swash;
 		};
+		0460F5C730045F6800853817 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0460133830045F6800853817 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0460133F30045F6800853817;
+			remoteInfo = Swash;
+		};
 		046013D230045F6800853817 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 0460133830045F6800853817 /* Project object */;
@@ -98,6 +105,7 @@
 		0460139030045F6800853817 /* SwashThumbnailExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SwashThumbnailExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		046013A030045F6800853817 /* SwashWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SwashWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		0460F50130045F6800853817 /* SwashiOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SwashiOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		0460F5C130045F6800853817 /* SwashMacTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SwashMacTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		046013D030045F6800853817 /* SwashStickers.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SwashStickers.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -244,6 +252,11 @@
 			path = Tests/SwashiOSTests;
 			sourceTree = "<group>";
 		};
+		0460F5C230045F6800853817 /* SwashStoreKitTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Tests/SwashStoreKitTests;
+			sourceTree = "<group>";
+		};
 		046013D630045F6800853817 /* SwashStickers */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
@@ -291,6 +304,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		0460F5C530045F6800853817 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		0460F50530045F6800853817 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -319,6 +339,7 @@
 				046013A630045F6800853817 /* SwashWidgetExtension */,
 				046013D630045F6800853817 /* SwashStickers */,
 				0460F50230045F6800853817 /* SwashiOSTests */,
+				0460F5C230045F6800853817 /* SwashStoreKitTests */,
 				0460134130045F6800853817 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -333,6 +354,7 @@
 				046013A030045F6800853817 /* SwashWidgetExtension.appex */,
 				046013D030045F6800853817 /* SwashStickers.appex */,
 				0460F50130045F6800853817 /* SwashiOSTests.xctest */,
+				0460F5C130045F6800853817 /* SwashMacTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -469,6 +491,27 @@
 			productReference = 046013A030045F6800853817 /* SwashWidgetExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		0460F5C330045F6800853817 /* SwashMacTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0460F5C930045F6800853817 /* Build configuration list for PBXNativeTarget "SwashMacTests" */;
+			buildPhases = (
+				0460F5C430045F6800853817 /* Sources */,
+				0460F5C530045F6800853817 /* Frameworks */,
+				0460F5C630045F6800853817 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				0460F5C830045F6800853817 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				0460F5C230045F6800853817 /* SwashStoreKitTests */,
+			);
+			name = SwashMacTests;
+			productName = SwashMacTests;
+			productReference = 0460F5C130045F6800853817 /* SwashMacTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		0460F50330045F6800853817 /* SwashiOSTests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 0460F50930045F6800853817 /* Build configuration list for PBXNativeTarget "SwashiOSTests" */;
@@ -484,6 +527,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				0460F50230045F6800853817 /* SwashiOSTests */,
+				0460F5C230045F6800853817 /* SwashStoreKitTests */,
 			);
 			name = SwashiOSTests;
 			productName = SwashiOSTests;
@@ -545,6 +589,10 @@
 						CreatedOnToolsVersion = 26.3;
 						TestTargetID = 0460133F30045F6800853817;
 					};
+					0460F5C330045F6800853817 = {
+						CreatedOnToolsVersion = 27.0;
+						TestTargetID = 0460133F30045F6800853817;
+					};
 				};
 			};
 			buildConfigurationList = 0460133B30045F6800853817 /* Build configuration list for PBXProject "Swash" */;
@@ -577,6 +625,7 @@
 				046013A330045F6800853817 /* SwashWidgetExtension */,
 				046013D330045F6800853817 /* SwashStickers */,
 				0460F50330045F6800853817 /* SwashiOSTests */,
+				0460F5C330045F6800853817 /* SwashMacTests */,
 			);
 		};
 /* End PBXProject section */
@@ -611,6 +660,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		046013AB30045F6800853817 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0460F5C630045F6800853817 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -730,6 +786,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		0460F5C430045F6800853817 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		0460F50430045F6800853817 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -772,6 +835,11 @@
 			isa = PBXTargetDependency;
 			target = 046013A330045F6800853817 /* SwashWidgetExtension */;
 			targetProxy = 046013A230045F6800853817 /* PBXContainerItemProxy */;
+		};
+		0460F5C830045F6800853817 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 0460133F30045F6800853817 /* Swash */;
+			targetProxy = 0460F5C730045F6800853817 /* PBXContainerItemProxy */;
 		};
 		0460F50830045F6800853817 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -1354,6 +1422,29 @@
 			};
 			name = Debug;
 		};
+		0460F5CA30045F6800853817 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.7;
+				MARKETING_VERSION = 1.72.3;
+				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.SwashMacTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Swash.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Swash";
+			};
+			name = Debug;
+		};
 		0460F50B30045F6800853817 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1375,6 +1466,29 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Swash.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Swash";
+			};
+			name = Release;
+		};
+		0460F5CB30045F6800853817 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.7;
+				MARKETING_VERSION = 1.72.3;
+				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.SwashMacTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Swash.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Swash";
 			};
 			name = Release;
@@ -1755,6 +1869,29 @@
 			};
 			name = "Release-AppStore";
 		};
+		0460F5CC30045F6800853817 /* Release-AppStore */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.7;
+				MARKETING_VERSION = 1.72.3;
+				PRODUCT_BUNDLE_IDENTIFIER = com.pixerate.SwashMacTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Swash.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Swash";
+			};
+			name = "Release-AppStore";
+		};
 		0460AA0830045F6A00853817 /* Release-AppStore */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1851,6 +1988,16 @@
 				046013AC30045F6800853817 /* Debug */,
 				046013AD30045F6800853817 /* Release */,
 				0460AA0630045F6A00853817 /* Release-AppStore */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		0460F5C930045F6800853817 /* Build configuration list for PBXNativeTarget "SwashMacTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0460F5CA30045F6800853817 /* Debug */,
+				0460F5CB30045F6800853817 /* Release */,
+				0460F5CC30045F6800853817 /* Release-AppStore */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
