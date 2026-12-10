@@ -435,7 +435,7 @@ private struct WritingPartnerSettingsView: View {
                         features: PixerateAccountSections.proFeatures(),
                         termsURL: PixerateAccess.termsURL,
                         privacyURL: PixerateAccess.privacyURL,
-                        directMessage: "Sign in to use Pixerate Pro or a complimentary subscription."
+                        directMessage: PixerateAccountSections.directDistributionMessage
                     )
                 }
             } footer: {

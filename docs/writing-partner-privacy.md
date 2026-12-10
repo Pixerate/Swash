@@ -20,7 +20,7 @@ Ghostwrite requires **Swash Pro** (it synthesizes and rewrites prose in place vi
 
 Swash sends a writing-partner request to Pixerate only when **all** of these are true:
 
-- you have **Swash Pro** (bought in the App Store, shared through Family Sharing, or unlocked by signing in to an optional Pixerate account with Pixerate Pro or a complimentary grant);
+- you have **Swash Pro** (bought in the App Store, shared through Family Sharing, or unlocked by signing in to an optional Pixerate account with Pixerate Pro);
 - the writing partner is on (**Edit › Writing Partner** on the Mac, or **Writing › Writing Partner** in the toolbar on iPhone and iPad); Ghostwrite requires **Swash Pro**;
 - you've paused after finishing a sentence or leaving a paragraph.
 

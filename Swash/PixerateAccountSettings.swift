@@ -13,6 +13,8 @@ import PixerateAccount
 import PixerateStore
 
 struct PixerateAccountSections: View {
+    static let directDistributionMessage = "Sign in to use Pixerate Pro."
+
     var access: PixerateAccess = .shared
     var store: PixerateStore?
     /// Preview override for displaying the signed-in state without a live token exchange.
@@ -88,10 +90,10 @@ struct PixerateAccountSections: View {
                     features: proFeatures,
                     termsURL: PixerateAccess.termsURL,
                     privacyURL: PixerateAccess.privacyURL,
-                    directMessage: "Sign in to use Pixerate Pro or a complimentary subscription."
+                    directMessage: Self.directDistributionMessage
                 )
             } else {
-                Text("Sign in to use Pixerate Pro or a complimentary subscription.")
+                Text(Self.directDistributionMessage)
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 if let error = displayedStoreError {
@@ -473,7 +475,7 @@ struct SwashProPaywallSheet: View {
                         features: [],
                         termsURL: PixerateAccess.termsURL,
                         privacyURL: PixerateAccess.privacyURL,
-                        directMessage: "Sign in to use Pixerate Pro or a complimentary subscription."
+                        directMessage: PixerateAccountSections.directDistributionMessage
                     )
                 }
 
