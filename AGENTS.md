@@ -4,6 +4,9 @@
 - **Check GOTCHAS.md**: Check `GOTCHAS.md` before starting work and when encountering issues for known pitfalls, issues, and their solutions and workarounds.
 - **Maintain GOTCHAS.md**: Maintain and populate `GOTCHAS.md` with any issues and pitfalls encountered, along with their solutions and workarounds.
 
+## App Store Privacy Answers
+- **Flag privacy changes**: `docs/APP_PRIVACY.md` records the App Privacy answers published in App Store Connect. If a change alters what leaves the device, what pixerate.com keeps, what an identifier is tied to, or adds an SDK, tell the user that those answers (and `Swash/PrivacyInfo.xcprivacy`, `docs/writing-partner-privacy.md` and the privacy policy) may need updating. App Store Connect is changed by hand.
+
 ## Workspace Skills
 - **Use Workspace Skills**: Specialized workflows and procedural runbooks are located in `.agents/skills/` (`swash-build-test`, `changeset-management`, `macos-headless-snapshot`, `macos-sandbox-bookmarks`, `app-store-screenshots`). Follow their procedures for building, changesets, snapshots, sandbox handling, and App Store screenshots.
 
