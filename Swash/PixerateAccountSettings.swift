@@ -23,7 +23,6 @@ struct PixerateAccountSections: View {
 
     @Environment(\.openURL) private var openURL
     @State private var showMovePurchaseAlert = false
-    @State private var showPlans = false
     @State private var linkError: String?
     /// The website path being opened, while its sign-in link is fetched.
     @State private var openingPath: String?
@@ -89,9 +88,10 @@ struct PixerateAccountSections: View {
                         .foregroundStyle(.red)
                 }
             } else {
-                // The plans, their prices and the full pitch are in the Swash Pro sheet
+                // The plans, their prices and the full pitch are in the Swash Pro sheet. It goes
+                // through the presenter: on iOS a .sheet inside this list dismisses Settings instead
                 LabeledContent {
-                    Button("See Plans…") { showPlans = true }
+                    Button("See Plans…") { SwashProPaywallPresenter.present(access: access) }
                         .buttonStyle(.borderedProminent)
                 } label: {
                     Text("Not subscribed")
@@ -116,9 +116,6 @@ struct PixerateAccountSections: View {
             }
         } header: {
             Text("Swash Pro")
-        }
-        .sheet(isPresented: $showPlans) {
-            SwashProPaywallSheet(access: access, onDismiss: { showPlans = false })
         }
     }
 
