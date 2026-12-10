@@ -189,6 +189,13 @@ enum FolderRunner {
         let readError = NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoPermissionError, userInfo: nil)
         let enrichedRead = DocumentSaveRecovery.enrichedSaveError(readError, for: nil, failedURL: ideas, title: "Ideas.md", textProvider: { "" }) as NSError
         check("enrichedSaveError leaves read errors untouched", enrichedRead.recoveryAttempter == nil)
+        // Files inside the app (the Help guide) keep AppKit's locked-file alert
+        let app = URL(fileURLWithPath: "/Applications/Swash.app")
+        check("isInsideApp finds the Help guide inside the app",
+              DocumentSaveRecovery.isInsideApp(app.appendingPathComponent("Contents/Resources/Help/Swash Guide.md"), app: app))
+        check("isInsideApp is false for files outside the app and for a runner that isn't an app",
+              !DocumentSaveRecovery.isInsideApp(ideas, app: app) && !DocumentSaveRecovery.isInsideApp(ideas)
+              && !DocumentSaveRecovery.isInsideApp(URL(fileURLWithPath: "/Applications/Swash.app.md"), app: app))
 
         write("Added.md", "# Added elsewhere\n")
         wait(4) { workspace.files.contains { $0.lastPathComponent == "Added.md" } }
