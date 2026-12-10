@@ -126,7 +126,7 @@ Swash is free to use. Swash Pro adds:
 - Quick Note tidy-up on pause or save.
 - Your vocabulary and house style across devices, with a Pixerate account.
 
-In the Mac App Store version, subscribe in **Swash › Settings › Account**, monthly or yearly. That's also where **Restore Purchases** and **Manage Subscription…** are. If you downloaded Swash from its website, sign in with a Pixerate account that has Pro.
+In the Mac App Store version, subscribe in **Swash › Settings › Account**, monthly or yearly. That's also where **Restore Purchases** and **Manage Subscription…** are. If you downloaded Swash from its website, click **Get Swash Pro…** there to subscribe on pixerate.com, then sign in to Swash with the same Pixerate account.
 
 ## Signing in with Pixerate
 
