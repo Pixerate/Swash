@@ -60,7 +60,10 @@ final class DocumentOpener {
     @discardableResult
     func openFolder(_ url: URL) -> Bool {
         guard let folderHandler else { return false }
-        folderHandler(url.standardizedFileURL)
+        let folder = url.standardizedFileURL
+        folderHandler(folder)
+        // File › Open Recent lists it (GOTCHAS #194)
+        RecentItems.shared.noteFolder(folder)
         return true
     }
 
@@ -163,6 +166,79 @@ final class DocumentOpener {
             alert.informativeText = failures.map { "\($0.0.lastPathComponent): \($0.1.explanation)" }.joined(separator: "\n")
         }
         alert.runModal()
+    }
+}
+
+/// Lets SwiftUI's document controller take folders (GOTCHAS #194). It can't be subclassed
+/// (GOTCHAS #175), so `install()` gives the one instance a subclass made at run time, as key-value
+/// observing does, overriding two methods AppKit calls on it:
+/// - `beginOpenPanel(_:forTypes:completionHandler:)`, behind the Open panel shown at launch and when
+///   the Dock icon is clicked with no windows open: it adds folders to the types the panel takes.
+/// - `openDocument(withContentsOf:display:completionHandler:)`, which that panel and File › Open
+///   Recent call: it opens a folder in a folder window rather than failing on it.
+/// AppKit's own Open Recent leaves folders out whatever type they're given, so File › Open Recent
+/// is Swash's (`RecentItems`).
+enum FolderAwareDocumentController {
+    private static let subclassPrefix = "SwashFolderAware_"
+    @MainActor
+    static func install() {
+        let controller = NSDocumentController.shared
+        guard let base = object_getClass(controller) else { return }
+        let baseName = NSStringFromClass(base)
+        guard !baseName.hasPrefix(subclassPrefix) else { return }
+        let name = subclassPrefix + baseName
+        let subclass: AnyClass
+        if let existing = NSClassFromString(name) {
+            subclass = existing
+        } else {
+            guard let made = objc_allocateClassPair(base, name, 0),
+                  addOpenPanelOverride(to: made, base: base),
+                  addOpenDocumentOverride(to: made, base: base) else {
+                Logger(subsystem: "com.pixerate.Swash", category: "DocumentOpening")
+                    .error("Couldn't extend \(baseName, privacy: .public) to open folders")
+                return
+            }
+            objc_registerClassPair(made)
+            subclass = made
+        }
+        object_setClass(controller, subclass)
+    }
+
+    private static func addOpenPanelOverride(to subclass: AnyClass, base: AnyClass) -> Bool {
+        let selector = #selector(NSDocumentController.beginOpenPanel(_:forTypes:completionHandler:))
+        guard let method = class_getInstanceMethod(base, selector) else { return false }
+        typealias Super = @convention(c) (AnyObject, Selector, NSOpenPanel, [String]?, @escaping @convention(block) (Int) -> Void) -> Void
+        let callSuper = unsafeBitCast(method_getImplementation(method), to: Super.self)
+        let block: @convention(block) (AnyObject, NSOpenPanel, [String]?, @escaping @convention(block) (Int) -> Void) -> Void = { controller, panel, types, completion in
+            // AppKit sets the panel's types from these, which also decides whether it can choose
+            // folders: setting `canChooseDirectories` first is undone. Nil types allow everything.
+            var types = types
+            let takesFolders = MainActor.assumeIsolated { DocumentOpener.shared.folderHandler != nil }
+            if takesFolders, let given = types, !given.contains(UTType.folder.identifier) {
+                types = given + [UTType.folder.identifier]
+            }
+            callSuper(controller, selector, panel, types, completion)
+        }
+        return class_addMethod(subclass, selector, imp_implementationWithBlock(block), method_getTypeEncoding(method))
+    }
+
+    private static func addOpenDocumentOverride(to subclass: AnyClass, base: AnyClass) -> Bool {
+        let selector = #selector(NSDocumentController.openDocument(withContentsOf:display:completionHandler:))
+        guard let method = class_getInstanceMethod(base, selector) else { return false }
+        typealias Completion = @convention(block) (NSDocument?, Bool, NSError?) -> Void
+        typealias Super = @convention(c) (AnyObject, Selector, NSURL, Bool, @escaping Completion) -> Void
+        let callSuper = unsafeBitCast(method_getImplementation(method), to: Super.self)
+        let block: @convention(block) (AnyObject, NSURL, Bool, @escaping Completion) -> Void = { controller, url, display, completion in
+            let opened = Thread.isMainThread && MainActor.assumeIsolated {
+                DocumentOpener.isFolder(url as URL) && DocumentOpener.shared.openFolder(url as URL)
+            }
+            if opened {
+                completion(nil, false, nil)
+            } else {
+                callSuper(controller, selector, url, display, completion)
+            }
+        }
+        return class_addMethod(subclass, selector, imp_implementationWithBlock(block), method_getTypeEncoding(method))
     }
 }
 
@@ -344,12 +420,165 @@ enum DocumentImporter {
     }
 }
 
+// MARK: - Open Recent
+
+/// What File › Open Recent lists: AppKit's recent documents, and the folders opened in folder
+/// windows, which Swash keeps itself because AppKit drops folders from its list (GOTCHAS #194).
+@MainActor
+final class RecentItems: ObservableObject {
+    static let shared = RecentItems()
+    private static let foldersKey = "RecentFolderPaths"
+
+    @Published private(set) var files: [URL] = []
+    @Published private(set) var folders: [URL] = []
+    private let defaults: UserDefaults
+    private var observers: [NSObjectProtocol] = []
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        folders = (defaults.stringArray(forKey: Self.foldersKey) ?? []).map { URL(fileURLWithPath: $0, isDirectory: true) }
+        // Not `NSDocumentController.shared` yet: the menus are built before SwiftUI makes its
+        // controller, and making another one first crashes the launch (GOTCHAS #175). AppKit adds
+        // a document as it opens, so its window becoming key is a good time to look.
+        let names = [NSApplication.didFinishLaunchingNotification, NSWindow.didBecomeKeyNotification,
+                     NSApplication.didBecomeActiveNotification]
+        for name in names {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshFiles() }
+            })
+        }
+    }
+
+    private var limit: Int { max(NSDocumentController.shared.maximumRecentDocumentCount, 1) }
+
+    func refreshFiles() {
+        let urls = NSDocumentController.shared.recentDocumentURLs
+        if urls != files { files = urls }
+    }
+
+    /// Puts `folder` first among the recent folders.
+    func noteFolder(_ folder: URL) {
+        let folder = folder.standardizedFileURL
+        var updated = folders.filter { $0.standardizedFileURL.path != folder.path }
+        updated.insert(folder, at: 0)
+        folders = Array(updated.prefix(limit))
+        defaults.set(folders.map(\.path), forKey: Self.foldersKey)
+    }
+
+    /// File › Open Recent › Clear Menu: documents and folders.
+    func clear() {
+        NSDocumentController.shared.clearRecentDocuments(nil)
+        folders = []
+        defaults.removeObject(forKey: Self.foldersKey)
+        refreshFiles()
+    }
+
+    /// Opens a recent document, or a recent folder in a folder window. A folder gets its access
+    /// back from the bookmark kept when it was first opened.
+    func open(_ url: URL) {
+        DocumentOpener.shared.open([url])
+    }
+}
+
+/// DocumentGroup adds its own Open… and Open Recent to the File menu, which `FileMenuCommands`
+/// can't replace (they aren't in `.newItem`). Swash's take their place, so these are hidden: when
+/// the app has launched and whenever the menu bar is opened, in case SwiftUI rebuilt the menu.
+enum DocumentGroupOpenItems {
+    private static var observer: NSObjectProtocol?
+
+    @MainActor
+    static func hideNow() {
+        guard let file = NSApp.mainMenu?.items.first(where: { $0.submenu?.items.contains { $0.action == #selector(NSDocument.save(_:)) } == true })?.submenu else { return }
+        for item in file.items where isDocumentGroupItem(item) && !item.isHidden {
+            item.isHidden = true
+        }
+    }
+
+    /// AppKit's Open Recent (its submenu's delegate is AppKit's), and DocumentGroup's Open…, which
+    /// has no shortcut since Swash's took ⌘O.
+    @MainActor
+    static func isDocumentGroupItem(_ item: NSMenuItem) -> Bool {
+        if let delegate = item.submenu?.delegate, NSStringFromClass(type(of: delegate)) == "NSDocumentControllerSubMenuDelegate" {
+            return true
+        }
+        return item.action == #selector(NSDocumentController.openDocument(_:)) && item.keyEquivalent.isEmpty
+    }
+
+    @MainActor
+    static func install() {
+        DispatchQueue.main.async { hideNow() }
+        guard observer == nil else { return }
+        observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { note in
+            MainActor.assumeIsolated {
+                if (note.object as? NSMenu) === NSApp.mainMenu { hideNow() }
+            }
+        }
+    }
+}
+
+/// File › Open Recent: recent documents, then recent folders, then Clear Menu.
+struct OpenRecentMenu: View {
+    let files: [URL]
+    let folders: [URL]
+    let open: (URL) -> Void
+    let clear: () -> Void
+
+    var body: some View {
+        Menu("Open Recent") {
+            ForEach(files, id: \.self) { url in
+                Button(url.lastPathComponent) { open(url) }
+            }
+            if !files.isEmpty && !folders.isEmpty { Divider() }
+            ForEach(folders, id: \.self) { url in
+                Button {
+                    open(url)
+                } label: {
+                    Label(url.lastPathComponent, systemImage: "folder")
+                }
+            }
+            Divider()
+            Button("Clear Menu", action: clear)
+                .disabled(files.isEmpty && folders.isEmpty)
+        }
+    }
+}
+
+#Preview("Open Recent", traits: .sizeThatFitsLayout) {
+    OpenRecentMenu(
+        files: [URL(fileURLWithPath: "/Users/Shared/Notes/Ideas.md")],
+        folders: [URL(fileURLWithPath: "/Users/Shared/Notes", isDirectory: true),
+                  URL(fileURLWithPath: "/Users/Shared/Drafts", isDirectory: true)],
+        open: { _ in }, clear: {}
+    )
+    .padding()
+}
+
+#Preview("Open Recent, empty", traits: .sizeThatFitsLayout) {
+    OpenRecentMenu(files: [], folders: [], open: { _ in }, clear: {})
+        .padding()
+}
+
 // MARK: - Menu commands
 
 struct FileMenuCommands: Commands {
     @ObservedObject private var recentlyClosed = RecentlyClosedDocuments.shared
+    @ObservedObject private var recent = RecentItems.shared
 
     var body: some Commands {
+        // New, Open… and Open Recent, replacing DocumentGroup's: AppKit's Open Recent can't list
+        // folders (GOTCHAS #194)
+        CommandGroup(replacing: .newItem) {
+            Button("New") { NSDocumentController.shared.newDocument(nil) }
+                .keyboardShortcut("n", modifiers: .command)
+            Button("Open…") {
+                // To `AppDelegate.openDocument(_:)`, whose panel also takes folders (GOTCHAS #175)
+                NSApp.sendAction(#selector(NSDocumentController.openDocument(_:)), to: nil, from: nil)
+            }
+            .keyboardShortcut("o", modifiers: .command)
+            // The lists are read here, not in the view: Commands only update for what their own
+            // body reads
+            OpenRecentMenu(files: recent.files, folders: recent.folders, open: recent.open, clear: recent.clear)
+        }
         CommandGroup(after: .newItem) {
             Button("Reopen Closed Document") { recentlyClosed.reopenLast() }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
