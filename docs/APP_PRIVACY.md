@@ -47,8 +47,8 @@ Someone who never signs in still has the App Store customer ID and Support ID, a
 - **A new identifier, account field, or third-party SDK** that sends anything off the device.
 - **Product Interaction stored without a user or team ID:** it could then be declared as not linked.
 
-## Known gap
+## Privacy manifest
 
-`Swash/PrivacyInfo.xcprivacy` doesn't list these data types yet (`NSPrivacyCollectedDataTypes` is missing). Apple expects the manifest to match these answers, so it should be added.
+`Swash/PrivacyInfo.xcprivacy` declares the same five types under `NSPrivacyCollectedDataTypes`, each linked and not used for tracking, with the same purposes. Change both together.
 
 _Drafted by Claude Code from the app's code, `docs/writing-partner-privacy.md` and pixerate.com's server code. The answers in App Store Connect were reviewed and published by a person._
