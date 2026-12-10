@@ -1,5 +1,11 @@
 # swash
 
+## 1.73.1
+
+### Patch Changes
+
+- d8f1d7e: Remove complimentary subscription mention from unsubscribed direct-download Swash Pro prompts and writing partner privacy doc.
+
 ## 1.73.0
 
 ### Minor Changes
