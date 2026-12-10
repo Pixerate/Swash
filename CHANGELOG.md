@@ -1,5 +1,11 @@
 # swash
 
+## 1.74.3
+
+### Patch Changes
+
+- 99959a6: The privacy manifest now declares the data Swash collects, matching its App Store privacy answers: name and email (the optional Pixerate account), user ID, purchase history and writing-partner interactions, all linked to the user and none used for tracking.
+
 ## 1.74.2
 
 ### Patch Changes
