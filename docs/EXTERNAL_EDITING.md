@@ -79,12 +79,17 @@ All offsets are **UTF-16 code units**, the unit used by both JavaScript strings 
 
 ### Phase 1: GhostText compatibility
 
-GhostText already has browser extensions for Chrome, Firefox and Safari, and a simple public protocol. Implementing its server side gets Swash working in any textarea with no extension of our own, which is enough to test the experience. As we understand it (check against the GhostText spec before building):
+GhostText already has browser extensions for Chrome, Firefox and Safari, and a simple public protocol ([`PROTOCOL.md`](https://github.com/fregante/GhostText/blob/main/PROTOCOL.md), version 1). Implementing its server side gets Swash working in any textarea with no extension of our own, which is enough to test the experience.
 
-- `GET http://127.0.0.1:4001/` returns `{"ProtocolVersion": 1, "WebSocketPort": <port>}`.
-- On the WebSocket, both sides send `{"title", "url", "syntax", "text", "selections": [{"start", "end"}]}` with the **whole text** each time.
+- **Discovery:** the extension sends `GET /` to `localhost` on the configured port (default 4001). The server answers `200`, `application/json`, `{"ProtocolVersion": 1, "WebSocketPort": <port>}`. The WebSocket port may differ from the HTTP port.
+- **Connection:** the extension opens `ws://localhost:<WebSocketPort>/` and sends first, straight after connecting.
+- **Extension → server:** `{"title", "url", "syntax", "text", "selections": [{"start", "end"}]}` with the **whole text** every time. `url` is the page's host, though examples show a full URL. `syntax` is unused.
+- **Server → extension:** `text`, `selections` or both, at least one. Swash always sends the whole text.
+- **Offsets:** 0-indexed UTF-16 code units, the same as Swash Link.
+- **Timing and closing:** the server should debounce its changes. Either side can close at any time. The server sends one last change before closing when the user is done, so no edit is lost.
+- **Not covered by the protocol:** authentication, Origin checks, version negotiation beyond `ProtocolVersion`, several connections at once, and which side wins when both change.
 
-GhostText has no authentication. Swash therefore accepts a connection only from a browser-extension origin (`chrome-extension://`, `moz-extension://`, `safari-web-extension://`), and asks once per site (`url`'s origin) before opening a window. It is off by default and turned on in Settings › Other Apps. Port 4001 is shared with other GhostText-compatible editors, so if it is taken Swash says so in Settings and does not compete for it.
+The extension connects to `localhost`, which may resolve to `::1`, so Swash listens on both `127.0.0.1` and `[::1]` for this port. The protocol has no authentication, and an ordinary web page can open a WebSocket to `localhost` too (see [Why the extension](#why-the-extension-and-not-the-page-directly)). Swash therefore accepts a WebSocket only from a browser-extension origin (`chrome-extension://`, `moz-extension://`, `safari-web-extension://`), and asks once per site (the origin in `url`) before opening a window. It is off by default and turned on in Settings › Other Apps. Port 4001 is shared with other GhostText-compatible editors, so if it is taken Swash says so in Settings and does not compete for it.
 
 ### Phase 2: Swash Link v1
 
@@ -115,7 +120,13 @@ Rules:
 
 ### Why the extension, and not the page directly
 
-A web page can in principle open `ws://127.0.0.1` itself. Browsers are now putting this behind permissions: Chrome's Local Network Access asks the user before a public site reaches loopback. Pages also cannot be identified reliably to the user. So web pages reach Swash either through the **Swash extension** (which talks to the page with `postMessage` and to Swash over loopback) or through a **remote provider**. Safari's extension can skip loopback entirely and use native messaging to the app it ships in.
+A web page can open `ws://localhost` itself, and today nothing in the browser stops it. Chrome's [Local Network Access](https://developer.chrome.com/blog/local-network-access) (a permission prompt since Chrome 142) asks the user before a public site makes `fetch` requests or loads frames from loopback or private addresses. The post (June 2025, updated September 2025) lists WebSockets as not yet covered, with support planned. So:
+
+- **Swash cannot rely on the browser to keep pages out.** The Origin check before the upgrade, and pairing, are what refuse an ordinary page.
+- **A direct page connection would be fragile.** Once LNA covers WebSockets, each site would need the user to grant a browser permission as well as Swash's pairing prompt.
+- **Pages can't be identified reliably to the user** from a raw connection.
+
+So web pages reach Swash either through the **Swash extension** (which talks to the page with `postMessage` and to Swash over loopback) or through a **remote provider**. The LNA post doesn't say how it treats extensions, so check this when building the extension. Safari's extension can skip loopback entirely and use native messaging to the app it ships in.
 
 A small JavaScript client, `swash-link`, gives web apps one API: `swashLink.edit({id, title, getText, setText, setReadOnly, upload?})`. It uses the extension if it is installed and falls back to a remote-provider launch if the app supports one.
 
@@ -134,7 +145,7 @@ For hosts with a server. The host's page opens a `swash://` link. Swash then tal
 
 ## Security and privacy
 
-- Loopback only (`127.0.0.1`, plus `[::1]` once supported). The existing Host-header checks still apply.
+- Loopback only: `127.0.0.1`, plus `[::1]`, which the GhostText port needs because clients connect to `localhost`. The existing Host-header checks still apply.
 - Origin allow-list per route: `/mcp` keeps refusing browser origins. `/link` and the GhostText port accept only extension origins and paired native clients, and refuse ordinary web origins before the WebSocket upgrade.
 - Pairing tokens are per client, in the Keychain, revocable, and compared in constant time.
 - `swash://link` links are treated as untrusted. They need a valid single-use grant, and a provider Swash has not seen before gets a confirmation prompt that names its domain.
