@@ -15,6 +15,14 @@ export interface Feature {
 
 export const REPO = 'https://github.com/Pixerate/Swash';
 export const DOWNLOAD = `${REPO}/releases/latest/download/Swash-macOS.dmg`;
+/** Swash Pro's plans and prices, on pixerate.com (opens on the Swash tab). */
+export const PRICING = 'https://pixerate.com/pricing?product=swash';
+/**
+ * The Pixerate account page. Signed out, it asks you to sign in or create an account and then
+ * comes back here, so one link covers signing up, signing in and managing your account.
+ */
+export const ACCOUNT = 'https://pixerate.com/settings/account';
+export const SUPPORT = 'https://pixerate.com/support';
 export const MIN_MACOS = '15.7';
 
 /** What the writing partner tidies. */
