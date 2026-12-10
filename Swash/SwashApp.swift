@@ -16,6 +16,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     
     func applicationDidFinishLaunching(_ notification: Notification) {
         ApplicationIcon.install()
+        // Before AppKit's launch Open panel, which comes after this (GOTCHAS #194)
+        FolderAwareDocumentController.install()
+        DocumentGroupOpenItems.install()
         WritingPartnerDefaults.migrateExistingInstall()
         NSApp.servicesProvider = servicesProvider
         // `-appearance light|dark` on the command line fixes the app's appearance for one launch
