@@ -120,10 +120,16 @@ Rules:
 
 ### Why the extension, and not the page directly
 
-A web page can open `ws://localhost` itself. Chrome's [Local Network Access](https://developer.chrome.com/blog/local-network-access) (LNA) asks the user before a public site reaches loopback or private addresses. The permission is `local-network-access` in the Permissions API, and the prompt shipped in Chrome 142 for `fetch` and frames. Chrome's post (June 2025, updated September 2025) listed WebSockets as not yet covered. A [later third-party post](https://localtonet.com/blog/chrome-local-network-access-apis-websockets) (updated December 2026) reports that Chrome enforces LNA for WebSockets from Chrome 147 (April 2026), but cites no Chrome source, so confirm it on chromestatus before relying on it. Either way:
+A web page can open `ws://localhost` itself. Chrome's [Local Network Access](https://developer.chrome.com/blog/local-network-access) (LNA) asks the user before a public site reaches loopback or private addresses. The permission is `local-network-access` in the Permissions API, and the prompt shipped in Chrome 142 for `fetch` and frames. Chrome's post (June 2025, updated September 2025) listed WebSockets as not yet covered. Chromestatus has since added them:
+
+- The [main LNA entry](https://chromestatus.com/feature/5152728072060928) says Chrome 147 extends the restrictions to WebSocket and WebTransport connections, and lists a rollout step at 147.
+- [LNA restrictions for WebSockets](https://chromestatus.com/feature/5197681148428288) targets Chrome 147 on desktop and Android. Its status still reads "Proposed" (last updated March 2026), so the entries don't fully agree on whether it has shipped. A [third-party post](https://localtonet.com/blog/chrome-local-network-access-apis-websockets) (updated December 2026) says it is enforced from 147.
+- [`targetAddressSpace` for WebSockets](https://chromestatus.com/feature/4779920606756864), planned for Chrome 154, lets a secure page mark a `ws://` connection to a hostname as local, the same as `fetch` already can. That is how such a page gets past mixed-content blocking. The user must still grant the permission.
+
+Either way:
 
 - **Swash cannot rely on the browser to keep pages out.** Firefox and Safari don't gate it, and older Chrome versions don't either. The Origin check before the upgrade, and pairing, are what refuse an ordinary page.
-- **A direct page connection is awkward.** Where LNA applies, each site needs the user to grant a browser permission as well as Swash's pairing prompt, and whether an `https://` page may open plain `ws://` to `localhost` under LNA isn't documented.
+- **A direct page connection is awkward.** Where LNA applies, each site needs the user to grant a browser permission as well as Swash's pairing prompt, and a page that reaches Swash by a hostname rather than `localhost` would need `targetAddressSpace`, which only arrives in Chrome 154.
 - **Pages can't be identified reliably to the user** from a raw connection.
 
 So web pages reach Swash either through the **Swash extension** (which talks to the page with `postMessage` and to Swash over loopback) or through a **remote provider**. The LNA post doesn't say how it treats extensions, so check this when building the extension. Safari's extension can skip loopback entirely and use native messaging to the app it ships in.
