@@ -3,17 +3,15 @@
 //  Swash
 //
 //  The Help menu: Swash Help opens the user guide that ships in the app, read-only, and Swash
-//  Support… opens the support page. App-only: kept out of the Quick Look extension (GOTCHAS #119).
+//  Support… opens Swash's part of the support page, with the Support ID filled in. App-only: kept out of the Quick Look extension (GOTCHAS #119).
 //
 
 #if os(macOS)
 import AppKit
+import PixerateStore
 import SwiftUI
 
 enum SwashHelp {
-    /// The support page, the same one the App Store listing gives (docs/APP_STORE_LISTING.md).
-    static let supportURL = URL(string: "https://pixerate.com/support")!
-
     /// `Swash/Help/Swash Guide.md`. The `Help` folder is copied into the app's Resources as a
     /// folder (an explicit folder in the project), so the guide's relative image links still
     /// point at `Help/images` (GOTCHAS #194).
@@ -51,7 +49,9 @@ struct HelpCommands: Commands {
         CommandGroup(replacing: .help) {
             Button("Swash Help") { SwashHelp.openGuide() }
                 .keyboardShortcut("?", modifiers: .command)
-            Button("Swash Support…") { openURL(SwashHelp.supportURL) }
+            Button("Swash Support…") {
+                openURL(PixerateAccess.supportURL(supportId: PixerateAccess.shared.store.supportId))
+            }
         }
     }
 }

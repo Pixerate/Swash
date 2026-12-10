@@ -129,6 +129,10 @@ struct PixerateAccountSections: View {
             if activeStore.supportId != nil {
                 PixerateSupportIDRow(supportId: activeStore.supportId)
             }
+            // Swash's part of the support page, with this Support ID on its email form
+            Button("Swash Support…") {
+                openURL(PixerateAccess.supportURL(supportId: activeStore.supportId))
+            }
             if isSignedIn {
                 accountButtons
             }

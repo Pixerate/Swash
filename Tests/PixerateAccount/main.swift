@@ -560,6 +560,15 @@ do {
     check(!FakeServer.seen.contains { $0.path == "/api/auth/handoff" }, "signed out: no handoff is asked for")
 }
 
+// Support links: Swash's section, with the Support ID in the fragment so no server sees it
+do {
+    check(PixerateAccess.supportURL().absoluteString == "https://pixerate.com/support#swash", "support: Swash's section")
+    check(PixerateAccess.supportURL(supportId: "SWSH-4X9Q").absoluteString == "https://pixerate.com/support#swash&support-id=SWSH-4X9Q", "support: the Support ID in the fragment")
+    check(PixerateAccess.supportURL(supportId: "SWSH-4X9Q").query == nil, "support: nothing in the query")
+    check(PixerateAccess.supportURL(supportId: "  ").absoluteString == "https://pixerate.com/support#swash", "support: a blank ID is left out")
+    check(PixerateAccess.supportURL(supportId: "a&b=c d").absoluteString == "https://pixerate.com/support#swash&support-id=a%26b%3Dc%20d", "support: an odd ID can't add parameters")
+}
+
 // The live SKTestSession purchase runs in Tests/SwashStoreKitTests/PixerateStoreKitTests.swift: StoreKit
 // testing needs an app or test bundle, and in this bare runner it aborts on Xcode 27.
 

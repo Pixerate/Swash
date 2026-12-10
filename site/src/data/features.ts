@@ -22,7 +22,7 @@ export const PRICING = 'https://pixerate.com/pricing?product=swash';
  * comes back here, so one link covers signing up, signing in and managing your account.
  */
 export const ACCOUNT = 'https://pixerate.com/settings/account';
-export const SUPPORT = 'https://pixerate.com/support';
+export const SUPPORT = 'https://pixerate.com/support#swash';
 export const MIN_MACOS = '15.7';
 
 /** What the writing partner tidies. */
