@@ -15,7 +15,10 @@ import richDark from '../assets/screenshots/rich-dark.png';
 import focusLight from '../assets/screenshots/focus-light.png';
 import focusDark from '../assets/screenshots/focus-dark.png';
 import {
+  ACCOUNT,
   DOWNLOAD,
+  PRICING,
+  SUPPORT,
   MIN_MACOS,
   REPO,
   agentTools,
@@ -68,9 +71,15 @@ const showcase = [
         <a class="hover:text-ink" href="#partner">Writing partner</a>
         <a class="hover:text-ink" href="#editor">Editor</a>
         <a class="hover:text-ink" href="#agents">Agents</a>
+        <a class="hover:text-ink" href={PRICING}>Pricing</a>
         <a class="hover:text-ink" href={REPO}>GitHub</a>
       </div>
-      <a href={DOWNLOAD} class="btn btn-primary ml-auto !px-4 !py-2 text-sm sm:ml-0">Download</a>
+      <a
+        class="ml-auto text-sm font-medium text-muted hover:text-ink sm:ml-0"
+        href={ACCOUNT}
+        title="Sign in or create a Pixerate account, or manage yours">Sign in</a
+      >
+      <a href={DOWNLOAD} class="btn btn-primary !px-4 !py-2 text-sm">Download</a>
     </nav>
   </header>
 
@@ -145,7 +154,8 @@ const showcase = [
         }
         <li class="flex flex-col justify-center bg-surface p-6">
           <p class="text-sm leading-relaxed text-muted">
-            Copyedit is on from the start and runs on your Mac. With Swash Pro, Ghostwrite also rewrites rough notes
+            Copyedit is on from the start and runs on your Mac. With <a class="text-ink underline decoration-line underline-offset-4" href={PRICING}>Swash Pro</a>,
+            Ghostwrite also rewrites rough notes
             when you pause. When it isn’t sure, it underlines instead: review with{' '}
             <strong class="font-semibold text-ink">⌥⌘'</strong>. Pause it with{' '}
             <strong class="font-semibold text-ink">⌥⌘P</strong>, or choose Off, Copyedit or Ghostwrite in{' '}
@@ -278,6 +288,9 @@ const showcase = [
       <div class="flex flex-col gap-3 text-xs text-muted sm:flex-row sm:items-center">
         <p>© {new Date().getFullYear()} Pixerate Limited. All rights reserved.</p>
         <div class="flex items-center gap-4 sm:ml-auto">
+          <a class="hover:text-ink underline decoration-line underline-offset-4" href={PRICING}>Pricing</a>
+          <a class="hover:text-ink underline decoration-line underline-offset-4" href={ACCOUNT}>Account</a>
+          <a class="hover:text-ink underline decoration-line underline-offset-4" href={SUPPORT}>Support</a>
           <a class="hover:text-ink underline decoration-line underline-offset-4" href="https://pixerate.com/privacy">Privacy</a>
           <a class="hover:text-ink underline decoration-line underline-offset-4" href="/privacy/writing-partner/">What the writing partner sends</a>
           <a class="hover:text-ink underline decoration-line underline-offset-4" href="https://pixerate.com/terms">Terms</a>
