@@ -437,6 +437,9 @@ private struct WritingPartnerSettingsView: View {
                         privacyURL: PixerateAccess.privacyURL,
                         directMessage: PixerateAccountSections.directDistributionMessage
                     )
+                    if access.store.distribution == .direct {
+                        GetSwashProButton(access: access)
+                    }
                 }
             } footer: {
                 if !access.isSubscribed {

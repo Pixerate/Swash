@@ -45,6 +45,8 @@ final class PixerateAccess {
     nonisolated static let privacyURL = URL(string: "https://pixerate.com/privacy")!
     /// The account's page on pixerate.com, and the page that deletes the account.
     nonisolated static let accountPagePath = "/settings/account"
+    /// Where the direct download sends people to buy Swash Pro: it can't use the App Store (#405).
+    nonisolated static let pricingPagePath = "/pricing?plan=swash_pro"
     nonisolated static let deleteAccountPagePath = "/settings/account/delete"
 
     nonisolated static var defaultDistributionMode: PixerateDistributionMode {
