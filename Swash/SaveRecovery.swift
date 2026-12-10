@@ -319,6 +319,11 @@ extension DocumentSaveRecovery {
         guard !SaveFailure.isUserCancelled(error), SaveFailure.isSaveWriteError(error) else {
             return error
         }
+        // A file inside the app (the Help guide) is read-only by design: keep AppKit's own
+        // locked-file alert, which offers Duplicate, instead of rescue options.
+        if let failedURL, isInsideApp(failedURL) {
+            return error
+        }
         let nsError = error as NSError
         if nsError.recoveryAttempter is SaveRecoveryAttempter {
             return error
@@ -336,6 +341,14 @@ extension DocumentSaveRecovery {
             textProvider: textProvider
         )
         return NSError(domain: nsError.domain, code: nsError.code, userInfo: userInfo)
+    }
+
+    /// Whether `url` is a file inside the app bundle `app` (the running app by default), such as
+    /// the Help guide. False when `app` isn't an `.app`, as for the command-line test runners.
+    static func isInsideApp(_ url: URL, app: URL = Bundle.main.bundleURL) -> Bool {
+        guard url.isFileURL, app.pathExtension == "app" else { return false }
+        let appPath = app.resolvingSymlinksInPath().standardizedFileURL.path
+        return url.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(appPath + "/")
     }
 }
 

@@ -137,7 +137,9 @@ struct SwashApp: App {
     
     var body: some Scene {
         DocumentGroup(newDocument: SwashDocument()) { file in
-            ContentView(document: file.$document, fileURL: file.fileURL, isEditable: file.isEditable)
+            // Files inside the app (the Help guide) are read-only, so nothing is saved over them
+            ContentView(document: file.$document, fileURL: file.fileURL,
+                        isEditable: file.isEditable && !SwashHelp.isInAppBundle(file.fileURL))
                 #if DEBUG
                 .modifier(DebugOpenFolderOnLaunch())
                 #endif
@@ -162,6 +164,7 @@ struct SwashApp: App {
             WritingModeCommands()
             TypographyCommands()
             OpenFolderCommands()
+            HelpCommands()
             CommandGroup(after: .saveItem) {
                 Button("Grant Folder Access…") {
                     if let keyWindow = NSApp.keyWindow {

@@ -117,12 +117,19 @@
 				Info.plist,
 				Swash.storekit,
 			);
+			platformFiltersByRelativePath = {
+				Help = (
+					macos,
+				);
+			};
 			target = 0460133F30045F6800853817 /* Swash */;
 		};
 		0460137730045F6800853817 /* Exceptions for "Swash" folder in "SwashQuickLookExtension" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				DefaultAppManager.swift,
+				Help,
+				HelpCommands.swift,
 				"Info-iOS.plist",
 				Info.plist,
 				"Rendering/KaTeX-LICENSE.txt",
@@ -211,6 +218,9 @@
 			exceptions = (
 				0460134C30045F6A00853817 /* Exceptions for "Swash" folder in "Swash" target */,
 				0460137730045F6800853817 /* Exceptions for "Swash" folder in "SwashQuickLookExtension" target */,
+			);
+			explicitFolders = (
+				Help,
 			);
 			path = Swash;
 			sourceTree = "<group>";
