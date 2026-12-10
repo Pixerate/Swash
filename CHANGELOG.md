@@ -1,5 +1,12 @@
 # swash
 
+## 1.74.2
+
+### Patch Changes
+
+- 0f280ce: Website: a new social card for link previews (the "Just write." hero over the editor), with its size, type and alt text, and the `en_US` locale in the OpenGraph tags.
+- 8cc2139: Help › Swash Support… opens Swash's part of the support page, and Settings › Account now has a Swash Support… button beside the Support ID. Both fill in your Support ID on the page's email form. The website's Support link opens Swash's part too.
+
 ## 1.74.1
 
 ### Patch Changes
