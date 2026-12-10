@@ -1,5 +1,11 @@
 # swash
 
+## 1.74.1
+
+### Patch Changes
+
+- 72b9c3e: Swash Pro bought on pixerate.com now has a Manage Subscription… button in Settings › Account, which opens your account on pixerate.com, signed in, to change plan, update your card or cancel.
+
 ## 1.74.0
 
 ### Minor Changes
