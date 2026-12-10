@@ -68,7 +68,17 @@ struct FindToolbarContent: CustomizableToolbarContent {
 
     var body: some CustomizableToolbarContent {
         ToolbarItem(id: "find", placement: .primaryAction) {
-            InlineFindToolbarField(model: inlineFind, canReplace: canEdit, isDisabled: distractionFree)
+            if #available(macOS 26.0, *) {
+                InlineFindToolbarField(model: inlineFind, canReplace: canEdit, isDisabled: distractionFree)
+            } else {
+                // macOS 15 shows no search field, from the button or ⌘F (GOTCHAS #193): it opens
+                // the find bar there instead. With no field on screen, ⌘F does too.
+                Button { onFind(false) } label: {
+                    Label("Find", systemImage: "magnifyingglass")
+                }
+                .help("Find text in this document (⌘F)")
+                .disabled(distractionFree)
+            }
         }
         // In the default toolbar, at the trailing end as in Notes: clicking it opens the search
         // field in place (#394). Find & Replace stays opt-in; the field's menu offers it.
