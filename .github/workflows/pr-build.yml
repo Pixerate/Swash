@@ -106,16 +106,34 @@ jobs:
         run: scripts/run_account_tests.sh
 
       # Swash Pro on the Mac through Swash.storekit: purchase, expiry and refund (GOTCHAS #192).
-      # A Debug build, because only Debug trusts local StoreKit test transactions.
+      # A Debug build, because only Debug trusts local StoreKit test transactions. As on iOS
+      # (GOTCHAS #184), a freshly installed app starts on the App Store sandbox: the first run of
+      # the purchase test only sets Swash.storekit for the app (it skips), and the full run after
+      # it launches the app again in the Xcode environment.
       - name: Swash Pro StoreKit tests (macOS)
         timeout-minutes: 30
         run: |
           set -o pipefail
-          xcodebuild test -scheme "Swash Mac Tests" \
-            -destination 'platform=macOS' \
-            -derivedDataPath build-mac-tests \
-            -test-timeouts-enabled YES \
-            CODE_SIGN_IDENTITY="-" 2>&1 | scripts/ci_trim_long_lines.sh
+          run() {
+            xcodebuild "$@" -scheme "Swash Mac Tests" \
+              -destination 'platform=macOS' \
+              -derivedDataPath build-mac-tests \
+              CODE_SIGN_IDENTITY="-" 2>&1 | scripts/ci_trim_long_lines.sh
+          }
+          run build-for-testing
+          run test-without-building -test-timeouts-enabled YES \
+            -resultBundlePath build-mac-tests/StoreKitSetUp.xcresult \
+            -only-testing:SwashMacTests/PixerateStoreKitTests/testStoreKitConfigurationPurchaseUnlocksProLocally
+          run test-without-building -test-timeouts-enabled YES \
+            -resultBundlePath build-mac-tests/SwashMacTests.xcresult
+
+      # Lists skipped tests too: a skip passes the step, so a StoreKit that never set up shows here
+      - name: macOS StoreKit test summary
+        if: always()
+        run: |
+          [ -d build-mac-tests/SwashMacTests.xcresult ] || exit 0
+          scripts/xcresult_summary.py build-mac-tests/SwashMacTests.xcresult
+          scripts/xcresult_summary.py build-mac-tests/SwashMacTests.xcresult --markdown >> "$GITHUB_STEP_SUMMARY"
 
       - name: Writing partner tests (the Punctuate voice)
         run: scripts/run_writing_partner_tests.sh

@@ -215,7 +215,7 @@ final class PixerateStoreKitTests: XCTestCase {
         // Names the call that went unanswered. On CI it has been AppleMediaServices (amsaccountsd)
         // stalling under StoreKit, not Swash (GOTCHAS #184)
         func silent(_ call: String) -> String {
-            "StoreKit didn't answer \(call) within \(Int(storeKitWait)) seconds in this simulator (GOTCHAS #181, #184)"
+            "StoreKit didn't answer \(call) within \(Int(storeKitWait)) seconds on this device (GOTCHAS #181, #184)"
         }
         let products: [PixerateStoreProduct]
         do {
@@ -253,6 +253,17 @@ final class PixerateStoreKitTests: XCTestCase {
         // while `Product.purchase()` works: the host app runs in the Xcode environment there, and
         // `disableDialogs` keeps the purchase sheet away (GOTCHAS #192).
         #if os(macOS)
+        // A host app launched before Swash.storekit was set for it is on the App Store sandbox, where
+        // `Product.purchase()` waits for an Apple Account sign-in no one answers (a fresh CI runner).
+        // Its app transaction says which environment it's in, so skip at once rather than hang.
+        let appEnvironment = try? await awaitStoreKit(seconds: 15, { () async -> String in
+            guard let result = try? await StoreKit.AppTransaction.shared else { return "none" }
+            return result.unsafePayloadValue.environment.rawValue
+        })
+        print("PixerateStoreKitTests: host app's StoreKit environment is \(appEnvironment ?? "unanswered")")
+        guard appEnvironment == StoreKit.AppStore.Environment.xcode.rawValue else {
+            throw XCTSkip("This app process's StoreKit is \(appEnvironment ?? "unanswered"), not Xcode: it was launched before Swash.storekit was set for it; run the test again (GOTCHAS #192)")
+        }
         guard let transaction = try await awaitStoreKit(seconds: storeKitWait, { () async throws -> StoreKit.Transaction in
             guard let product = try await StoreKit.Product.products(for: [productId]).first else {
                 throw XCTSkip("StoreKit returned no \(productId)")
