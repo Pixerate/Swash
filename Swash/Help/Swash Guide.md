@@ -176,6 +176,6 @@ Once you're signed in, the same place shows your account and team, and has **Man
 
 ## Help and support
 
-- **Help › Swash Support…** opens the [Swash support page](https://pixerate.com/support), with answers to common questions.
+- **Help › Swash Support…** opens the [Swash support page](https://pixerate.com/support#swash), with answers to common questions. **Swash Support…** in Settings › Account opens it too, and both fill in your Support ID if you write to us.
 - To ask us something, email [support@pixerate.com](mailto:support@pixerate.com). If Settings › Account shows a **Support ID**, include it: it helps us find your account.
 - Swash's website is [swash.pixerate.com](https://swash.pixerate.com), and Pixerate's privacy policy is at [pixerate.com/privacy](https://pixerate.com/privacy).

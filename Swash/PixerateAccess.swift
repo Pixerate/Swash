@@ -49,6 +49,20 @@ final class PixerateAccess {
     nonisolated static let pricingPagePath = "/pricing?plan=swash_pro"
     nonisolated static let deleteAccountPagePath = "/settings/account/delete"
 
+    /// Swash's section of the support page, with the Support ID filled in on its email form when
+    /// there is one. The ID goes in the fragment (`#swash&support-id=…`), not the query, so it
+    /// never reaches pixerate.com's servers, logs or analytics; the page reads it in the browser.
+    nonisolated static func supportURL(supportId: String? = nil) -> URL {
+        var components = URLComponents(string: "https://pixerate.com/support")!
+        var fragment = "swash"
+        if let id = supportId?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty,
+           let encoded = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-"))) {
+            fragment += "&support-id=\(encoded)"
+        }
+        components.percentEncodedFragment = fragment
+        return components.url!
+    }
+
     nonisolated static var defaultDistributionMode: PixerateDistributionMode {
         #if APP_STORE || DEBUG
         return .fixed(.appStore)
