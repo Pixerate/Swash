@@ -124,9 +124,14 @@ public enum ShareContentExtractor {
             !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
 
+        // Text selected in another app can arrive as the item's content text, with no attachment
+        let contentText = items.compactMap { $0.attributedContentText?.string }.first {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+
         let providers = items.flatMap { $0.attachments ?? [] }
         guard !providers.isEmpty else {
-            return ("", itemTitle)
+            return (contentText ?? "", itemTitle)
         }
 
         // 1. Discover any web URL (http or https)
@@ -211,13 +216,43 @@ public enum ShareContentExtractor {
             return (text, itemTitle)
         }
 
-        // Priority 5: URL alone
+        // Priority 5: the item's content text (a selection shared without a text attachment)
+        if let contentText {
+            return (appendSourceLinkIfNeeded(markdown: contentText, url: webURL, title: itemTitle), itemTitle)
+        }
+
+        // Priority 6: URL alone
         if let webURL = webURL {
             let linkText = (itemTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? itemTitle! : (webURL.host() ?? webURL.lastPathComponent)
             return ("[\(linkText)](\(webURL.absoluteString))", itemTitle)
         }
 
         return ("", itemTitle)
+    }
+
+    /// The title the sheet suggests: the page's title when one came with the text, else the text's
+    /// first line without its Markdown, cut to about 60 characters on a word. Nil when both are empty.
+    public static func suggestedTitle(pageTitle: String?, text: String) -> String? {
+        if let page = pageTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !page.isEmpty {
+            return page
+        }
+        guard let line = text.components(separatedBy: .newlines)
+            .map({ $0.trimmingCharacters(in: .whitespaces) })
+            .first(where: { !$0.isEmpty && $0 != "---" }) else { return nil }
+        var title = line
+        // Links keep their text; then block markers, then emphasis and code marks
+        title = title.replacingOccurrences(of: #"!?\[([^\]]*)\]\([^)]*\)"#, with: "$1", options: .regularExpression)
+        title = title.replacingOccurrences(of: #"^(#{1,6}\s+|>\s*|[-*+]\s+(\[[ xX]\]\s+)?|\d+[.)]\s+)+"#, with: "", options: .regularExpression)
+        title = title.replacingOccurrences(of: #"[*_`~]+"#, with: "", options: .regularExpression)
+        title = title.replacingOccurrences(of: #"[/\\:]"#, with: " ", options: .regularExpression)
+        title = title.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        if title.count > 60 {
+            let cut = title.prefix(60)
+            title = cut.lastIndex(of: " ").map { String(cut[..<$0]) } ?? String(cut)
+        }
+        title = title.trimmingCharacters(in: CharacterSet(charactersIn: " .,;:!?-–—"))
+        return title.isEmpty ? nil : title
     }
 
     private static func appendSourceLinkIfNeeded(markdown: String, url: URL?, title: String?) -> String {

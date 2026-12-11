@@ -9,15 +9,23 @@ import SwiftUI
 import UniformTypeIdentifiers
 import PixerateMarkdown
 
+/// What the sheet shows. The sheet's view is built once, in `loadView`: the Share menu embeds that
+/// view, so content that arrives later must update it in place, not replace `view`.
+@Observable
+final class ShareSheetModel {
+    var text = ""
+    var title = ""
+    /// False until the shared content has been read, so the sheet can show that it's loading.
+    var isLoaded = false
+}
+
 class ShareViewController: NSViewController {
 
-    private var sharedText: String = ""
-    private var sharedTitle: String = "Shared Note"
+    private let model = ShareSheetModel()
 
     override func loadView() {
         let hostingView = NSHostingView(rootView: ShareView(
-            initialText: sharedText,
-            initialTitle: sharedTitle,
+            model: model,
             onCancel: { [weak self] in
                 self?.cancel()
             },
@@ -49,63 +57,49 @@ class ShareViewController: NSViewController {
     }
 
     private func extractSharedContent() {
-        guard let items = extensionContext?.inputItems as? [NSExtensionItem] else { return }
+        let items = extensionContext?.inputItems as? [NSExtensionItem] ?? []
         Task { [weak self] in
             let (text, title) = await ShareContentExtractor.extract(from: items)
             await MainActor.run {
-                self?.sharedText = text
-                if let title = title, !title.isEmpty {
-                    self?.sharedTitle = title
-                }
-                self?.reloadHostingView()
+                guard let model = self?.model else { return }
+                model.text = text
+                model.title = ShareContentExtractor.suggestedTitle(pageTitle: title, text: text) ?? ""
+                model.isLoaded = true
             }
         }
-    }
-
-    private func reloadHostingView() {
-        let hostingView = NSHostingView(rootView: ShareView(
-            initialText: sharedText,
-            initialTitle: sharedTitle,
-            onCancel: { [weak self] in
-                self?.cancel()
-            },
-            onPost: { [weak self] title, text in
-                self?.post(title: title, text: text)
-            }
-        ))
-        hostingView.frame = view.frame
-        self.view = hostingView
     }
 }
 
 struct ShareView: View {
-    @State private var text: String
-    @State private var title: String
+    @Bindable var model: ShareSheetModel
     var onCancel: () -> Void
     var onPost: (String, String) -> Void
 
-    init(initialText: String, initialTitle: String, onCancel: @escaping () -> Void, onPost: @escaping (String, String) -> Void) {
-        _text = State(initialValue: initialText)
-        _title = State(initialValue: initialTitle)
-        self.onCancel = onCancel
-        self.onPost = onPost
-    }
+    /// Swash's own icon: the extension's bundle sits in Swash.app/Contents/PlugIns.
+    private static let appIcon: NSImage = {
+        let appURL = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return NSWorkspace.shared.icon(forFile: appURL.path)
+    }()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Image(systemName: "square.and.pencil")
-                    .font(.title2)
-                    .foregroundStyle(.tint)
+            HStack(spacing: 8) {
+                Image(nsImage: Self.appIcon)
+                    .resizable()
+                    .frame(width: 32, height: 32)
+                    .accessibilityHidden(true)
                 Text("Save to Swash")
                     .font(.headline)
                 Spacer()
+                if !model.isLoaded {
+                    ProgressView().controlSize(.small)
+                }
             }
 
-            TextField("Title", text: $title)
+            TextField("Title", text: $model.title, prompt: Text("Untitled"))
                 .textFieldStyle(.roundedBorder)
 
-            TextEditor(text: $text)
+            TextEditor(text: $model.text)
                 .font(.body)
                 .padding(4)
                 .background(Color(NSColor.controlBackgroundColor))
@@ -120,16 +114,32 @@ struct ShareView: View {
                 Spacer()
 
                 Button("Create Note in Swash") {
-                    onPost(title, text)
+                    onPost(model.title, model.text)
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(model.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding()
         .frame(width: 450, height: 320)
     }
+}
+
+#Preview("Loaded") {
+    @Previewable @State var model: ShareSheetModel = {
+        let model = ShareSheetModel()
+        model.text = "Pack the tent, the stove and the maps."
+        model.title = "Pack the tent, the stove and the maps"
+        model.isLoaded = true
+        return model
+    }()
+    ShareView(model: model, onCancel: {}, onPost: { _, _ in })
+}
+
+#Preview("Loading") {
+    @Previewable @State var model = ShareSheetModel()
+    ShareView(model: model, onCancel: {}, onPost: { _, _ in })
 }
 #else
 import SwiftUI
@@ -151,7 +161,7 @@ class ShareViewController: UIViewController {
             let (text, title) = await ShareContentExtractor.extract(from: items)
             let host = UIHostingController(rootView: ShareNoteView(
                 text: text,
-                initialTitle: title ?? "Shared Note",
+                initialTitle: ShareContentExtractor.suggestedTitle(pageTitle: title, text: text) ?? "Shared Note",
                 onCancel: { [weak self] in self?.cancel() },
                 onSave: { [weak self] title, text in self?.save(title: title, text: text) ?? "Swash isn't available." }))
             self.addChild(host)
