@@ -83,6 +83,25 @@ extension FocusedValues {
         set { self[InsertImageActionKey.self] = newValue }
     }
 }
+
+/// Inserts a starter table in the focused document from the Format menu (the slash menu's table
+/// wizard needs a "/" to anchor to). A key of its own for the same reason as `InsertImageAction`.
+struct InsertTableAction {
+    let perform: () -> Void
+
+    func callAsFunction() { perform() }
+}
+
+struct InsertTableActionKey: FocusedValueKey {
+    typealias Value = InsertTableAction
+}
+
+extension FocusedValues {
+    var insertTableAction: InsertTableAction? {
+        get { self[InsertTableActionKey.self] }
+        set { self[InsertTableActionKey.self] = newValue }
+    }
+}
 #endif
 
 /// The focused document's Markdown flavor and a request to switch it (ContentView asks how to convert).
@@ -107,6 +126,7 @@ struct FormatMenuCommands: Commands {
     @FocusedValue(\.formatCommandHandler) private var handler
     #if os(macOS)
     @FocusedValue(\.insertImageAction) private var insertImage
+    @FocusedValue(\.insertTableAction) private var insertTable
     #endif
     @FocusedValue(\.markdownFlavorSelection) private var flavorSelection
     
@@ -132,6 +152,8 @@ struct FormatMenuCommands: Commands {
             Divider()
             Button("Insert Image…") { insertImage?() }
                 .disabled(handler == nil || flavorSelection?.current == .slack)
+            Button("Insert Table") { insertTable?() }
+                .disabled(insertTable == nil)
             Button("Insert Footnote") { handler?(.footnote) }
                 .disabled(handler == nil)
             Picker("Markdown Flavor", selection: Binding(

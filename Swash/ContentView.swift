@@ -447,7 +447,13 @@ struct ContentView: View {
             .modifier(WritingPartnerModeIntroductionModifier())
             .focusedSceneValue(\.documentCommandHandler, actions.documentCommand)
             .focusedSceneValue(\.insertImageAction, isEditable ? InsertImageAction { handleDocumentCommand(.insertImage) } : nil)
+            .focusedSceneValue(\.insertTableAction, isEditable ? InsertTableAction { insertTable() } : nil)
             .focusedSceneValue(\.documentFileURL, effectiveBaseURL)
+            .alert("No Headings Yet", isPresented: $showsNoHeadingsAlert) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("A table of contents lists the document’s headings. Add a heading, such as a line starting with “## ”, then insert it again.")
+            }
         return withCommands
             .focusedSceneValue(\.outlineVisibility, hostedOutline == nil ? $showOutline.animation() : nil)
             .focusedSceneValue(\.pixieVisibility, Self.pixieInspector == nil ? nil : $showPixie)
@@ -2161,9 +2167,23 @@ struct ContentView: View {
     }
     
     /// Inserts a linked list of the document's headings at the caret, as its own block.
+    /// Inserts a three-column starter table (a header row and two rows) at the caret's line, with
+    /// the caret in its first header cell.
+    private func insertTable() {
+        guard editor.enterWriting(.command, focus: true) else { return }
+        let ns = document.text as NSString
+        var location = editor.currentRawSelection?.location ?? selectedRange?.location ?? ns.length
+        if location > ns.length { location = ns.length }
+        let edit = MarkdownEditingCommands.insertConfiguredTable(TableConfiguration(), text: document.text, at: location)
+        commitEdit(edit.text, selection: edit.selection, actionName: "Insert Table")
+    }
+
+    @State private var showsNoHeadingsAlert = false
+
     private func insertTableOfContents() {
         let toc = editor.outline(for: document.text).tableOfContents()
-        guard !toc.isEmpty else { NSSound.beep(); return }
+        // With no headings there's nothing to list: say so, not just beep
+        guard !toc.isEmpty else { showsNoHeadingsAlert = true; return }
         let ns = document.text as NSString
         var selection = editor.currentRawSelection ?? selectedRange ?? NSRange(location: ns.length, length: 0)
         if NSMaxRange(selection) > ns.length { selection = NSRange(location: ns.length, length: 0) }

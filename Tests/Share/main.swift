@@ -136,5 +136,29 @@ checkEqual(
     "[example.com](https://example.com/articles/swash-review)"
 )
 
+// MARK: - Suggested titles
+
+checkEqual("Page title wins", ShareContentExtractor.suggestedTitle(pageTitle: "Swash Review", text: "Some text"), "Swash Review")
+checkEqual("First line without heading marks", ShareContentExtractor.suggestedTitle(pageTitle: nil, text: "\n## Trip *notes*\n\nPack the tent."), "Trip notes")
+checkEqual("List marker and link stripped", ShareContentExtractor.suggestedTitle(pageTitle: "  ", text: "- [ ] Call [Sam](https://example.com) back"), "Call Sam back")
+checkEqual("Trailing punctuation dropped", ShareContentExtractor.suggestedTitle(pageTitle: nil, text: "Pack the tent, the stove and the maps."), "Pack the tent, the stove and the maps")
+let longLine = "This sentence is much longer than sixty characters so it has to be cut on a word"
+let longTitle = ShareContentExtractor.suggestedTitle(pageTitle: nil, text: longLine)
+check("Long first line cut on a word", (longTitle?.count ?? 99) <= 60 && longLine.hasPrefix(longTitle ?? "#") && !(longTitle ?? "").hasSuffix(" "), "got \(longTitle.debugDescription)")
+check("Empty text has no title", ShareContentExtractor.suggestedTitle(pageTitle: nil, text: " \n ") == nil)
+
+// MARK: - Content text
+
+let selectionItem = NSExtensionItem()
+selectionItem.attributedContentText = NSAttributedString(string: "Selected words from another app")
+let semaphore = DispatchSemaphore(value: 0)
+nonisolated(unsafe) var extracted: (text: String, title: String?) = ("", nil)
+Task.detached {
+    extracted = await ShareContentExtractor.extract(from: [selectionItem])
+    semaphore.signal()
+}
+semaphore.wait()
+checkEqual("Content text with no attachment becomes the note", extracted.text, "Selected words from another app")
+
 print(failures == 0 ? "SHARE: all checks passed" : "SHARE: \(failures) failed")
 exit(failures == 0 ? 0 : 1)
