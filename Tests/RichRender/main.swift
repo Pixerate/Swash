@@ -359,6 +359,27 @@ func run() async {
           "\(headingHeight)pt vs \(bodyMath?.image.size.height ?? 0)pt")
     snapshot(preview, to: out.appendingPathComponent("preview.png"))
 
+    // MARK: Trailing spaces
+    // Spaces typed at the end of a line (a hard break once there are two) keep their width
+    let spacesBox = TextBox("# Title\n\nHello   \nworld\n")
+    let spacesBinding = Binding<String>(get: { spacesBox.text }, set: { spacesBox.text = $0 })
+    let spacesHost = NSHostingView(rootView: SwashTextView(text: spacesBinding, selectedRange: .constant(nil), selectionRect: .constant(nil),
+                                                          isStyled: true, flavor: .github).frame(width: 600, height: 300))
+    spacesHost.frame = NSRect(x: 0, y: 0, width: 600, height: 300)
+    let spacesWindow = NSWindow(contentRect: spacesHost.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    spacesWindow.contentView = spacesHost
+    windows.append(spacesWindow)
+    spacesHost.layoutSubtreeIfNeeded()
+    let spacesView = findTextView(in: spacesHost)!
+    func pointSize(at index: Int) -> CGFloat {
+        (spacesView.textStorage?.attribute(.font, at: index, effectiveRange: nil) as? NSFont)?.pointSize ?? 0
+    }
+    // Styled once the heading's marker is hidden
+    let spacesStyled = await wait { spacesView.string.hasPrefix("#") && pointSize(at: 0) < 1 }
+    try? await Task.sleep(for: .milliseconds(300))
+    let spaceIndex = (spacesView.string as NSString).range(of: "Hello").location + 5
+    check("trailing spaces of a hard break stay visible", spacesStyled && pointSize(at: spaceIndex) > 1, "styled \(spacesStyled), \(pointSize(at: spaceIndex))pt")
+
     print("RICH RENDER: \(failures == 0 ? "all passed" : "\(failures) failed") (images in \(out.path))")
     exit(failures == 0 ? 0 : 1)
 }

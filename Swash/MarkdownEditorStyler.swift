@@ -1016,10 +1016,13 @@ final class MarkdownEditorStyler {
         case .softBreak:
             break
         case .hardBreak:
-            // Hide the trailing spaces or backslash, never the newline itself
+            // Hide a backslash break's backslash, never the newline itself. Trailing spaces stay:
+            // they draw nothing at a line's end, and hiding them made spaces typed at the end of
+            // a line vanish until a character followed them.
             for marker in node.markers {
                 var r = marker
                 while r.length > 0, [0x0A, 0x0D].contains(text.character(at: r.location + r.length - 1)) { r.length -= 1 }
+                guard r.length > 0, text.substring(with: r).contains("\\") else { continue }
                 hideMarker(r)
             }
         case .code:
