@@ -28,7 +28,7 @@ Three chapters that build on each other, recorded in Light Mode to match the scr
 |---|---|---|
 | 0–3 | Opening | "Swash" ignites (Flair `neon-splash-burst`, the brand's one-off reveal), and the burst plays out before the first cut |
 | 3–11 | Markdown | The Launch Plan sample. Camera glides onto the Mermaid diagram, the table and the LaTeX, holding about a second on each. Caption: "Your Markdown, rendered: diagrams, tables and maths." |
-| 11–18 | Copyedit | A sentence typed fast with slips ("Teh", "friday", "its", "their", "Lets", "recieve"), each fixed a few words later. It opens framed on the line, follows it, then pulls back and holds on the corrected sentence. Caption: "Type fast. Copyedit fixes the slips." |
+| 11–18 | Copyedit | A sentence typed fast with slips ("Teh", "friday", "its", "their", "Lets", "recieve"), each fixed a few words later. It opens framed on the line, follows it, then pulls back and holds on the corrected sentence. Caption: "Type fast. Copyedit crosses the t’s and dots the i’s." |
 | 18–25 | Ghostwrite | Rough notes typed fast; on the pause the partner's cursor rewrites them, and the finished paragraph holds for about 3 s. Opens framed on the paragraph, then a slow Ken Burns. Caption: "Jot notes. Ghostwrite writes them up." |
 | 25–29 | End card | App icon, **Just write.** with the ribbon curl (`swash-text`) · "Some features need a subscription." |
 
