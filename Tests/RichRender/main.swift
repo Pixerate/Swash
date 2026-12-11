@@ -271,6 +271,61 @@ func run() async {
     let closedCollapses = await wait { !tv.string.contains("$$\nz") }
     check("closing it collapses it", closedCollapses, tv.string.debugDescription)
 
+    // Clicking a diagram opens its source, with the rendering below, until the caret leaves it
+    func diagramLocation() -> Int? {
+        var found: Int?
+        tv.textStorage?.enumerateAttribute(.attachment, in: NSRange(location: 0, length: tv.textStorage?.length ?? 0), options: []) { value, range, _ in
+            if (value as? ImageTextAttachment)?.alt == "Mermaid Diagram" { found = range.location }
+        }
+        return found
+    }
+    let beforeDiagram = box.text
+    // A real click: the tracking loop in mouseDown ends at the queued mouse-up
+    if let location = diagramLocation(), let lm = tv.layoutManager, let container = tv.textContainer {
+        let glyphs = lm.glyphRange(forCharacterRange: NSRange(location: location, length: 1), actualCharacterRange: nil)
+        let rect = lm.boundingRect(forGlyphRange: glyphs, in: container)
+        let point = tv.convert(NSPoint(x: rect.midX + tv.textContainerOrigin.x, y: rect.midY + tv.textContainerOrigin.y), to: nil)
+        func click(_ type: NSEvent.EventType) -> NSEvent? {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)
+        }
+        if let down = click(.leftMouseDown), let up = click(.leftMouseUp) {
+            NSApp.postEvent(up, atStart: false)
+            tv.mouseDown(with: down)
+        }
+    }
+    check("clicking a diagram opens it", await wait(timeout: 2) { diagrams(in: tv).isEmpty }, tv.string.debugDescription)
+    let diagramRevealed = await wait { tv.string.contains("graph LR") && diagrams(in: tv).isEmpty
+        && previews(in: tv).contains { $0.1.size.width > 0 && $0.1.alpha == 1 } }
+    check("…its source shows with the rendering below", diagramRevealed, "\(previews(in: tv).map { $0.1.size }) \(tv.string.debugDescription)")
+    let caretLine = (tv.string as NSString).substring(with: (tv.string as NSString).lineRange(for: tv.selectedRange()))
+    check("…with the caret on its first line", caretLine.hasPrefix("graph LR"), caretLine.debugDescription)
+    check("…and its Markdown unchanged", box.text == beforeDiagram, box.text.debugDescription)
+    snapshot(host, to: out.appendingPathComponent("editor-diagram-revealed.png"))
+    let edgeEnd = NSMaxRange((tv.string as NSString).range(of: "A --> B"))
+    tv.setSelectedRange(NSRange(location: edgeEnd, length: 0))
+    tv.insertText("\n  B --> C", replacementRange: tv.selectedRange())
+    _ = await wait(timeout: 2) { box.text.contains("A --> B\n  B --> C\n```") }
+    check("typing in an open diagram edits its source", box.text.contains("```mermaid\ngraph LR\n  A --> B\n  B --> C\n```"), box.text.debugDescription)
+    check("…which stays open", tv.string.contains("B --> C") && diagrams(in: tv).isEmpty, tv.string.debugDescription)
+    tv.setSelectedRange(NSRange(location: 0, length: 0))
+    let diagramCollapsed = await wait { !tv.string.contains("graph LR") && diagrams(in: tv).count == 1 && previews(in: tv).isEmpty }
+    check("leaving the diagram collapses it into its rendering", diagramCollapsed, tv.string.debugDescription)
+    check("…which keeps its Markdown", diagrams(in: tv).first?.rawMarkdown == "```mermaid\ngraph LR\n  A --> B\n  B --> C\n```",
+          diagrams(in: tv).first?.rawMarkdown ?? "")
+    // Renders are remembered by raw location: a formula after the diagram never borrows its image
+    let diagramSize = diagrams(in: tv).first?.image?.size
+    check("formulas after the diagram keep their own renderings", formulas(in: tv).allSatisfy { $0.image?.size != diagramSize },
+          "\(formulas(in: tv).map { $0.image?.size ?? .zero }) vs \(diagramSize ?? .zero)")
+    // A diagram being typed at the end of the document shows its source until it is closed
+    tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
+    tv.insertText("\n\n```mermaid\ngraph TD\n  X --> Y", replacementRange: tv.selectedRange())
+    _ = await wait(timeout: 2) { box.text.hasSuffix("X --> Y") }
+    check("an unclosed diagram being typed shows its source", tv.string.hasSuffix("X --> Y") && diagrams(in: tv).count == 1, tv.string.debugDescription)
+    tv.insertText("\n```", replacementRange: tv.selectedRange())
+    let typedDiagramCollapses = await wait { !tv.string.contains("X --> Y") && diagrams(in: tv).count == 2 }
+    check("closing it collapses it", typedDiagramCollapses, tv.string.debugDescription)
+
     // MARK: Preview
     let preview = NSHostingView(rootView: MarkdownPreviewView(text: "Inline $e^{i\\pi} + 1 = 0$ math.\n\n## Heading with $x^2$\n\n" + source, flavor: .github).frame(width: 600, height: 700))
     preview.frame = NSRect(x: 0, y: 0, width: 600, height: 700)

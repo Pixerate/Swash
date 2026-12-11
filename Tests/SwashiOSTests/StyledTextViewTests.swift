@@ -248,6 +248,39 @@ final class StyledTextViewTests: XCTestCase {
         XCTAssertEqual(e.text, "Intro\n\n$$\nx^2\n$$\n\nAfter!")
     }
 
+    /// A Mermaid block shows its source while the caret is in it, like display maths: tapping the
+    /// diagram opens it with the caret on its first line, and it collapses again once the caret leaves.
+    func testMermaidShowsItsSourceWhileTheCaretIsInIt() throws {
+        let markdown = "Intro\n\n```mermaid\ngraph LR\n  A --> B\n```\n\nAfter"
+        let e = try editor(markdown)
+        func diagrams() -> [ImageTextAttachment] {
+            e.attachments().compactMap { $0.attachment as? ImageTextAttachment }.filter { $0.alt == "Mermaid Diagram" }
+        }
+        XCTAssertEqual(diagrams().map(\.rawMarkdown), ["```mermaid\ngraph LR\n  A --> B\n```"])
+        _ = e.textView.becomeFirstResponder()
+        let location = try XCTUnwrap(e.attachments().first?.location)
+        let layout = e.textView.layoutManager
+        let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: location, length: 1), actualCharacterRange: nil)
+        let frame = layout.boundingRect(forGlyphRange: glyphs, in: e.textView.textContainer)
+        let center = CGPoint(x: frame.midX + e.textView.textContainerInset.left, y: frame.midY + e.textView.textContainerInset.top)
+        XCTAssertEqual(e.textView.richBlockLocation(at: center), location, "the diagram can be tapped")
+        XCTAssertTrue(e.coordinator.revealRichBlock(atStorage: location, in: e.textView))
+        e.pump(0.1)
+        XCTAssertTrue(diagrams().isEmpty, "the diagram shows its source")
+        XCTAssertTrue(e.storage.string.contains("A --> B"))
+        XCTAssertEqual(e.rawSelection, NSRange(location: "Intro\n\n```mermaid\n".utf16.count, length: 0), "the caret is on its first line")
+        e.caret(after: "A --> B")
+        e.type("\n  B --> C")
+        XCTAssertEqual(e.text, "Intro\n\n```mermaid\ngraph LR\n  A --> B\n  B --> C\n```\n\nAfter")
+        XCTAssertTrue(diagrams().isEmpty, "typing keeps it open")
+        e.caret(after: "After")
+        e.pump(0.3)
+        XCTAssertEqual(diagrams().map(\.rawMarkdown), ["```mermaid\ngraph LR\n  A --> B\n  B --> C\n```"], "leaving the block collapses it")
+        XCTAssertFalse(e.storage.string.contains("A --> B"))
+        e.type("!")
+        XCTAssertEqual(e.text, "Intro\n\n```mermaid\ngraph LR\n  A --> B\n  B --> C\n```\n\nAfter!")
+    }
+
     // MARK: - Structural editing through the text view
 
     func testKeyboardBarCharacterIsAnUndoableKeystroke() throws {
