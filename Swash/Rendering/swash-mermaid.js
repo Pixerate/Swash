@@ -215,6 +215,8 @@ function swashMermaidCSS(dark, fontSize) {
 
 // The whole Mermaid configuration. dark: draw for a dark background; fontSize: in CSS px.
 // Diagrams draw at their natural size (the editor snapshots them); export may set fit to true.
+// The editor shows diagrams at most 550pt wide and scales wider ones down, so spacing is kept
+// tight enough that a typical three-actor sequence and a Gantt chart fit at full size.
 function swashMermaidConfig(dark, fontSize, fit) {
   const size = fontSize || 14;
   const config = {
@@ -223,14 +225,16 @@ function swashMermaidConfig(dark, fontSize, fit) {
     theme: "base",
     look: "classic",
     fontFamily: SWASH_MERMAID_FONT,
+    fontSize: size,   // sequence diagrams copy this over their own actor, message and note sizes
     themeVariables: swashMermaidThemeVariables(!!dark, size),
     themeCSS: swashMermaidCSS(!!dark, size),
-    flowchart: { curve: "basis", padding: 12, nodeSpacing: 40, rankSpacing: 44, htmlLabels: true },
-    sequence: { width: 112, height: 36, actorMargin: 48, boxMargin: 8, noteMargin: 8, messageMargin: 32, mirrorActors: false,
+    flowchart: { curve: "basis", padding: 10, nodeSpacing: 28, rankSpacing: 32, htmlLabels: true,
+                 minNodeWidth: 48, wrappingWidth: 180 },
+    sequence: { width: 100, height: 36, actorMargin: 40, diagramMarginX: 16, diagramMarginY: 8, boxMargin: 8, noteMargin: 8, messageMargin: 32, mirrorActors: false,
                 actorFontSize: size, messageFontSize: size, noteFontSize: size,
                 actorFontFamily: SWASH_MERMAID_FONT, noteFontFamily: SWASH_MERMAID_FONT, messageFontFamily: SWASH_MERMAID_FONT },
     gantt: { barHeight: Math.round(size * 1.6), barGap: 6, topPadding: 44, fontSize: size, sectionFontSize: size, gridLineStartPadding: 32, leftPadding: 88,
-             useWidth: Math.round(size * 48) },
+             useWidth: Math.round(size * 41) },
     state: { padding: 8 },
     class: {},
     er: {},
@@ -245,10 +249,32 @@ function swashMermaidConfig(dark, fontSize, fit) {
   return config;
 }
 
-// Finishing touches Mermaid's configuration can't make, applied to the rendered <svg>: pies are
-// drawn at a fixed 450px, so they're shown smaller (their text was enlarged to match).
+// Finishing touches Mermaid's configuration can't make, applied to the rendered <svg>.
 function swashMermaidFinish(svg) {
-  if (!svg || svg.getAttribute("aria-roledescription") !== "pie") return;
+  if (!svg) return;
+  // Labels Mermaid centres with dominant-baseline middle/central (actors, notes, loop labels,
+  // sequence numbers) centre the font's whole em box, descender space included, so they sit high
+  // in their boxes, and WebKit ignores their dy="1em" and misreads the font size under Swash's
+  // pageZoom. Each is moved onto an ordinary baseline instead, with capitals centred on the line
+  // Mermaid meant, which draws the same in every engine.
+  const CAP_CENTRE = 0.35;   // half the cap height of SF Pro, in em
+  svg.querySelectorAll("text").forEach(text => {
+    const baseline = text.getAttribute("dominant-baseline") || text.style.dominantBaseline;
+    if (baseline !== "middle" && baseline !== "central") return;
+    // Mermaid writes the size on the element; the computed size is wrong under pageZoom
+    const size = parseFloat(text.style.fontSize) || parseFloat(getComputedStyle(text).fontSize) || 0;
+    const dy = /^(-?[\d.]+)em$/.exec(text.getAttribute("dy") || "");
+    const shift = size * ((dy ? parseFloat(dy[1]) : 0) + CAP_CENTRE);
+    const y = parseFloat(text.getAttribute("y"));
+    if (!isNaN(y)) text.setAttribute("y", y + shift);
+    text.querySelectorAll("tspan[y]").forEach(t => t.setAttribute("y", parseFloat(t.getAttribute("y")) + shift));
+    if (isNaN(y) && !text.querySelector("tspan[y]")) return;
+    ["dy", "dominant-baseline", "alignment-baseline"].forEach(a => text.removeAttribute(a));
+    text.style.dominantBaseline = "alphabetic";
+    text.querySelectorAll("tspan").forEach(t => { t.removeAttribute("dominant-baseline"); t.removeAttribute("alignment-baseline"); });
+  });
+  // Pies are drawn at a fixed 450px, so they're shown smaller (their text was enlarged to match)
+  if (svg.getAttribute("aria-roledescription") !== "pie") return;
   const box = (svg.getAttribute("viewBox") || "").split(/\s+/).map(Number);
   if (box.length !== 4 || !(box[2] > 0)) return;
   const width = Math.ceil(box[2] * SWASH_MERMAID_PIE_SCALE);
