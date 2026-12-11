@@ -1,5 +1,12 @@
 # swash
 
+## 1.74.5
+
+### Patch Changes
+
+- d1a5213: Ghostwrite no longer flashes the words it's replacing when it finishes a rewrite on the Mac: what it typed stays drawn until the edit is on screen.
+- 1c7dd5c: Shorter Account settings: before subscribing, Swash Pro is one line with a See Plans… button, and writing partner privacy is one line with its link. The Writing tab uses the same row, and the Swash Pro sheet now says what the writing partner sends.
+
 ## 1.74.4
 
 ### Patch Changes
