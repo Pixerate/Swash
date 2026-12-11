@@ -248,6 +248,74 @@ final class StyledTextViewTests: XCTestCase {
         XCTAssertEqual(e.text, "Intro\n\n$$\nx^2\n$$\n\nAfter!")
     }
 
+    /// A Mermaid block shows its source while the caret is in it, like display maths: tapping the
+    /// diagram opens it with the caret on its first line, and it collapses again once the caret leaves.
+    func testMermaidShowsItsSourceWhileTheCaretIsInIt() throws {
+        let markdown = "Intro\n\n```mermaid\ngraph LR\n  A --> B\n```\n\nAfter"
+        let e = try editor(markdown)
+        func diagrams() -> [ImageTextAttachment] {
+            e.attachments().compactMap { $0.attachment as? ImageTextAttachment }.filter { $0.alt == "Mermaid Diagram" }
+        }
+        XCTAssertEqual(diagrams().map(\.rawMarkdown), ["```mermaid\ngraph LR\n  A --> B\n```"])
+        _ = e.textView.becomeFirstResponder()
+        let location = try XCTUnwrap(e.attachments().first?.location)
+        let layout = e.textView.layoutManager
+        let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: location, length: 1), actualCharacterRange: nil)
+        let frame = layout.boundingRect(forGlyphRange: glyphs, in: e.textView.textContainer)
+        let center = CGPoint(x: frame.midX + e.textView.textContainerInset.left, y: frame.midY + e.textView.textContainerInset.top)
+        XCTAssertEqual(e.textView.richBlockLocation(at: center), location, "the diagram can be tapped")
+        XCTAssertTrue(e.coordinator.revealRichBlock(atStorage: location, in: e.textView))
+        e.pump(0.1)
+        XCTAssertTrue(diagrams().isEmpty, "the diagram shows its source")
+        XCTAssertTrue(e.storage.string.contains("A --> B"))
+        XCTAssertEqual(e.rawSelection, NSRange(location: "Intro\n\n```mermaid\n".utf16.count, length: 0), "the caret is on its first line")
+        e.caret(after: "A --> B")
+        e.type("\n  B --> C")
+        XCTAssertEqual(e.text, "Intro\n\n```mermaid\ngraph LR\n  A --> B\n  B --> C\n```\n\nAfter")
+        XCTAssertTrue(diagrams().isEmpty, "typing keeps it open")
+        e.caret(after: "After")
+        e.pump(0.3)
+        XCTAssertEqual(diagrams().map(\.rawMarkdown), ["```mermaid\ngraph LR\n  A --> B\n  B --> C\n```"], "leaving the block collapses it")
+        XCTAssertFalse(e.storage.string.contains("A --> B"))
+        e.type("!")
+        XCTAssertEqual(e.text, "Intro\n\n```mermaid\ngraph LR\n  A --> B\n  B --> C\n```\n\nAfter!")
+    }
+
+    /// A Mermaid block typed fence first shows its source throughout: after Return the caret sits on
+    /// the line break after the unclosed fence, which the block's own range stops short of.
+    func testTypingANewMermaidBlockShowsItsSource() throws {
+        let e = try editor("Intro\n\n")
+        _ = e.textView.becomeFirstResponder()
+        e.select(raw: NSRange(location: 7, length: 0))
+        e.type("```mermaid")
+        e.pressReturn()
+        e.pump(0.2)
+        XCTAssertEqual(e.text, "Intro\n\n```mermaid\n")
+        XCTAssertTrue(e.attachments().isEmpty, "the new block stays a code box after Return")
+        e.type("graph LR")
+        e.pump(0.2)
+        XCTAssertEqual(e.text, "Intro\n\n```mermaid\ngraph LR")
+        XCTAssertTrue(e.storage.string.contains("graph LR"))
+
+        // Its rendering, below the document's last line, has room: TextKit drops paragraph spacing there
+        e.type("\nA --> B")
+        var info: RichPreviewInfo?
+        for _ in 0..<100 where info?.size.height ?? 0 == 0 {
+            e.pump(0.1)
+            info = e.storage.attribute(.richPreview, at: e.storage.length - 1, effectiveRange: nil) as? RichPreviewInfo
+        }
+        let preview = try XCTUnwrap(info, "the open block at the end of the document shows its rendering")
+        XCTAssertGreaterThan(preview.size.height, 0)
+        let layoutManager = e.textView.layoutManager
+        layoutManager.ensureLayout(for: e.textView.textContainer)
+        let lastLine = layoutManager.lineFragmentUsedRect(forGlyphAt: layoutManager.numberOfGlyphs - 1, effectiveRange: nil)
+        XCTAssertGreaterThanOrEqual(layoutManager.usedRect(for: e.textView.textContainer).maxY, lastLine.maxY + preview.reservedHeight - 0.5,
+                                    "the space for the rendering is laid out below the last line; fragment \(layoutManager.lineFragmentRect(forGlyphAt: layoutManager.numberOfGlyphs - 1, effectiveRange: nil)) used \(lastLine) content \(e.textView.contentSize)")
+        e.textView.layoutIfNeeded()
+        XCTAssertGreaterThanOrEqual(e.textView.contentSize.height, e.textView.textContainerInset.top + lastLine.maxY + preview.reservedHeight - 0.5,
+                                    "the editor scrolls far enough to show the rendering")
+    }
+
     // MARK: - Structural editing through the text view
 
     func testKeyboardBarCharacterIsAnUndoableKeystroke() throws {

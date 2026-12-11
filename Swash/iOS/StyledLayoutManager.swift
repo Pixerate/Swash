@@ -15,6 +15,19 @@ final class StyledLayoutManager: NSLayoutManager {
     /// The text view using this layout manager.
     weak var styledTextView: StyledUITextView?
 
+    override func setLineFragmentRect(_ fragmentRect: CGRect, forGlyphRange glyphRange: NSRange, usedRect: CGRect) {
+        var rect = fragmentRect
+        if let storage = textStorage {
+            let characters = characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+            rect = RichPreviewInfo.lineFragmentRect(fragmentRect, usedRect: usedRect, characters: characters, in: storage)
+        }
+        super.setLineFragmentRect(rect, forGlyphRange: glyphRange, usedRect: usedRect)
+    }
+
+    override func usedRect(for container: NSTextContainer) -> CGRect {
+        RichPreviewInfo.usedRect(super.usedRect(for: container), in: self)
+    }
+
     /// The storage character range kept at full strength in Focus Mode (nil when Focus Mode is off).
     var focusedCharacterRange: NSRange?
     static let unfocusedAlpha: CGFloat = 0.3

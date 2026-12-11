@@ -110,6 +110,34 @@ struct RichPreviewInfo {
     
     /// Paragraph spacing reserved below the block's last line.
     var reservedHeight: CGFloat { size.height + Self.spacing * 2 + (error == nil ? 0 : Self.errorHeight) }
+
+    /// The line fragment rect for a line, grown to hold the rendering reserved below it when the line ends the
+    /// document. TextKit 1 drops a paragraph's `paragraphSpacing` after the document's last line when no line break
+    /// follows it, so an unclosed block being typed at the very end had its rendering cut off. Both layout
+    /// managers pass every fragment through this from `setLineFragmentRect(_:forGlyphRange:usedRect:)`, which
+    /// keeps the rendering inside a fragment for drawing, and grow `usedRect(for:)` to match with
+    /// `usedRect(_:in:)`, which is what sizes the text view (the used rect alone ignores the fragment).
+    static func lineFragmentRect(_ rect: CGRect, usedRect: CGRect, characters: NSRange, in storage: NSAttributedString) -> CGRect {
+        guard characters.length > 0, NSMaxRange(characters) == storage.length,
+              let info = storage.attribute(.richPreview, at: NSMaxRange(characters) - 1, effectiveRange: nil) as? RichPreviewInfo
+        else { return rect }
+        var grown = rect
+        grown.size.height = max(rect.height, usedRect.maxY - rect.minY + info.reservedHeight)
+        return grown
+    }
+
+    /// A layout manager's used rect, extended over the last line's fragment when that holds a rendering
+    /// (see `lineFragmentRect(_:usedRect:characters:in:)`). Unchanged until the whole document is laid out.
+    static func usedRect(_ rect: CGRect, in layoutManager: NSLayoutManager) -> CGRect {
+        guard let storage = layoutManager.textStorage, storage.length > 0,
+              storage.attribute(.richPreview, at: storage.length - 1, effectiveRange: nil) != nil,
+              layoutManager.firstUnlaidCharacterIndex() >= storage.length, layoutManager.numberOfGlyphs > 0
+        else { return rect }
+        let last = layoutManager.lineFragmentRect(forGlyphAt: layoutManager.numberOfGlyphs - 1, effectiveRange: nil, withoutAdditionalLayout: true)
+        var grown = rect
+        grown.size.height = max(rect.height, last.maxY - rect.minY)
+        return grown
+    }
 }
 
 struct AlertIconInfo {
@@ -254,19 +282,30 @@ final class MarkdownEditorStyler {
     private(set) var pendingRichPreviews: [(location: Int, request: RichContentRenderer.Request)] = []
     /// Identifies the editor, so a block's newer render request replaces its older queued one.
     var richPreviewOwner: ObjectIdentifier? = nil
-    /// The selection (raw offsets) while the text can be edited. A display-maths block holding it shows
-    /// its source, with the rendering below, instead of collapsing into the rendering.
+    /// The selection (raw offsets) while the text can be edited. A display-maths or Mermaid block holding
+    /// it shows its source, with the rendering below, instead of collapsing into the rendering.
     var editingSelection: NSRange? = nil
-    /// The display-maths block (raw range, and whether its closing fence is there) left showing its
-    /// source because it holds the selection.
-    private(set) var revealedMath: (range: NSRange, closed: Bool)? = nil
+    /// The display-maths or Mermaid block (raw range, and whether its closing fence is there) left
+    /// showing its source because it holds the selection.
+    private(set) var revealedRichBlock: (range: NSRange, closed: Bool)? = nil
 
-    /// Whether `selection` is inside a display-maths block at `range`: strictly between its ends, since
-    /// a caret at either end sits beside the collapsed formula. An unclosed block runs to the end of the
-    /// document, where the caret is while it is being typed, so its end counts.
-    static func selection(_ selection: NSRange, isInsideMath range: NSRange, closed: Bool) -> Bool {
+    /// Whether `selection` is inside a display-maths or Mermaid block at `range`: strictly between its
+    /// ends, since a caret at either end sits beside the collapsed rendering. An unclosed block runs to
+    /// the end of the document, where the caret is while it is being typed, so its end counts.
+    static func selection(_ selection: NSRange, isInsideRichBlock range: NSRange, closed: Bool) -> Bool {
         let end = NSMaxRange(range)
         return selection.location > range.location && (NSMaxRange(selection) < end || (!closed && NSMaxRange(selection) == end))
+    }
+
+    /// Where the caret goes, as an offset into a collapsed display-maths or Mermaid block's Markdown,
+    /// when the block is clicked or tapped open: the start of its first line of source, inside the block.
+    /// Nil for any other attachment (an image, say).
+    static func editingCaretOffset(inRichBlock rawMarkdown: String, alt: String) -> Int? {
+        guard [RichContentRenderer.Kind.mermaid, .displayMath].contains(where: { $0.attachmentAlt == alt }),
+              ["```", "~~~", "$$"].contains(where: rawMarkdown.hasPrefix) else { return nil }
+        let markdown = rawMarkdown as NSString
+        let newline = markdown.range(of: "\n")
+        return newline.location == NSNotFound ? min(2, max(0, markdown.length - 1)) : NSMaxRange(newline)
     }
 
     typealias RichPreviewSlot = RichContentRenderer.RichPreviewSlot
@@ -396,7 +435,7 @@ final class MarkdownEditorStyler {
 
     private var fullRange: NSRange { NSRange(location: 0, length: storage.length) }
     
-    /// Reserves space below a display-maths block's last line for its rendering, which the layout
+    /// Reserves space below a display-maths or Mermaid block's last line for its rendering, which the layout
     /// manager draws there (while its source is shown for editing); requests the render when it is not
     /// cached yet.
     private func addRichPreview(_ node: MarkdownNode, kind: RichContentRenderer.Kind) {
@@ -824,18 +863,25 @@ final class MarkdownEditorStyler {
 
         case .codeBlock(let fenced, let info):
             let language = info.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map { String($0).lowercased() }
-            if language == "mermaid" {
+            // Mermaid and display maths show only their rendering. Either stays a code box, so its source
+            // can be read and typed, while the caret is in it (with the rendering drawn below). Display
+            // maths also stays one without the renderer (Quick Look) or with nothing to render yet.
+            let closed = !fenced || node.markers.count > 1
+            let richKind: RichContentRenderer.Kind? = language == "mermaid" ? .mermaid : language == "math" ? .displayMath : nil
+            // An unclosed block's range stops before the line breaks after it, where the caret is once
+            // Return is pressed after its opening fence
+            var editingRange = node.range
+            while !closed, NSMaxRange(editingRange) < text.length,
+                  [0x0A, 0x0D].contains(text.character(at: NSMaxRange(editingRange))) { editingRange.length += 1 }
+            let editingRichBlock = richKind != nil
+                && editingSelection.map { Self.selection($0, isInsideRichBlock: editingRange, closed: closed) } == true
+            if language == "mermaid", !editingRichBlock {
                 setParagraphStyle(context, lineSpacing: 0, paragraphSpacing: 8, paragraphSpacingBefore: 8, over: node.range)
                 attachments.append(EditorAttachmentRequest(range: node.range, kind: .mermaid(source: node.literal, rawMarkdown: source(node.range))))
                 codeRanges.append(node.range)
                 return
             }
-            // Display maths shows only its rendering, like Mermaid. It stays a code box, so its source can
-            // be read and typed, while the caret is in it (with the rendering drawn below), without the
-            // renderer (Quick Look), or with nothing to render yet.
-            let closed = !fenced || node.markers.count > 1
-            let editingMath = language == "math" && editingSelection.map { Self.selection($0, isInsideMath: node.range, closed: closed) } == true
-            if language == "math", RichContentRenderer.isAvailable, !editingMath,
+            if language == "math", RichContentRenderer.isAvailable, !editingRichBlock,
                !node.literal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 setParagraphStyle(context, lineSpacing: 0, paragraphSpacing: 8, paragraphSpacingBefore: 8, over: node.range)
                 attachments.append(EditorAttachmentRequest(range: node.range, kind: .math(source: node.literal, rawMarkdown: source(node.range),
@@ -878,9 +924,9 @@ final class MarkdownEditorStyler {
                 hideContinuationIndent(in: node.range, maxColumns: 4, includeFirstLine: true)
             }
             if language != "math" { highlightCode(in: node, language: language) }
-            if editingMath {
-                revealedMath = (node.range, closed)
-                addRichPreview(node, kind: .displayMath)
+            if editingRichBlock, let richKind {
+                revealedRichBlock = (editingRange, closed)
+                addRichPreview(node, kind: richKind)
             }
             codeRanges.append(node.range)
 

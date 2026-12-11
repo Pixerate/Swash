@@ -518,6 +518,19 @@ final class SwashEditorController {
 }
 
 final class SwashLayoutManager: NSLayoutManager {
+    override func setLineFragmentRect(_ fragmentRect: NSRect, forGlyphRange glyphRange: NSRange, usedRect: NSRect) {
+        var rect = fragmentRect
+        if let storage = textStorage {
+            let characters = characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+            rect = RichPreviewInfo.lineFragmentRect(fragmentRect, usedRect: usedRect, characters: characters, in: storage)
+        }
+        super.setLineFragmentRect(rect, forGlyphRange: glyphRange, usedRect: usedRect)
+    }
+
+    override func usedRect(for container: NSTextContainer) -> NSRect {
+        RichPreviewInfo.usedRect(super.usedRect(for: container), in: self)
+    }
+
     /// Paints IndentedTextBlock fills from each block's left margin edge, once per block.
     private func fillIndentedTextBlocks(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
         guard let textStorage = textStorage else { return }
@@ -1070,10 +1083,11 @@ class SwashNSTextView: NSTextView {
             setSelectedRange(NSRange(location: characterIndexForInsertion(at: point), length: 0))
             window?.makeFirstResponder(self)
         }
-        // A click on an image selects it, which shows the image bubble menu. Done after the
-        // tracking loop so images can still be dragged.
+        // A click on an image selects it, which shows the image bubble menu; a click on a diagram or
+        // formula opens its source for editing. Done after the tracking loop so either can still be dragged.
         if let location = imageLocation, selectedRange().length == 0,
-           abs(selectedRange().location - location) <= 1 {
+           abs(selectedRange().location - location) <= 1,
+           (delegate as? SwashTextView.Coordinator)?.revealRichBlock(atStorage: location, in: self) != true {
             setSelectedRange(NSRange(location: location, length: 1))
         }
     }
@@ -2413,10 +2427,10 @@ struct SwashTextView: NSViewRepresentable {
                 if !isUpdatingFromSwiftUI { releaseCaretCentringHold() }
                 applyFocus(in: textView)
                 centerCaret(in: textView)
-                if revealedMath != nil {
+                if revealedRichBlock != nil {
                     // After the edit that moved it has been styled, and after a click's tracking loop
-                    NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(collapseLeftMath(_:)), object: textView)
-                    perform(#selector(collapseLeftMath(_:)), with: textView, afterDelay: 0)
+                    NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(collapseLeftRichBlock(_:)), object: textView)
+                    perform(#selector(collapseLeftRichBlock(_:)), with: textView, afterDelay: 0)
                 }
             }
             logDebug("[SwashTextView] textViewDidChangeSelection - range: \(textView.selectedRange())")
@@ -2962,7 +2976,7 @@ struct SwashTextView: NSViewRepresentable {
             styler.editingSelection = textView.isEditable ? savedRawSelection : nil
             configureRichPreviews(styler, for: textView)
             styler.style()
-            revealedMath = styler.revealedMath
+            revealedRichBlock = styler.revealedRichBlock
             collectRichPreviews(from: styler, fullPass: true)
             let pendingAttachments = Coordinator.pending(styler.attachments)
             let exclusions = MarkdownEditorStyler.spellcheckExclusions(in: document)
@@ -3030,8 +3044,9 @@ struct SwashTextView: NSViewRepresentable {
             }
         }
         
-        /// Replaces table and image source (storage ranges) with attachments, last first.
-        private func collapseAttachments(_ items: [PendingAttachment], in textView: NSTextView) {
+        /// Replaces table and image source (storage ranges) with attachments, last first. `rawShift`: raw
+        /// offset minus storage offset for the restyled region (0 after a full pass).
+        private func collapseAttachments(_ items: [PendingAttachment], rawShift: Int = 0, in textView: NSTextView) {
             guard let textStorage = textView.textStorage else { return }
             for item in items.sorted(by: { $0.location > $1.location }) {
                 switch item {
@@ -3075,9 +3090,9 @@ struct SwashTextView: NSViewRepresentable {
                         textStorage.replaceCharacters(in: validRange, with: attrAttachment)
                     }
                 case .mermaid(let range, let source, let rawMarkdown):
-                    collapseRendered(.mermaid, source: source, fontSize: 13, rawMarkdown: rawMarkdown, range: range, in: textView)
+                    collapseRendered(.mermaid, source: source, fontSize: 13, rawMarkdown: rawMarkdown, range: range, rawShift: rawShift, in: textView)
                 case .math(let range, let source, let rawMarkdown, let fontSize):
-                    collapseRendered(.displayMath, source: source, fontSize: fontSize, rawMarkdown: rawMarkdown, range: range, in: textView)
+                    collapseRendered(.displayMath, source: source, fontSize: fontSize, rawMarkdown: rawMarkdown, range: range, rawShift: rawShift, in: textView)
                 case .genui(let range, let block, let rawMarkdown):
                     let validRange = NSIntersectionRange(range, NSRange(location: 0, length: textStorage.length))
                     if validRange.length > 0 {
@@ -3097,26 +3112,28 @@ struct SwashTextView: NSViewRepresentable {
         /// Replaces a Mermaid or display-maths block (storage range) with its rendering. The last good
         /// render (or a placeholder) stands in until the render lands; a failed one shows its error.
         private func collapseRendered(_ kind: RichContentRenderer.Kind, source: String, fontSize: CGFloat, rawMarkdown: String,
-                                      range: NSRange, in textView: NSTextView) {
+                                      range: NSRange, rawShift: Int, in textView: NSTextView) {
             guard let textStorage = textView.textStorage else { return }
             let validRange = NSIntersectionRange(range, NSRange(location: 0, length: textStorage.length))
             guard validRange.length > 0 else { return }
             let alt = kind.attachmentAlt
             let isDark = textView.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             let request = RichContentRenderer.Request(kind: kind, source: source, dark: isDark, fontSize: fontSize)
-            let outcome = RichContentRenderer.cachedOrRequest(request, owner: RichContentRenderer.RichPreviewSlot(owner: ObjectIdentifier(self), location: range.location))
+            // Renders are remembered by raw location, as the styler and `refreshRichPreviews` look them up
+            let location = range.location + rawShift
+            let outcome = RichContentRenderer.cachedOrRequest(request, owner: RichContentRenderer.RichPreviewSlot(owner: ObjectIdentifier(self), location: location))
             var displayImage: NSImage
             switch outcome {
             case .rendered(let rendered):
                 displayImage = rendered.image
-                richPreviewMemory[range.location] = rendered
+                richPreviewMemory[location] = rendered
             case .failed(let message):
                 displayImage = kind == .mermaid
-                    ? richPreviewMemory[range.location]?.image ?? MarkdownParser.placeholderImage(alt: alt)
+                    ? richPreviewMemory[location]?.image ?? MarkdownParser.placeholderImage(alt: alt)
                     : MarkdownParser.placeholderImage(alt: kind.failureSummary(message), symbol: "exclamationmark.triangle")
             case nil:
-                displayImage = richPreviewMemory[range.location]?.image ?? MarkdownParser.placeholderImage(alt: alt)
-                pendingRichPreviews.append((range.location, request))
+                displayImage = richPreviewMemory[location]?.image ?? MarkdownParser.placeholderImage(alt: alt)
+                pendingRichPreviews.append((location, request))
             }
             var maxWidth: CGFloat = 550
             if let container = textView.textContainer, container.size.width > 100 {
@@ -3283,13 +3300,13 @@ struct SwashTextView: NSViewRepresentable {
             configureRichPreviews(styler, for: textView)
             let changedBlocks = Array(blocks[firstStyled..<(blocks.count - suffix)])
             styler.style(blocks: changedBlocks)
-            if let revealed = styler.revealedMath {
-                revealedMath = revealed
-            } else if let old = revealedMath, old.range.location >= start, old.range.location < end {
-                revealedMath = nil
+            if let revealed = styler.revealedRichBlock {
+                revealedRichBlock = revealed
+            } else if let old = revealedRichBlock, old.range.location >= start, old.range.location < end {
+                revealedRichBlock = nil
             }
             collectRichPreviews(from: styler, fullPass: false)
-            collapseAttachments(Coordinator.pending(styler.attachments).map { $0.shifted(by: shift) }, in: textView)
+            collapseAttachments(Coordinator.pending(styler.attachments).map { $0.shifted(by: shift) }, rawShift: shift, in: textView)
             storage.endEditing()
             isHighlighting = false
             
@@ -3420,23 +3437,42 @@ struct SwashTextView: NSViewRepresentable {
             }
         }
         
-        /// The display-maths block showing its source because the caret was in it (see
+        /// The display-maths or Mermaid block showing its source because the caret was in it (see
         /// `MarkdownEditorStyler.editingSelection`).
-        private var revealedMath: (range: NSRange, closed: Bool)?
+        private var revealedRichBlock: (range: NSRange, closed: Bool)?
 
-        /// Restyles the display-maths block showing its source once the selection has left it, so it
-        /// collapses into its rendering again.
-        @objc private func collapseLeftMath(_ textView: NSTextView) {
-            guard let revealed = revealedMath, !isHighlighting, lastIsStyled == true else { return }
+        /// Restyles the display-maths or Mermaid block showing its source once the selection has left
+        /// it, so it collapses into its rendering again.
+        @objc private func collapseLeftRichBlock(_ textView: NSTextView) {
+            guard let revealed = revealedRichBlock, !isHighlighting, lastIsStyled == true else { return }
             let selection = rawRange(forStorage: textView.selectedRange(), in: textView)
-            guard !MarkdownEditorStyler.selection(selection, isInsideMath: revealed.range, closed: revealed.closed) else { return }
-            if var blocks = lastBlocks, let index = blocks.firstIndex(where: { NSLocationInRange(revealed.range.location, $0.range) }) {
+            guard !MarkdownEditorStyler.selection(selection, isInsideRichBlock: revealed.range, closed: revealed.closed) else { return }
+            revealedRichBlock = nil
+            restyleBlock(atRaw: revealed.range.location, in: textView)
+        }
+
+        /// Opens the collapsed display-maths or Mermaid block at `location` (storage) for editing: its
+        /// source shows, with the caret on its first line and the rendering below. Returns false when
+        /// there is no such block there.
+        @discardableResult
+        func revealRichBlock(atStorage location: Int, in textView: NSTextView) -> Bool {
+            guard textView.isEditable, !isHighlighting, lastIsStyled == true, let storage = textView.textStorage, location < storage.length,
+                  let attachment = storage.attribute(.attachment, at: location, effectiveRange: nil) as? ImageTextAttachment,
+                  let offset = MarkdownEditorStyler.editingCaretOffset(inRichBlock: attachment.rawMarkdown, alt: attachment.alt) else { return false }
+            let start = rawRange(forStorage: NSRange(location: location, length: 0), in: textView).location
+            pendingRawSelection = NSRange(location: start + offset, length: 0)
+            restyleBlock(atRaw: start, in: textView)
+            return true
+        }
+
+        /// Restyles the top-level block holding raw offset `location`, though its text hasn't changed.
+        private func restyleBlock(atRaw location: Int, in textView: NSTextView) {
+            if var blocks = lastBlocks, let index = blocks.firstIndex(where: { NSLocationInRange(location, $0.range) }) {
                 blocks[index].source = "\u{0}" + blocks[index].source
                 lastBlocks = blocks
             } else {
                 forceFullRestyle = true
             }
-            revealedMath = nil
             highlightMarkdown(in: textView)
         }
 

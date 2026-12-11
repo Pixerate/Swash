@@ -509,33 +509,53 @@ struct StyledTextView: UIViewRepresentable {
                     writingPartner.selectionDidChange(in: host)
                 }
                 scheduleInsertAffordanceTimer(in: styled)
-                if revealedMath != nil {
+                if revealedRichBlock != nil {
                     // After the edit that moved it has been styled
                     DispatchQueue.main.async { [weak self, weak styled] in
                         guard let self, let styled else { return }
-                        self.collapseLeftMath(in: styled)
+                        self.collapseLeftRichBlock(in: styled)
                     }
                 }
             }
         }
 
-        /// The display-maths block showing its source because the caret was in it (see
+        /// The display-maths or Mermaid block showing its source because the caret was in it (see
         /// `MarkdownEditorStyler.editingSelection`).
-        private var revealedMath: (range: NSRange, closed: Bool)?
+        private var revealedRichBlock: (range: NSRange, closed: Bool)?
 
-        /// Restyles the display-maths block showing its source once the selection has left it, so it
-        /// collapses into its rendering again.
-        private func collapseLeftMath(in textView: StyledUITextView) {
-            guard let revealed = revealedMath, !isHighlighting, lastStyledText != nil else { return }
+        /// Restyles the display-maths or Mermaid block showing its source once the selection has left
+        /// it, so it collapses into its rendering again.
+        private func collapseLeftRichBlock(in textView: StyledUITextView) {
+            guard let revealed = revealedRichBlock, !isHighlighting, lastStyledText != nil else { return }
             let selection = rawRange(forStorage: textView.selectedRange, in: textView)
-            guard !MarkdownEditorStyler.selection(selection, isInsideMath: revealed.range, closed: revealed.closed) else { return }
-            if var blocks = lastBlocks, let index = blocks.firstIndex(where: { NSLocationInRange(revealed.range.location, $0.range) }) {
+            guard !MarkdownEditorStyler.selection(selection, isInsideRichBlock: revealed.range, closed: revealed.closed) else { return }
+            revealedRichBlock = nil
+            restyleBlock(atRaw: revealed.range.location, in: textView)
+        }
+
+        /// Opens the collapsed display-maths or Mermaid block at `location` (storage) for editing: its
+        /// source shows, with the caret on its first line and the rendering below. Returns false when
+        /// there is no such block there.
+        @discardableResult
+        func revealRichBlock(atStorage location: Int, in textView: StyledUITextView) -> Bool {
+            let storage = textView.textStorage
+            guard textView.isEditable, !isHighlighting, lastStyledText != nil, location < storage.length,
+                  let attachment = storage.attribute(.attachment, at: location, effectiveRange: nil) as? ImageTextAttachment,
+                  let offset = MarkdownEditorStyler.editingCaretOffset(inRichBlock: attachment.rawMarkdown, alt: attachment.alt) else { return false }
+            let start = rawRange(forStorage: NSRange(location: location, length: 0), in: textView).location
+            pendingRawSelection = NSRange(location: start + offset, length: 0)
+            restyleBlock(atRaw: start, in: textView)
+            return true
+        }
+
+        /// Restyles the top-level block holding raw offset `location`, though its text hasn't changed.
+        private func restyleBlock(atRaw location: Int, in textView: StyledUITextView) {
+            if var blocks = lastBlocks, let index = blocks.firstIndex(where: { NSLocationInRange(location, $0.range) }) {
                 blocks[index].source = "\u{0}" + blocks[index].source
                 lastBlocks = blocks
             } else {
                 forceFullRestyle = true
             }
-            revealedMath = nil
             highlight(in: textView)
         }
 
@@ -761,7 +781,7 @@ struct StyledTextView: UIViewRepresentable {
             styler.editingSelection = textView.isEditable ? savedRawSelection : nil
             configureRichPreviews(styler, for: textView)
             styler.style()
-            revealedMath = styler.revealedMath
+            revealedRichBlock = styler.revealedRichBlock
             collectRichPreviews(from: styler, fullPass: true)
             collapseAttachments(styler.attachments, shift: 0, in: textView)
             storage.endEditing()
@@ -834,10 +854,10 @@ struct StyledTextView: UIViewRepresentable {
             styler.editingSelection = textView.isEditable ? savedRawSelection : nil
             configureRichPreviews(styler, for: textView)
             styler.style(blocks: Array(blocks[firstStyled..<(blocks.count - suffix)]))
-            if let revealed = styler.revealedMath {
-                revealedMath = revealed
-            } else if let old = revealedMath, old.range.location >= start, old.range.location < end {
-                revealedMath = nil
+            if let revealed = styler.revealedRichBlock {
+                revealedRichBlock = revealed
+            } else if let old = revealedRichBlock, old.range.location >= start, old.range.location < end {
+                revealedRichBlock = nil
             }
             collectRichPreviews(from: styler, fullPass: false)
             collapseAttachments(styler.attachments, shift: shift, in: textView)
@@ -1207,7 +1227,7 @@ final class StyledUITextView: MarkdownEditingTextView {
     private var placedTables: [ObjectIdentifier: TableTextAttachment] = [:]
     /// The '+' insert affordance overlay button shown on empty line pause.
     private(set) var insertAffordanceButton: InsertAffordanceButton?
-    /// The checkbox tap's delegate. Not the text view itself: a scroll view is already the delegate
+    /// The checkbox (and diagram) tap's delegate. Not the text view itself: a scroll view is already the delegate
     /// of its own pan and text gestures, and overriding those callbacks would filter them too.
     private let taskTapFilter = TaskTapFilter()
 
@@ -1708,8 +1728,27 @@ final class StyledUITextView: MarkdownEditingTextView {
     // MARK: Task checkboxes
 
     @objc private func handleTaskTap(_ recognizer: UITapGestureRecognizer) {
-        guard let marker = taskMarkerRange(at: recognizer.location(in: self)) else { return }
-        toggleTask(markerRange: marker)
+        let point = recognizer.location(in: self)
+        if let marker = taskMarkerRange(at: point) {
+            toggleTask(markerRange: marker)
+        } else if let location = richBlockLocation(at: point) {
+            // A tap on a diagram or formula while writing opens its source, with the caret in it
+            if !isFirstResponder { _ = becomeFirstResponder() }
+            coordinator?.revealRichBlock(atStorage: location, in: self)
+        }
+    }
+
+    /// Storage location of the collapsed display-maths or Mermaid block under `point` (view
+    /// coordinates) while the text can be edited, if any.
+    func richBlockLocation(at point: CGPoint) -> Int? {
+        guard isEditable, layoutManager.numberOfGlyphs > 0 else { return nil }
+        let containerPoint = CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top)
+        let glyph = layoutManager.glyphIndex(for: containerPoint, in: textContainer)
+        guard layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer).contains(containerPoint) else { return nil }
+        let index = layoutManager.characterIndexForGlyph(at: glyph)
+        guard index < textStorage.length, let attachment = textStorage.attribute(.attachment, at: index, effectiveRange: nil) as? ImageTextAttachment,
+              MarkdownEditorStyler.editingCaretOffset(inRichBlock: attachment.rawMarkdown, alt: attachment.alt) != nil else { return nil }
+        return index
     }
 
     /// Ticking a box is an edit: it enters writing, without the keyboard (READING_AND_WRITING_PLAN.md
@@ -1847,7 +1886,8 @@ private final class TaskTapFilter: NSObject, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard let textView = textView else { return false }
-        return textView.taskMarkerRange(at: touch.location(in: textView)) != nil
+        let point = touch.location(in: textView)
+        return textView.taskMarkerRange(at: point) != nil || textView.richBlockLocation(at: point) != nil
     }
 }
 /// The "/" menu's block types in a popover (iPad).
