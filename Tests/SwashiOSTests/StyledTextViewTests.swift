@@ -281,6 +281,23 @@ final class StyledTextViewTests: XCTestCase {
         XCTAssertEqual(e.text, "Intro\n\n```mermaid\ngraph LR\n  A --> B\n  B --> C\n```\n\nAfter!")
     }
 
+    /// A Mermaid block typed fence first shows its source throughout: after Return the caret sits on
+    /// the line break after the unclosed fence, which the block's own range stops short of.
+    func testTypingANewMermaidBlockShowsItsSource() throws {
+        let e = try editor("Intro\n\n")
+        _ = e.textView.becomeFirstResponder()
+        e.select(raw: NSRange(location: 7, length: 0))
+        e.type("```mermaid")
+        e.pressReturn()
+        e.pump(0.2)
+        XCTAssertEqual(e.text, "Intro\n\n```mermaid\n")
+        XCTAssertTrue(e.attachments().isEmpty, "the new block stays a code box after Return")
+        e.type("graph LR")
+        e.pump(0.2)
+        XCTAssertEqual(e.text, "Intro\n\n```mermaid\ngraph LR")
+        XCTAssertTrue(e.storage.string.contains("graph LR"))
+    }
+
     // MARK: - Structural editing through the text view
 
     func testKeyboardBarCharacterIsAnUndoableKeystroke() throws {

@@ -840,8 +840,13 @@ final class MarkdownEditorStyler {
             // maths also stays one without the renderer (Quick Look) or with nothing to render yet.
             let closed = !fenced || node.markers.count > 1
             let richKind: RichContentRenderer.Kind? = language == "mermaid" ? .mermaid : language == "math" ? .displayMath : nil
+            // An unclosed block's range stops before the line breaks after it, where the caret is once
+            // Return is pressed after its opening fence
+            var editingRange = node.range
+            while !closed, NSMaxRange(editingRange) < text.length,
+                  [0x0A, 0x0D].contains(text.character(at: NSMaxRange(editingRange))) { editingRange.length += 1 }
             let editingRichBlock = richKind != nil
-                && editingSelection.map { Self.selection($0, isInsideRichBlock: node.range, closed: closed) } == true
+                && editingSelection.map { Self.selection($0, isInsideRichBlock: editingRange, closed: closed) } == true
             if language == "mermaid", !editingRichBlock {
                 setParagraphStyle(context, lineSpacing: 0, paragraphSpacing: 8, paragraphSpacingBefore: 8, over: node.range)
                 attachments.append(EditorAttachmentRequest(range: node.range, kind: .mermaid(source: node.literal, rawMarkdown: source(node.range))))
@@ -892,7 +897,7 @@ final class MarkdownEditorStyler {
             }
             if language != "math" { highlightCode(in: node, language: language) }
             if editingRichBlock, let richKind {
-                revealedRichBlock = (node.range, closed)
+                revealedRichBlock = (editingRange, closed)
                 addRichPreview(node, kind: richKind)
             }
             codeRanges.append(node.range)
