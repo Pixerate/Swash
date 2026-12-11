@@ -834,3 +834,7 @@
 ## 199. The Mac Share Sheet Keeps the View From `loadView`
 - **Issue**: The share extension read the shared content asynchronously and then replaced `self.view` with a new hosting view. The Share menu had already embedded the first (empty) view, so the sheet's body stayed empty. Text selected in another app can also arrive only as the item's `attributedContentText`, with no attachment.
 - **Solution**: `ShareViewController` builds its hosting view once, around an `@Observable` `ShareSheetModel` that is filled in place. `ShareContentExtractor.extract` falls back to `attributedContentText`.
+
+## 200. A Hard Break's Trailing Spaces Must Not Be Hidden
+- **Issue**: Two or more spaces before a newline are a CommonMark hard break. The Formatted view hid its markers, so spaces typed at the end of a line (with a line after it) vanished until a character followed them.
+- **Solution**: `MarkdownEditorStyler` hides only a backslash break's backslash; trailing spaces stay (they draw nothing at a line's end). A styler test must wait for styling to settle before reading fonts: unstyled text is 12 pt, which looks visible.
