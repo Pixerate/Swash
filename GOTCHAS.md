@@ -838,3 +838,7 @@
 ## 200. A Hard Break's Trailing Spaces Must Not Be Hidden
 - **Issue**: Two or more spaces before a newline are a CommonMark hard break. The Formatted view hid its markers, so spaces typed at the end of a line (with a line after it) vanished until a character followed them.
 - **Solution**: `MarkdownEditorStyler` hides only a backslash break's backslash; trailing spaces stay (they draw nothing at a line's end). A styler test must wait for styling to settle before reading fonts: unstyled text is 12 pt, which looks visible.
+
+## 201. App Store Previews: Full-Range Frames and a Poster That Apple Resets
+- **Issue**: The first Mac preview was full range (`yuvj420p`): `render.swift` sends JPEG frames to ffmpeg, and Motion JPEG is full range, which `-pix_fmt yuv420p` keeps. Separately, a `previewFrameTimeCode` sent when the preview is created is replaced by Apple's own (about 5 s in) once processing finishes.
+- **Solution**: `finalize.mjs` encodes with media-core 2.1's `transcodeToSpec`, which converts to limited range (`scale=…:out_range=tv`) and fails the check on `yuvj420p`. Set the poster with a `PATCH /v1/appPreviews/{id}` after `assetDeliveryState` is `COMPLETE`, then read it back (it applies after about 20 s), for each localization.

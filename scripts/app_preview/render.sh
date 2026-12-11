@@ -6,7 +6,8 @@
 # (finalize.mjs).
 #
 # Usage: scripts/app_preview/render.sh <name> [--stills 1.5,4,9]
-# Output: build/app-preview/<name>-preview.mp4 (1920×1080, H.264, 30 fps, silent stereo AAC), or
+# Output: build/app-preview/<name>-preview.mp4 (1920×1080, H.264, 30 fps, silent stereo AAC) and
+# <name>-preview-poster.png (the poster frame), or
 # with --stills, JPEGs of those moments in build/app-preview/<name>/stills.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -21,10 +22,13 @@ for SRC in $SOURCES; do
 done
 mkdir -p "$OUT"
 
-# Flair 0.157 (the brand effects and camera moves) and media-core, kept out of the site's packages.
-if [ ! -d "$WORK/node_modules/@pixerate/flair" ] || [ ! -d "$WORK/node_modules/@pixerate/media-core" ]; then
+# Flair 0.157 (the brand effects and camera moves) and media-core 2.1 (encoding to Apple's spec),
+# kept out of the site's packages. An older media-core is replaced.
+MEDIA_CORE="github:Pixerate/media-core#v2.1.0"
+if [ ! -d "$WORK/node_modules/@pixerate/flair" ] || [ ! -d "$WORK/node_modules/@pixerate/media-core" ] \
+    || ! grep -q "$MEDIA_CORE" "$WORK/package.json" 2>/dev/null; then
     [ -f "$WORK/package.json" ] || echo '{ "name": "swash-app-preview", "private": true, "type": "module" }' > "$WORK/package.json"
-    (cd "$WORK" && npm install --no-audit --no-fund @pixerate/flair@^0.157.3 "@pixerate/media-core@github:Pixerate/media-core#v2.0.1")
+    (cd "$WORK" && npm install --no-audit --no-fund @pixerate/flair@^0.157.3 "@pixerate/media-core@$MEDIA_CORE")
 fi
 
 # Each recording as numbered 30 fps frames, which the page draws one at a time.
@@ -56,4 +60,6 @@ fi
 "$RENDER" "$PAGE" "$OUT/rendered.mp4"
 # Run from build/app-preview, where media-core is installed (Node resolves packages from the script).
 cp "$ROOT/scripts/app_preview/finalize.mjs" "$WORK/finalize.mjs"
-node "$WORK/finalize.mjs" "$OUT/rendered.mp4" "$WORK/$NAME-preview.mp4"
+# The poster frame: the preview's "poster" in seconds (the first frame when left out).
+POSTER=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("poster", 0))' "$ROOT/scripts/app_preview/previews/$NAME.json")
+node "$WORK/finalize.mjs" "$OUT/rendered.mp4" "$WORK/$NAME-preview.mp4" "$POSTER"

@@ -14,8 +14,11 @@ three previews came out too alike, so the listing uses the single one.
 - Footage is captured from the app itself. Captions, titles and transitions go around it; nothing
   shows a feature the app doesn't have, and there are no prices or dated references.
 - Features that need a subscription say so: the end card says "Some features need a subscription."
-- The poster frame is chosen in App Store Connect (default 5 seconds in). Changing it on an approved
-  preview needs a new app version.
+- The poster frame is chosen in App Store Connect (default 5 seconds in, which here is mid-chapter).
+  Set it to the preview's `poster` (the first frame, the title card): `PATCH /v1/appPreviews/{id}`
+  with `previewFrameTimeCode` once `assetDeliveryState` is `COMPLETE`, for each localization (a
+  timecode sent with the upload is replaced), then read it back. Changing it on an approved preview
+  needs a new app version.
 
 Check Apple's current [app preview specifications](https://developer.apple.com/help/app-store-connect/reference/app-preview-specifications)
 before uploading.
@@ -64,8 +67,11 @@ Accessibility permission. Don't touch the keyboard or mouse until it says it's d
 
 `render.sh` installs Flair 0.157 and media-core into `build/app-preview`, splits the footage into
 frames, and renders `compose.html` in an offscreen WKWebView (`render.swift`), one frame at a time
-into ffmpeg. Then `finalize.mjs` re-encodes the result with media-core and checks it against the
-rules above. `render.sh <name> --stills 2,8,20` writes single frames to look at instead.
+into ffmpeg. Then `finalize.mjs` encodes the result to the Mac App Store spec with media-core 2.1
+(`transcodeToSpec`: limited-range yuv420p, H.264 High, a silent stereo AAC track), checks it
+against the rules above, and writes the poster frame (the preview's `poster`, in seconds) as
+`<name>-preview-poster.png` with the timecode to set in App Store Connect.
+`render.sh <name> --stills 2,8,20` writes single frames to look at instead.
 
 To change the preview, edit `previews/swash.json`. A footage shot's `source` names the recording it
 plays, and its marks and `frames` come from that recording's JSON. Marks such as `"p1-typed+0.4"` are seconds into the recording,
