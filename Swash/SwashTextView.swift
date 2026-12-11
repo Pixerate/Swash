@@ -1637,8 +1637,13 @@ final class MarkdownRotorDelegate: NSObject, NSAccessibilityCustomRotorItemSearc
     }
 }
 
-final class ImageTextAttachment: NSTextAttachment, RawMarkdownAttachment {
+final class ImageTextAttachment: NSTextAttachment, RawMarkdownAttachment, FadingAttachment {
     static let fileTypeIdentifier = "com.pixerate.swash.image"
+    var fadeStart: CFTimeInterval? {
+        didSet { if fadeStart == nil { fadedImages = [:] } }
+    }
+    /// The image at each step of its fade (RichPreviewFade).
+    private var fadedImages: [Int: NSImage] = [:]
     let alt: String
     let urlString: String
     let rawMarkdown: String
@@ -1655,6 +1660,13 @@ final class ImageTextAttachment: NSTextAttachment, RawMarkdownAttachment {
     
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func image(forBounds imageBounds: CGRect, textContainer: NSTextContainer?, characterIndex charIndex: Int) -> NSImage? {
+        let image = super.image(forBounds: imageBounds, textContainer: textContainer, characterIndex: charIndex)
+        let alpha = RichPreviewFade.alpha(since: fadeStart)
+        guard alpha < 1, let image else { return image }
+        return RichPreviewFade.faded(image, alpha: alpha, cache: &fadedImages)
     }
 }
 
@@ -3359,6 +3371,8 @@ struct SwashTextView: NSViewRepresentable {
             let ready = pendingRichPreviews.filter { RichContentRenderer.cachedOutcome($0.request) != nil }
             guard !ready.isEmpty else { return }
             pendingRichPreviews.removeAll { pending in ready.contains { $0.request == pending.request } }
+            // A diagram that only had its badge so far fades in (RichPreviewFade)
+            let firstDiagrams = ready.filter { $0.request.kind == .mermaid && richPreviewMemory[$0.location] == nil }.map(\.location)
             if var blocks = lastBlocks {
                 for item in ready {
                     if let index = blocks.firstIndex(where: { NSLocationInRange(item.location, $0.range) }) {
@@ -3370,6 +3384,9 @@ struct SwashTextView: NSViewRepresentable {
                 forceFullRestyle = true
             }
             highlightMarkdown(in: textView)
+            for location in firstDiagrams where richPreviewMemory[location] != nil {
+                RichPreviewFade.fadeIn(attachmentAt: storageRange(forRaw: NSRange(location: location, length: 0), in: textView).location, in: textView)
+            }
         }
         
         /// Rendered previews are drawn for one appearance; switching re-renders them.
