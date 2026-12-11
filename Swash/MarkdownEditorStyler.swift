@@ -110,6 +110,34 @@ struct RichPreviewInfo {
     
     /// Paragraph spacing reserved below the block's last line.
     var reservedHeight: CGFloat { size.height + Self.spacing * 2 + (error == nil ? 0 : Self.errorHeight) }
+
+    /// The line fragment rect for a line, grown to hold the rendering reserved below it when the line ends the
+    /// document. TextKit 1 drops a paragraph's `paragraphSpacing` after the document's last line when no line break
+    /// follows it, so an unclosed block being typed at the very end had its rendering cut off. Both layout
+    /// managers pass every fragment through this from `setLineFragmentRect(_:forGlyphRange:usedRect:)`, which
+    /// keeps the rendering inside a fragment for drawing, and grow `usedRect(for:)` to match with
+    /// `usedRect(_:in:)`, which is what sizes the text view (the used rect alone ignores the fragment).
+    static func lineFragmentRect(_ rect: CGRect, usedRect: CGRect, characters: NSRange, in storage: NSAttributedString) -> CGRect {
+        guard characters.length > 0, NSMaxRange(characters) == storage.length,
+              let info = storage.attribute(.richPreview, at: NSMaxRange(characters) - 1, effectiveRange: nil) as? RichPreviewInfo
+        else { return rect }
+        var grown = rect
+        grown.size.height = max(rect.height, usedRect.maxY - rect.minY + info.reservedHeight)
+        return grown
+    }
+
+    /// A layout manager's used rect, extended over the last line's fragment when that holds a rendering
+    /// (see `lineFragmentRect(_:usedRect:characters:in:)`). Unchanged until the whole document is laid out.
+    static func usedRect(_ rect: CGRect, in layoutManager: NSLayoutManager) -> CGRect {
+        guard let storage = layoutManager.textStorage, storage.length > 0,
+              storage.attribute(.richPreview, at: storage.length - 1, effectiveRange: nil) != nil,
+              layoutManager.firstUnlaidCharacterIndex() >= storage.length, layoutManager.numberOfGlyphs > 0
+        else { return rect }
+        let last = layoutManager.lineFragmentRect(forGlyphAt: layoutManager.numberOfGlyphs - 1, effectiveRange: nil, withoutAdditionalLayout: true)
+        var grown = rect
+        grown.size.height = max(rect.height, last.maxY - rect.minY)
+        return grown
+    }
 }
 
 struct AlertIconInfo {

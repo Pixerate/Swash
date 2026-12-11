@@ -296,6 +296,24 @@ final class StyledTextViewTests: XCTestCase {
         e.pump(0.2)
         XCTAssertEqual(e.text, "Intro\n\n```mermaid\ngraph LR")
         XCTAssertTrue(e.storage.string.contains("graph LR"))
+
+        // Its rendering, below the document's last line, has room: TextKit drops paragraph spacing there
+        e.type("\nA --> B")
+        var info: RichPreviewInfo?
+        for _ in 0..<100 where info?.size.height ?? 0 == 0 {
+            e.pump(0.1)
+            info = e.storage.attribute(.richPreview, at: e.storage.length - 1, effectiveRange: nil) as? RichPreviewInfo
+        }
+        let preview = try XCTUnwrap(info, "the open block at the end of the document shows its rendering")
+        XCTAssertGreaterThan(preview.size.height, 0)
+        let layoutManager = e.textView.layoutManager
+        layoutManager.ensureLayout(for: e.textView.textContainer)
+        let lastLine = layoutManager.lineFragmentUsedRect(forGlyphAt: layoutManager.numberOfGlyphs - 1, effectiveRange: nil)
+        XCTAssertGreaterThanOrEqual(layoutManager.usedRect(for: e.textView.textContainer).maxY, lastLine.maxY + preview.reservedHeight - 0.5,
+                                    "the space for the rendering is laid out below the last line; fragment \(layoutManager.lineFragmentRect(forGlyphAt: layoutManager.numberOfGlyphs - 1, effectiveRange: nil)) used \(lastLine) content \(e.textView.contentSize)")
+        e.textView.layoutIfNeeded()
+        XCTAssertGreaterThanOrEqual(e.textView.contentSize.height, e.textView.textContainerInset.top + lastLine.maxY + preview.reservedHeight - 0.5,
+                                    "the editor scrolls far enough to show the rendering")
     }
 
     // MARK: - Structural editing through the text view

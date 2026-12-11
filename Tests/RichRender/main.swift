@@ -322,6 +322,18 @@ func run() async {
     tv.insertText("\n\n```mermaid\ngraph TD\n  X --> Y", replacementRange: tv.selectedRange())
     _ = await wait(timeout: 2) { box.text.hasSuffix("X --> Y") }
     check("an unclosed diagram being typed shows its source", tv.string.hasSuffix("X --> Y") && diagrams(in: tv).count == 1, tv.string.debugDescription)
+    // …with room laid out for its rendering below the document's last line, where TextKit drops paragraph spacing
+    _ = await wait { previews(in: tv).contains { $0.1.size.height > 0 && $0.1.alpha == 1 } }
+    if let lm = tv.layoutManager, let container = tv.textContainer,
+       let endPreview = previews(in: tv).last?.1, endPreview.size.height > 0 {
+        lm.ensureLayout(for: container)
+        let lastLine = lm.lineFragmentUsedRect(forGlyphAt: lm.numberOfGlyphs - 1, effectiveRange: nil)
+        let bottom = lm.usedRect(for: container).maxY
+        check("…with room for its rendering below the last line", bottom >= lastLine.maxY + endPreview.reservedHeight - 0.5,
+              "\(bottom) vs \(lastLine.maxY) + \(endPreview.reservedHeight)")
+    } else {
+        check("…with room for its rendering below the last line", false, "no rendering below the unclosed diagram")
+    }
     tv.insertText("\n```", replacementRange: tv.selectedRange())
     let typedDiagramCollapses = await wait { !tv.string.contains("X --> Y") && diagrams(in: tv).count == 2 }
     check("closing it collapses it", typedDiagramCollapses, tv.string.debugDescription)

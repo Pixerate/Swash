@@ -518,6 +518,19 @@ final class SwashEditorController {
 }
 
 final class SwashLayoutManager: NSLayoutManager {
+    override func setLineFragmentRect(_ fragmentRect: NSRect, forGlyphRange glyphRange: NSRange, usedRect: NSRect) {
+        var rect = fragmentRect
+        if let storage = textStorage {
+            let characters = characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+            rect = RichPreviewInfo.lineFragmentRect(fragmentRect, usedRect: usedRect, characters: characters, in: storage)
+        }
+        super.setLineFragmentRect(rect, forGlyphRange: glyphRange, usedRect: usedRect)
+    }
+
+    override func usedRect(for container: NSTextContainer) -> NSRect {
+        RichPreviewInfo.usedRect(super.usedRect(for: container), in: self)
+    }
+
     /// Paints IndentedTextBlock fills from each block's left margin edge, once per block.
     private func fillIndentedTextBlocks(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
         guard let textStorage = textStorage else { return }
