@@ -244,6 +244,33 @@ func run() async {
     check("…and keeps its Markdown", box.text.contains("\\frac{\n$$\n\nText after"), box.text.debugDescription)
     snapshot(host, to: out.appendingPathComponent("editor-error.png"))
 
+    // The formula the caret is in shows its source (with the rendering below) until the caret leaves
+    let formulasBefore = formulas(in: tv).count
+    tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
+    tv.insertText("\n$$\n\n$$", replacementRange: tv.selectedRange())
+    _ = await wait(timeout: 2) { box.text.hasSuffix("End\n\n$$\n\n$$") }
+    let inside = (tv.string as NSString).length - 3
+    tv.setSelectedRange(NSRange(location: inside, length: 0))
+    for character in ["y", "^", "2"] { tv.insertText(character, replacementRange: tv.selectedRange()) }
+    let typedInside = await wait(timeout: 3) { box.text.hasSuffix("$$\ny^2\n$$") }
+    check("typing in a new formula stays in it", typedInside, box.text.debugDescription)
+    check("…its source shows while the caret is in it", tv.string.contains("y^2") && formulas(in: tv).count == formulasBefore, tv.string.debugDescription)
+    let livePreview = await wait { previews(in: tv).contains { $0.1.size.width > 0 && $0.1.alpha == 1 } }
+    check("…with its rendering below", livePreview, "\(previews(in: tv).map { $0.1.size })")
+    snapshot(host, to: out.appendingPathComponent("editor-revealed.png"))
+    tv.setSelectedRange(NSRange(location: 0, length: 0))
+    let collapsed = await wait { !tv.string.contains("y^2") && formulas(in: tv).count == formulasBefore + 1 && previews(in: tv).isEmpty }
+    check("leaving the formula collapses it into its rendering", collapsed, tv.string.debugDescription)
+    check("…and keeps its Markdown", box.text.hasSuffix("End\n\n$$\ny^2\n$$"), box.text.debugDescription)
+    // An unclosed block being typed at the end of the document stays open too
+    tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
+    for character in ["\n", "\n", "$", "$", "\n", "z"] { tv.insertText(character, replacementRange: tv.selectedRange()) }
+    _ = await wait(timeout: 2) { box.text.hasSuffix("$$\nz") }
+    check("an unclosed formula being typed shows its source", tv.string.hasSuffix("$$\nz"), tv.string.debugDescription)
+    for character in ["\n", "$", "$"] { tv.insertText(character, replacementRange: tv.selectedRange()) }
+    let closedCollapses = await wait { !tv.string.contains("$$\nz") }
+    check("closing it collapses it", closedCollapses, tv.string.debugDescription)
+
     // MARK: Preview
     let preview = NSHostingView(rootView: MarkdownPreviewView(text: "Inline $e^{i\\pi} + 1 = 0$ math.\n\n## Heading with $x^2$\n\n" + source, flavor: .github).frame(width: 600, height: 700))
     preview.frame = NSRect(x: 0, y: 0, width: 600, height: 700)

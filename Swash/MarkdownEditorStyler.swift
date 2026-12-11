@@ -254,6 +254,20 @@ final class MarkdownEditorStyler {
     private(set) var pendingRichPreviews: [(location: Int, request: RichContentRenderer.Request)] = []
     /// Identifies the editor, so a block's newer render request replaces its older queued one.
     var richPreviewOwner: ObjectIdentifier? = nil
+    /// The selection (raw offsets) while the text can be edited. A display-maths block holding it shows
+    /// its source, with the rendering below, instead of collapsing into the rendering.
+    var editingSelection: NSRange? = nil
+    /// The display-maths block (raw range, and whether its closing fence is there) left showing its
+    /// source because it holds the selection.
+    private(set) var revealedMath: (range: NSRange, closed: Bool)? = nil
+
+    /// Whether `selection` is inside a display-maths block at `range`: strictly between its ends, since
+    /// a caret at either end sits beside the collapsed formula. An unclosed block runs to the end of the
+    /// document, where the caret is while it is being typed, so its end counts.
+    static func selection(_ selection: NSRange, isInsideMath range: NSRange, closed: Bool) -> Bool {
+        let end = NSMaxRange(range)
+        return selection.location > range.location && (NSMaxRange(selection) < end || (!closed && NSMaxRange(selection) == end))
+    }
 
     typealias RichPreviewSlot = RichContentRenderer.RichPreviewSlot
 
@@ -381,6 +395,55 @@ final class MarkdownEditorStyler {
     // MARK: - Attribute helpers
 
     private var fullRange: NSRange { NSRange(location: 0, length: storage.length) }
+    
+    /// Reserves space below a display-maths block's last line for its rendering, which the layout
+    /// manager draws there (while its source is shown for editing); requests the render when it is not
+    /// cached yet.
+    private func addRichPreview(_ node: MarkdownNode, kind: RichContentRenderer.Kind) {
+        guard RichContentRenderer.isAvailable, !node.literal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        // The block's content: between the opening and closing fences
+        guard let opening = node.markers.first else { return }
+        let contentStart = min(NSMaxRange(opening) + 1, NSMaxRange(node.range))
+        let contentEnd = node.markers.count > 1 ? node.markers[node.markers.count - 1].location : NSMaxRange(node.range)
+        var last = contentEnd - 1
+        while last >= contentStart, last < text.length, text.character(at: last) == 0x0A || text.character(at: last) == 0x0D { last -= 1 }
+        guard last >= contentStart, last < text.length else { return }
+        
+        let fontSize: CGFloat = typography.scaled(kind == .mermaid ? 13 : 16)
+        let request = RichContentRenderer.Request(kind: kind, source: node.literal, dark: richPreviewDark, fontSize: fontSize)
+        let location = node.range.location
+        var image: RichContentRenderer.Rendered? = nil
+        var alpha: CGFloat = 1
+        var error: String? = nil
+        switch RichContentRenderer.cachedOrRequest(request, owner: richPreviewOwner.map { RichPreviewSlot(owner: $0, location: location) }) {
+        case .rendered(let rendered)?:
+            image = rendered
+            richPreviewMemory[location] = rendered
+        case .failed(let message)?:
+            image = richPreviewMemory[location]
+            alpha = 0.35
+            error = message.components(separatedBy: .newlines).first ?? message
+        case nil:
+            image = richPreviewMemory[location]
+            alpha = 0.6
+            pendingRichPreviews.append((location, request))
+        }
+        guard image != nil || error != nil else { return }
+        
+        var size = image?.image.size ?? .zero
+        if size.width > richPreviewMaxWidth, size.width > 0 {
+            size = CGSize(width: richPreviewMaxWidth, height: (size.height * richPreviewMaxWidth / size.width).rounded())
+        }
+        let info = RichPreviewInfo(image: image?.image ?? PlatformImage(), size: image == nil ? .zero : size, alpha: alpha, error: error)
+        let anchor = valid(NSRange(location: last, length: 1))
+        guard anchor.length > 0 else { return }
+        storage.addAttribute(.richPreview, value: info, range: anchor)
+        let line = valid(text.paragraphRange(for: NSRange(location: last, length: 0)))
+        if let style = (storage.attribute(.paragraphStyle, at: anchor.location, effectiveRange: nil) as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle {
+            style.paragraphSpacing += info.reservedHeight
+            storage.addAttribute(.paragraphStyle, value: style, range: line)
+        }
+    }
     
     /// Maps a raw range to the storage, clipped to the storage bounds.
     private func valid(_ range: NSRange) -> NSRange {
@@ -767,9 +830,12 @@ final class MarkdownEditorStyler {
                 codeRanges.append(node.range)
                 return
             }
-            // Display maths shows only its rendering, like Mermaid. Without the renderer (Quick Look) or
-            // with nothing to render yet, it stays a code box so the source can still be read and typed.
-            if language == "math", RichContentRenderer.isAvailable,
+            // Display maths shows only its rendering, like Mermaid. It stays a code box, so its source can
+            // be read and typed, while the caret is in it (with the rendering drawn below), without the
+            // renderer (Quick Look), or with nothing to render yet.
+            let closed = !fenced || node.markers.count > 1
+            let editingMath = language == "math" && editingSelection.map { Self.selection($0, isInsideMath: node.range, closed: closed) } == true
+            if language == "math", RichContentRenderer.isAvailable, !editingMath,
                !node.literal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 setParagraphStyle(context, lineSpacing: 0, paragraphSpacing: 8, paragraphSpacingBefore: 8, over: node.range)
                 attachments.append(EditorAttachmentRequest(range: node.range, kind: .math(source: node.literal, rawMarkdown: source(node.range),
@@ -812,6 +878,10 @@ final class MarkdownEditorStyler {
                 hideContinuationIndent(in: node.range, maxColumns: 4, includeFirstLine: true)
             }
             if language != "math" { highlightCode(in: node, language: language) }
+            if editingMath {
+                revealedMath = (node.range, closed)
+                addRichPreview(node, kind: .displayMath)
+            }
             codeRanges.append(node.range)
 
         case .htmlBlock:

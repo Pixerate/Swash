@@ -509,7 +509,34 @@ struct StyledTextView: UIViewRepresentable {
                     writingPartner.selectionDidChange(in: host)
                 }
                 scheduleInsertAffordanceTimer(in: styled)
+                if revealedMath != nil {
+                    // After the edit that moved it has been styled
+                    DispatchQueue.main.async { [weak self, weak styled] in
+                        guard let self, let styled else { return }
+                        self.collapseLeftMath(in: styled)
+                    }
+                }
             }
+        }
+
+        /// The display-maths block showing its source because the caret was in it (see
+        /// `MarkdownEditorStyler.editingSelection`).
+        private var revealedMath: (range: NSRange, closed: Bool)?
+
+        /// Restyles the display-maths block showing its source once the selection has left it, so it
+        /// collapses into its rendering again.
+        private func collapseLeftMath(in textView: StyledUITextView) {
+            guard let revealed = revealedMath, !isHighlighting, lastStyledText != nil else { return }
+            let selection = rawRange(forStorage: textView.selectedRange, in: textView)
+            guard !MarkdownEditorStyler.selection(selection, isInsideMath: revealed.range, closed: revealed.closed) else { return }
+            if var blocks = lastBlocks, let index = blocks.firstIndex(where: { NSLocationInRange(revealed.range.location, $0.range) }) {
+                blocks[index].source = "\u{0}" + blocks[index].source
+                lastBlocks = blocks
+            } else {
+                forceFullRestyle = true
+            }
+            revealedMath = nil
+            highlight(in: textView)
         }
 
         func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
@@ -731,8 +758,10 @@ struct StyledTextView: UIViewRepresentable {
             cachedParsedDocument = (rawText, parent.flavor, document)
             let styler = MarkdownEditorStyler(storage: storage, document: document)
             styler.typography = parent.typography
+            styler.editingSelection = textView.isEditable ? savedRawSelection : nil
             configureRichPreviews(styler, for: textView)
             styler.style()
+            revealedMath = styler.revealedMath
             collectRichPreviews(from: styler, fullPass: true)
             collapseAttachments(styler.attachments, shift: 0, in: textView)
             storage.endEditing()
@@ -802,8 +831,14 @@ struct StyledTextView: UIViewRepresentable {
 
             let styler = MarkdownEditorStyler(storage: storage, document: document, storageShift: shift)
             styler.typography = parent.typography
+            styler.editingSelection = textView.isEditable ? savedRawSelection : nil
             configureRichPreviews(styler, for: textView)
             styler.style(blocks: Array(blocks[firstStyled..<(blocks.count - suffix)]))
+            if let revealed = styler.revealedMath {
+                revealedMath = revealed
+            } else if let old = revealedMath, old.range.location >= start, old.range.location < end {
+                revealedMath = nil
+            }
             collectRichPreviews(from: styler, fullPass: false)
             collapseAttachments(styler.attachments, shift: shift, in: textView)
             storage.endEditing()

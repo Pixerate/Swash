@@ -2401,6 +2401,11 @@ struct SwashTextView: NSViewRepresentable {
                 if !isUpdatingFromSwiftUI { releaseCaretCentringHold() }
                 applyFocus(in: textView)
                 centerCaret(in: textView)
+                if revealedMath != nil {
+                    // After the edit that moved it has been styled, and after a click's tracking loop
+                    NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(collapseLeftMath(_:)), object: textView)
+                    perform(#selector(collapseLeftMath(_:)), with: textView, afterDelay: 0)
+                }
             }
             logDebug("[SwashTextView] textViewDidChangeSelection - range: \(textView.selectedRange())")
             
@@ -2942,8 +2947,10 @@ struct SwashTextView: NSViewRepresentable {
             let document = formatting(for: text).document
             let styler = MarkdownEditorStyler(storage: textStorage, document: document)
             styler.typography = parent.typography
+            styler.editingSelection = textView.isEditable ? savedRawSelection : nil
             configureRichPreviews(styler, for: textView)
             styler.style()
+            revealedMath = styler.revealedMath
             collectRichPreviews(from: styler, fullPass: true)
             let pendingAttachments = Coordinator.pending(styler.attachments)
             let exclusions = MarkdownEditorStyler.spellcheckExclusions(in: document)
@@ -3260,9 +3267,15 @@ struct SwashTextView: NSViewRepresentable {
             
             let styler = MarkdownEditorStyler(storage: storage, document: document, storageShift: shift)
             styler.typography = parent.typography
+            styler.editingSelection = textView.isEditable ? savedRawSelection : nil
             configureRichPreviews(styler, for: textView)
             let changedBlocks = Array(blocks[firstStyled..<(blocks.count - suffix)])
             styler.style(blocks: changedBlocks)
+            if let revealed = styler.revealedMath {
+                revealedMath = revealed
+            } else if let old = revealedMath, old.range.location >= start, old.range.location < end {
+                revealedMath = nil
+            }
             collectRichPreviews(from: styler, fullPass: false)
             collapseAttachments(Coordinator.pending(styler.attachments).map { $0.shifted(by: shift) }, in: textView)
             storage.endEditing()
@@ -3390,6 +3403,26 @@ struct SwashTextView: NSViewRepresentable {
             highlightMarkdown(in: textView)
         }
         
+        /// The display-maths block showing its source because the caret was in it (see
+        /// `MarkdownEditorStyler.editingSelection`).
+        private var revealedMath: (range: NSRange, closed: Bool)?
+
+        /// Restyles the display-maths block showing its source once the selection has left it, so it
+        /// collapses into its rendering again.
+        @objc private func collapseLeftMath(_ textView: NSTextView) {
+            guard let revealed = revealedMath, !isHighlighting, lastIsStyled == true else { return }
+            let selection = rawRange(forStorage: textView.selectedRange(), in: textView)
+            guard !MarkdownEditorStyler.selection(selection, isInsideMath: revealed.range, closed: revealed.closed) else { return }
+            if var blocks = lastBlocks, let index = blocks.firstIndex(where: { NSLocationInRange(revealed.range.location, $0.range) }) {
+                blocks[index].source = "\u{0}" + blocks[index].source
+                lastBlocks = blocks
+            } else {
+                forceFullRestyle = true
+            }
+            revealedMath = nil
+            highlightMarkdown(in: textView)
+        }
+
         /// Rendered previews are drawn for one appearance; switching re-renders them.
         func effectiveAppearanceChanged(in textView: NSTextView) {
             guard lastIsStyled == true, RichContentRenderer.isAvailable, !richPreviewMemory.isEmpty || !pendingRichPreviews.isEmpty else { return }

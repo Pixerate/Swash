@@ -227,11 +227,25 @@ final class StyledTextViewTests: XCTestCase {
         XCTAssertEqual(e.text, markdown + "!", "typing after the formulas lands at the right raw offset")
     }
 
-    /// An empty display-maths block (what Insert › Math adds) stays a code box, so the formula can be typed.
-    func testEmptyDisplayMathStaysEditable() throws {
-        let e = try editor("$$\n\n$$")
+    /// A display-maths block shows its source while the caret is in it, so a formula can be typed into
+    /// what Insert › Math adds, and collapses into its rendering once the caret leaves.
+    func testDisplayMathShowsItsSourceWhileTheCaretIsInIt() throws {
+        let e = try editor("Intro\n\n$$\n\n$$\n\nAfter")
+        XCTAssertTrue(e.attachments().isEmpty, "an empty block stays a code box")
+        _ = e.textView.becomeFirstResponder()
+        e.select(raw: NSRange(location: "Intro\n\n$$\n".utf16.count, length: 0))
+        e.type("x^2")
+        XCTAssertEqual(e.text, "Intro\n\n$$\nx^2\n$$\n\nAfter")
+        XCTAssertTrue(e.storage.string.contains("x^2"), "the source shows while the caret is in the block")
         XCTAssertTrue(e.attachments().isEmpty)
-        XCTAssertEqual(e.text, "$$\n\n$$")
+        e.caret(after: "After")
+        e.pump(0.3)
+        let formulas = e.attachments().compactMap { $0.attachment as? ImageTextAttachment }.filter { $0.alt == "Math" }
+        XCTAssertEqual(formulas.map(\.rawMarkdown), ["$$\nx^2\n$$"], "leaving the block collapses it")
+        XCTAssertFalse(e.storage.string.contains("x^2"))
+        XCTAssertEqual(e.text, "Intro\n\n$$\nx^2\n$$\n\nAfter")
+        e.type("!")
+        XCTAssertEqual(e.text, "Intro\n\n$$\nx^2\n$$\n\nAfter!")
     }
 
     // MARK: - Structural editing through the text view
