@@ -22,6 +22,7 @@
 </style>
 <script src="katex.min.js"></script>
 <script src="katex-mhchem.min.js"></script>
+<script src="swash-mermaid.js"></script>
 </head>
 <body>
 <div id="stage"></div>
@@ -110,25 +111,11 @@
     try {
       if (kind === "mermaid") {
         const mermaid = await loadMermaid();
-        mermaid.initialize({
-          startOnLoad: false,
-          securityLevel: "strict",
-          theme: dark ? "dark" : "default",
-          fontFamily: "-apple-system, Helvetica Neue, sans-serif",
-          flowchart: { useMaxWidth: false },
-          sequence: { useMaxWidth: false },
-          gantt: { useMaxWidth: false },
-          class: { useMaxWidth: false },
-          state: { useMaxWidth: false },
-          er: { useMaxWidth: false },
-          pie: { useMaxWidth: false },
-          journey: { useMaxWidth: false },
-          mindmap: { useMaxWidth: false },
-          gitGraph: { useMaxWidth: false },
-        });
+        mermaid.initialize(swashMermaidConfig(dark, fontSize));
         diagramCount += 1;
         const { svg } = await mermaid.render("swash-diagram-" + diagramCount, source);
         stage.innerHTML = svg;
+        swashMermaidFinish(stage.querySelector("svg"));
         // Mermaid leaves its measuring element behind when rendering fails part-way
         document.querySelectorAll("body > [id^='dswash-diagram']").forEach(e => e.remove());
       } else {

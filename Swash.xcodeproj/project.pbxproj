@@ -159,6 +159,7 @@
 				Rendering/katex.min.css,
 				Rendering/katex.min.js,
 				Rendering/mermaid.min.js,
+				"Rendering/swash-mermaid.js",
 				"Rendering/swash-render.html",
 				PixieDocument.swift,
 				PixerateAccess.swift,
