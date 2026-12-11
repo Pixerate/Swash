@@ -847,23 +847,9 @@ struct StyledTextView: UIViewRepresentable {
                     }
                     attachment = ImageTextAttachment(image: image, alt: alt, urlString: urlString, rawMarkdown: rawMarkdown)
                 case .mermaid(let source, let rawMarkdown):
-                    // Rendered by RichContentRenderer; the last good render (or a placeholder) stands in until it lands
-                    let location = request.range.location
-                    let render = RichContentRenderer.Request(kind: .mermaid, source: source, dark: textView.traitCollection.userInterfaceStyle == .dark, fontSize: 13)
-                    var image: UIImage
-                    switch RichContentRenderer.cachedOrRequest(render, owner: RichContentRenderer.RichPreviewSlot(owner: ObjectIdentifier(self), location: location)) {
-                    case .rendered(let rendered):
-                        image = rendered.image
-                        richPreviewMemory[location] = rendered
-                    case .failed:
-                        image = richPreviewMemory[location]?.image ?? MarkdownParser.placeholderImage(alt: "Mermaid Diagram")
-                    case nil:
-                        image = richPreviewMemory[location]?.image ?? MarkdownParser.placeholderImage(alt: "Mermaid Diagram")
-                        if RichContentRenderer.isAvailable { pendingRichPreviews.append((location, render)) }
-                    }
-                    let available = max(120, textView.bounds.width - textView.textContainerInset.left - textView.textContainerInset.right - 24)
-                    image = MarkdownParser.scaleImageForEditor(image, maxWidth: min(550, available))
-                    attachment = ImageTextAttachment(image: image, alt: "Mermaid Diagram", urlString: "", rawMarkdown: rawMarkdown)
+                    attachment = renderedAttachment(.mermaid, source: source, fontSize: 13, rawMarkdown: rawMarkdown, location: request.range.location, in: textView)
+                case .math(let source, let rawMarkdown, let fontSize):
+                    attachment = renderedAttachment(.displayMath, source: source, fontSize: fontSize, rawMarkdown: rawMarkdown, location: request.range.location, in: textView)
                 case .genui(let block, let rawMarkdown):
                     let image = MarkdownParser.placeholderImage(alt: "GenUI: \(block.kind.rawValue)")
                     attachment = ImageTextAttachment(image: image, alt: "GenUI: \(block.kind.rawValue)", urlString: "", rawMarkdown: rawMarkdown)
@@ -872,6 +858,30 @@ struct StyledTextView: UIViewRepresentable {
                 replacement.addAttributes(baseAttributes, range: NSRange(location: 0, length: replacement.length))
                 storage.replaceCharacters(in: range, with: replacement)
             }
+        }
+
+        /// A Mermaid or display-maths block's rendering, by RichContentRenderer. The last good render (or a
+        /// placeholder) stands in until it lands; a failed formula shows its error.
+        private func renderedAttachment(_ kind: RichContentRenderer.Kind, source: String, fontSize: CGFloat, rawMarkdown: String,
+                                        location: Int, in textView: StyledUITextView) -> NSTextAttachment {
+            let alt = kind.attachmentAlt
+            let render = RichContentRenderer.Request(kind: kind, source: source, dark: textView.traitCollection.userInterfaceStyle == .dark, fontSize: fontSize)
+            var image: UIImage
+            switch RichContentRenderer.cachedOrRequest(render, owner: RichContentRenderer.RichPreviewSlot(owner: ObjectIdentifier(self), location: location)) {
+            case .rendered(let rendered):
+                image = rendered.image
+                richPreviewMemory[location] = rendered
+            case .failed(let message):
+                image = kind == .mermaid
+                    ? richPreviewMemory[location]?.image ?? MarkdownParser.placeholderImage(alt: alt)
+                    : MarkdownParser.placeholderImage(alt: kind.failureSummary(message), symbol: "exclamationmark.triangle")
+            case nil:
+                image = richPreviewMemory[location]?.image ?? MarkdownParser.placeholderImage(alt: alt)
+                if RichContentRenderer.isAvailable { pendingRichPreviews.append((location, render)) }
+            }
+            let available = max(120, textView.bounds.width - textView.textContainerInset.left - textView.textContainerInset.right - 24)
+            image = MarkdownParser.scaleImageForEditor(image, maxWidth: min(550, available))
+            return ImageTextAttachment(image: image, alt: alt, urlString: "", rawMarkdown: rawMarkdown)
         }
 
         /// Bookkeeping after a styling pass: selection, scroll position, state.

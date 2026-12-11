@@ -330,7 +330,7 @@ struct MarkdownParser {
         return newImage
     }
     
-    static func placeholderImage(alt: String) -> NSImage {
+    static func placeholderImage(alt: String, symbol: String = "photo") -> NSImage {
         let displayText = alt.isEmpty ? "Image" : alt
         let font = NSFont.systemFont(ofSize: 12, weight: .medium)
         let attrs: [NSAttributedString.Key: Any] = [
@@ -346,7 +346,7 @@ struct MarkdownParser {
         let path = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
         NSColor.secondaryLabelColor.withAlphaComponent(0.12).setFill()
         path.fill()
-        if let icon = NSImage(systemSymbolName: "photo", accessibilityDescription: nil) {
+        if let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
             let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
             if let configured = icon.withSymbolConfiguration(config) {
                 configured.draw(in: NSRect(x: 8, y: (badgeHeight - 12) / 2, width: 14, height: 12))
@@ -366,7 +366,7 @@ struct MarkdownParser {
         }
     }
     
-    static func placeholderImage(alt: String) -> UIImage {
+    static func placeholderImage(alt: String, symbol: String = "photo") -> UIImage {
         let displayText = alt.isEmpty ? "Image" : alt
         let attrs: [NSAttributedString.Key: Any] = [
             .font: UIFont.systemFont(ofSize: 12, weight: .medium),
@@ -378,7 +378,7 @@ struct MarkdownParser {
             UIColor.secondaryLabel.withAlphaComponent(0.12).setFill()
             UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 6).fill()
             let configuration = UIImage.SymbolConfiguration(pointSize: 12, weight: .regular)
-            UIImage(systemName: "photo", withConfiguration: configuration)?
+            UIImage(systemName: symbol, withConfiguration: configuration)?
                 .withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal)
                 .draw(in: CGRect(x: 8, y: (size.height - 12) / 2, width: 14, height: 12))
             (displayText as NSString).draw(at: CGPoint(x: 28, y: (size.height - textSize.height) / 2), withAttributes: attrs)

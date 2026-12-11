@@ -212,6 +212,28 @@ final class StyledTextViewTests: XCTestCase {
         XCTAssertEqual(e.attachments().count, 0)
     }
 
+    /// Display maths shows only its rendering, like a Mermaid diagram: one attachment that stands for
+    /// its whole source, so the Markdown and the raw offsets after it are unchanged.
+    func testDisplayMathCollapsesIntoItsRendering() throws {
+        let markdown = "Intro\n\n$$\n\\sum_{i=1}^n i\n$$\n\n```math\nx^2\n```\n\nAfter"
+        let e = try editor(markdown)
+        let formulas = e.attachments().compactMap { $0.attachment as? ImageTextAttachment }.filter { $0.alt == "Math" }
+        XCTAssertEqual(formulas.map(\.rawMarkdown), ["$$\n\\sum_{i=1}^n i\n$$", "```math\nx^2\n```"])
+        XCTAssertFalse(e.storage.string.contains("\\sum"), "the LaTeX source isn't shown")
+        XCTAssertEqual(swashRawMarkdown(from: e.storage), markdown)
+        XCTAssertEqual(e.text, markdown)
+        e.caret(after: "After")
+        e.type("!")
+        XCTAssertEqual(e.text, markdown + "!", "typing after the formulas lands at the right raw offset")
+    }
+
+    /// An empty display-maths block (what Insert › Math adds) stays a code box, so the formula can be typed.
+    func testEmptyDisplayMathStaysEditable() throws {
+        let e = try editor("$$\n\n$$")
+        XCTAssertTrue(e.attachments().isEmpty)
+        XCTAssertEqual(e.text, "$$\n\n$$")
+    }
+
     // MARK: - Structural editing through the text view
 
     func testKeyboardBarCharacterIsAnUndoableKeystroke() throws {

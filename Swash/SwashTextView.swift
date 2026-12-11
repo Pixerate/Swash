@@ -2965,6 +2965,7 @@ struct SwashTextView: NSViewRepresentable {
             case table(range: NSRange, source: String, headers: [String], alignments: [TableAlignment], rows: [[String]])
             case image(range: NSRange, alt: String, urlString: String, rawMarkdown: String, width: CGFloat? = nil)
             case mermaid(range: NSRange, source: String, rawMarkdown: String)
+            case math(range: NSRange, source: String, rawMarkdown: String, fontSize: CGFloat)
             case genui(range: NSRange, block: GenUIParsedBlock, rawMarkdown: String)
             
             var location: Int {
@@ -2972,6 +2973,7 @@ struct SwashTextView: NSViewRepresentable {
                 case .table(let range, _, _, _, _): return range.location
                 case .image(let range, _, _, _, _): return range.location
                 case .mermaid(let range, _, _): return range.location
+                case .math(let range, _, _, _): return range.location
                 case .genui(let range, _, _): return range.location
                 }
             }
@@ -2984,6 +2986,8 @@ struct SwashTextView: NSViewRepresentable {
                     return .image(range: NSRange(location: range.location - delta, length: range.length), alt: alt, urlString: urlString, rawMarkdown: rawMarkdown, width: width)
                 case .mermaid(let range, let source, let rawMarkdown):
                     return .mermaid(range: NSRange(location: range.location - delta, length: range.length), source: source, rawMarkdown: rawMarkdown)
+                case .math(let range, let source, let rawMarkdown, let fontSize):
+                    return .math(range: NSRange(location: range.location - delta, length: range.length), source: source, rawMarkdown: rawMarkdown, fontSize: fontSize)
                 case .genui(let range, let block, let rawMarkdown):
                     return .genui(range: NSRange(location: range.location - delta, length: range.length), block: block, rawMarkdown: rawMarkdown)
                 }
@@ -2999,6 +3003,8 @@ struct SwashTextView: NSViewRepresentable {
                     return .image(range: request.range, alt: alt, urlString: urlString, rawMarkdown: rawMarkdown, width: width)
                 case .mermaid(let source, let rawMarkdown):
                     return .mermaid(range: request.range, source: source, rawMarkdown: rawMarkdown)
+                case .math(let source, let rawMarkdown, let fontSize):
+                    return .math(range: request.range, source: source, rawMarkdown: rawMarkdown, fontSize: fontSize)
                 case .genui(let block, let rawMarkdown):
                     return .genui(range: request.range, block: block, rawMarkdown: rawMarkdown)
                 }
@@ -3050,37 +3056,9 @@ struct SwashTextView: NSViewRepresentable {
                         textStorage.replaceCharacters(in: validRange, with: attrAttachment)
                     }
                 case .mermaid(let range, let source, let rawMarkdown):
-                    let validRange = NSIntersectionRange(range, NSRange(location: 0, length: textStorage.length))
-                    if validRange.length > 0 {
-                        let isDark = textView.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                        let request = RichContentRenderer.Request(kind: .mermaid, source: source, dark: isDark, fontSize: 13)
-                        let outcome = RichContentRenderer.cachedOrRequest(request, owner: RichContentRenderer.RichPreviewSlot(owner: ObjectIdentifier(self), location: range.location))
-                        var displayImage: NSImage
-                        switch outcome {
-                        case .rendered(let rendered):
-                            displayImage = rendered.image
-                            richPreviewMemory[range.location] = rendered
-                        case .failed:
-                            displayImage = richPreviewMemory[range.location]?.image ?? MarkdownParser.placeholderImage(alt: "Mermaid Diagram")
-                        case nil:
-                            displayImage = richPreviewMemory[range.location]?.image ?? MarkdownParser.placeholderImage(alt: "Mermaid Diagram")
-                            pendingRichPreviews.append((range.location, request))
-                        }
-                        var maxWidth: CGFloat = 550
-                        if let container = textView.textContainer, container.size.width > 100 {
-                            maxWidth = min(550, container.size.width - container.lineFragmentPadding * 2)
-                        }
-                        if displayImage.size.width > maxWidth && maxWidth > 0 {
-                            displayImage = MarkdownParser.scaleImageForEditor(displayImage, maxWidth: maxWidth)
-                        }
-                        let attachment = ImageTextAttachment(image: displayImage, alt: "Mermaid Diagram", urlString: "", rawMarkdown: rawMarkdown)
-                        let attrAttachment = NSMutableAttributedString(attachment: attachment)
-                        attrAttachment.addAttributes([
-                            .font: NSFont.systemFont(ofSize: 14),
-                            .foregroundColor: NSColor.textColor
-                        ], range: NSRange(location: 0, length: attrAttachment.length))
-                        textStorage.replaceCharacters(in: validRange, with: attrAttachment)
-                    }
+                    collapseRendered(.mermaid, source: source, fontSize: 13, rawMarkdown: rawMarkdown, range: range, in: textView)
+                case .math(let range, let source, let rawMarkdown, let fontSize):
+                    collapseRendered(.displayMath, source: source, fontSize: fontSize, rawMarkdown: rawMarkdown, range: range, in: textView)
                 case .genui(let range, let block, let rawMarkdown):
                     let validRange = NSIntersectionRange(range, NSRange(location: 0, length: textStorage.length))
                     if validRange.length > 0 {
@@ -3097,6 +3075,46 @@ struct SwashTextView: NSViewRepresentable {
             }
         }
         
+        /// Replaces a Mermaid or display-maths block (storage range) with its rendering. The last good
+        /// render (or a placeholder) stands in until the render lands; a failed one shows its error.
+        private func collapseRendered(_ kind: RichContentRenderer.Kind, source: String, fontSize: CGFloat, rawMarkdown: String,
+                                      range: NSRange, in textView: NSTextView) {
+            guard let textStorage = textView.textStorage else { return }
+            let validRange = NSIntersectionRange(range, NSRange(location: 0, length: textStorage.length))
+            guard validRange.length > 0 else { return }
+            let alt = kind.attachmentAlt
+            let isDark = textView.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let request = RichContentRenderer.Request(kind: kind, source: source, dark: isDark, fontSize: fontSize)
+            let outcome = RichContentRenderer.cachedOrRequest(request, owner: RichContentRenderer.RichPreviewSlot(owner: ObjectIdentifier(self), location: range.location))
+            var displayImage: NSImage
+            switch outcome {
+            case .rendered(let rendered):
+                displayImage = rendered.image
+                richPreviewMemory[range.location] = rendered
+            case .failed(let message):
+                displayImage = kind == .mermaid
+                    ? richPreviewMemory[range.location]?.image ?? MarkdownParser.placeholderImage(alt: alt)
+                    : MarkdownParser.placeholderImage(alt: kind.failureSummary(message), symbol: "exclamationmark.triangle")
+            case nil:
+                displayImage = richPreviewMemory[range.location]?.image ?? MarkdownParser.placeholderImage(alt: alt)
+                pendingRichPreviews.append((range.location, request))
+            }
+            var maxWidth: CGFloat = 550
+            if let container = textView.textContainer, container.size.width > 100 {
+                maxWidth = min(550, container.size.width - container.lineFragmentPadding * 2)
+            }
+            if displayImage.size.width > maxWidth && maxWidth > 0 {
+                displayImage = MarkdownParser.scaleImageForEditor(displayImage, maxWidth: maxWidth)
+            }
+            let attachment = ImageTextAttachment(image: displayImage, alt: alt, urlString: "", rawMarkdown: rawMarkdown)
+            let attrAttachment = NSMutableAttributedString(attachment: attachment)
+            attrAttachment.addAttributes([
+                .font: NSFont.systemFont(ofSize: 14),
+                .foregroundColor: NSColor.textColor
+            ], range: NSRange(location: 0, length: attrAttachment.length))
+            textStorage.replaceCharacters(in: validRange, with: attrAttachment)
+        }
+
         /// Bookkeeping after a styling pass: spellcheck exclusions, selection, scroll position, state.
         /// `fullPass`: the storage was rebuilt, so layout may settle late and the scroll position is
         /// restored again shortly after. Incremental passes skip that, so it can't fight autoscroll.

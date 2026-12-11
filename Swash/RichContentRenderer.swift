@@ -21,6 +21,23 @@ final class RichContentRenderer: NSObject {
         case inlineMath = "inline"
         case displayMath = "display"
         case mermaid
+
+        /// Accessibility description of a block collapsed into its rendering in the editor (tests find
+        /// diagrams by it).
+        var attachmentAlt: String {
+            switch self {
+            case .mermaid: return "Mermaid Diagram"
+            case .displayMath, .inlineMath: return "Math"
+            }
+        }
+
+        /// What a failed render shows in place of the block: its first line, prefixed with what it was.
+        func failureSummary(_ message: String) -> String {
+            var first = message.components(separatedBy: .newlines).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? message
+            for prefix in ["KaTeX parse error: ", "ParseError: "] where first.hasPrefix(prefix) { first.removeFirst(prefix.count) }
+            let line = first.count > 70 ? String(first.prefix(69)) + "…" : first
+            return "\(self == .mermaid ? "Diagram" : "Math") error: \(line)"
+        }
     }
 
     struct Request: Hashable, Sendable {

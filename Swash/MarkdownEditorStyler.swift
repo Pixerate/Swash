@@ -162,6 +162,8 @@ struct EditorAttachmentRequest {
         case table(source: String, headers: [String], alignments: [TableAlignment], rows: [[String]])
         case image(alt: String, urlString: String, rawMarkdown: String, width: CGFloat?)
         case mermaid(source: String, rawMarkdown: String)
+        /// A display-maths block (```math or $$…$$), drawn by KaTeX at `fontSize`.
+        case math(source: String, rawMarkdown: String, fontSize: CGFloat)
         case genui(block: GenUIParsedBlock, rawMarkdown: String)
     }
     let range: NSRange
@@ -379,54 +381,6 @@ final class MarkdownEditorStyler {
     // MARK: - Attribute helpers
 
     private var fullRange: NSRange { NSRange(location: 0, length: storage.length) }
-    
-    /// Reserves space below a display-math or Mermaid block's last line for its rendering, which the
-    /// layout manager draws there; requests the render when it is not cached yet.
-    private func addRichPreview(_ node: MarkdownNode, kind: RichContentRenderer.Kind) {
-        guard RichContentRenderer.isAvailable, !node.literal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        // The block's content: between the opening and closing fences
-        guard let opening = node.markers.first else { return }
-        let contentStart = min(NSMaxRange(opening) + 1, NSMaxRange(node.range))
-        let contentEnd = node.markers.count > 1 ? node.markers[node.markers.count - 1].location : NSMaxRange(node.range)
-        var last = contentEnd - 1
-        while last >= contentStart, last < text.length, text.character(at: last) == 0x0A || text.character(at: last) == 0x0D { last -= 1 }
-        guard last >= contentStart, last < text.length else { return }
-        
-        let fontSize: CGFloat = typography.scaled(kind == .mermaid ? 13 : 16)
-        let request = RichContentRenderer.Request(kind: kind, source: node.literal, dark: richPreviewDark, fontSize: fontSize)
-        let location = node.range.location
-        var image: RichContentRenderer.Rendered? = nil
-        var alpha: CGFloat = 1
-        var error: String? = nil
-        switch RichContentRenderer.cachedOrRequest(request, owner: richPreviewOwner.map { RichPreviewSlot(owner: $0, location: location) }) {
-        case .rendered(let rendered)?:
-            image = rendered
-            richPreviewMemory[location] = rendered
-        case .failed(let message)?:
-            image = richPreviewMemory[location]
-            alpha = 0.35
-            error = message.components(separatedBy: .newlines).first ?? message
-        case nil:
-            image = richPreviewMemory[location]
-            alpha = 0.6
-            pendingRichPreviews.append((location, request))
-        }
-        guard image != nil || error != nil else { return }
-        
-        var size = image?.image.size ?? .zero
-        if size.width > richPreviewMaxWidth, size.width > 0 {
-            size = CGSize(width: richPreviewMaxWidth, height: (size.height * richPreviewMaxWidth / size.width).rounded())
-        }
-        let info = RichPreviewInfo(image: image?.image ?? PlatformImage(), size: image == nil ? .zero : size, alpha: alpha, error: error)
-        let anchor = valid(NSRange(location: last, length: 1))
-        guard anchor.length > 0 else { return }
-        storage.addAttribute(.richPreview, value: info, range: anchor)
-        let line = valid(text.paragraphRange(for: NSRange(location: last, length: 0)))
-        if let style = (storage.attribute(.paragraphStyle, at: anchor.location, effectiveRange: nil) as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle {
-            style.paragraphSpacing += info.reservedHeight
-            storage.addAttribute(.paragraphStyle, value: style, range: line)
-        }
-    }
     
     /// Maps a raw range to the storage, clipped to the storage bounds.
     private func valid(_ range: NSRange) -> NSRange {
@@ -813,6 +767,16 @@ final class MarkdownEditorStyler {
                 codeRanges.append(node.range)
                 return
             }
+            // Display maths shows only its rendering, like Mermaid. Without the renderer (Quick Look) or
+            // with nothing to render yet, it stays a code box so the source can still be read and typed.
+            if language == "math", RichContentRenderer.isAvailable,
+               !node.literal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                setParagraphStyle(context, lineSpacing: 0, paragraphSpacing: 8, paragraphSpacingBefore: 8, over: node.range)
+                attachments.append(EditorAttachmentRequest(range: node.range, kind: .math(source: node.literal, rawMarkdown: source(node.range),
+                                                                                          fontSize: typography.scaled(16))))
+                codeRanges.append(node.range)
+                return
+            }
             if let genuiBlock = GenUIBlockParser.parse(info: info, source: node.literal) {
                 setParagraphStyle(context, lineSpacing: 0, paragraphSpacing: 8, paragraphSpacingBefore: 8, over: node.range)
                 attachments.append(EditorAttachmentRequest(range: node.range, kind: .genui(block: genuiBlock, rawMarkdown: source(node.range))))
@@ -848,7 +812,6 @@ final class MarkdownEditorStyler {
                 hideContinuationIndent(in: node.range, maxColumns: 4, includeFirstLine: true)
             }
             if language != "math" { highlightCode(in: node, language: language) }
-            if language == "math" { addRichPreview(node, kind: .displayMath) }
             codeRanges.append(node.range)
 
         case .htmlBlock:

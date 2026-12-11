@@ -50,6 +50,16 @@ func diagrams(in tv: NSTextView) -> [ImageTextAttachment] {
     return found
 }
 
+/// Display-maths blocks collapse into image attachments in Edit Text too.
+@MainActor
+func formulas(in tv: NSTextView) -> [ImageTextAttachment] {
+    var found: [ImageTextAttachment] = []
+    tv.textStorage?.enumerateAttribute(.attachment, in: NSRange(location: 0, length: tv.textStorage?.length ?? 0), options: []) { value, _, _ in
+        if let attachment = value as? ImageTextAttachment, attachment.alt == "Math" { found.append(attachment) }
+    }
+    return found
+}
+
 @MainActor
 func opaquePixelFraction(_ image: NSImage) -> Double {
     guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return 0 }
@@ -171,12 +181,15 @@ func run() async {
     check("cancelled requests are not rendered", renderer.cached(abandoned) == nil)
 
     // MARK: Edit Text
+    // Display maths and Mermaid collapse into their renderings (no source, no overlay); the Markdown is unchanged
     let source = "# Math\n\n$$\n\\sum_{i=1}^n i\n$$\n\nText after\n\n```mermaid\ngraph LR\n  A --> B\n```\n\nEnd\n"
     let box = TextBox(source)
     let binding = Binding<String>(get: { box.text }, set: { box.text = $0 })
-    let editor = SwashTextView(text: binding, selectedRange: .constant(nil), selectionRect: .constant(nil),
-                               isStyled: true, flavor: .github)
-    let host = NSHostingView(rootView: editor.frame(width: 600, height: 700))
+    func makeEditor() -> some View {
+        SwashTextView(text: binding, selectedRange: .constant(nil), selectionRect: .constant(nil),
+                      isStyled: true, flavor: .github).frame(width: 600, height: 700)
+    }
+    let host = NSHostingView(rootView: makeEditor())
     host.frame = NSRect(x: 0, y: 0, width: 600, height: 700)
     let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
     window.contentView = host
@@ -185,44 +198,51 @@ func run() async {
     let tv = findTextView(in: host)!
     window.makeFirstResponder(tv)
     let coordinator = tv.delegate as! SwashTextView.Coordinator
-    let settled = await wait { previews(in: tv).count == 1 && previews(in: tv).allSatisfy { $0.1.alpha == 1 } && diagrams(in: tv).count == 1 && coordinator.pendingRichPreviews.isEmpty }
-    check("editor shows rendered math and Mermaid", settled, "\(previews(in: tv).map { "\(Int($0.1.size.width))×\(Int($0.1.size.height)) α\($0.1.alpha)" }), \(diagrams(in: tv).count) diagrams")
+    func mathRenderReady() -> Bool {
+        formulas(in: tv).count == 1 && diagrams(in: tv).count == 1 && coordinator.pendingRichPreviews.isEmpty
+    }
+    let settled = await wait { mathRenderReady() }
+    check("editor shows rendered math and Mermaid", settled, "\(formulas(in: tv).count) formulas, \(diagrams(in: tv).count) diagrams")
+    check("the formula's source is hidden", !tv.string.contains("\\sum") && previews(in: tv).isEmpty, tv.string.debugDescription)
+    check("the formula keeps its Markdown", formulas(in: tv).first?.rawMarkdown == "$$\n\\sum_{i=1}^n i\n$$", formulas(in: tv).first?.rawMarkdown ?? "")
     check("the diagram keeps its Markdown", diagrams(in: tv).first?.rawMarkdown == "```mermaid\ngraph LR\n  A --> B\n```")
     check("rendering leaves the Markdown untouched", box.text == source, box.text.debugDescription)
-    if let (location, info) = previews(in: tv).first, let lm = tv.layoutManager {
-        let style = tv.textStorage?.attribute(.paragraphStyle, at: location, effectiveRange: nil) as? NSParagraphStyle
-        check("space is reserved below the formula", (style?.paragraphSpacing ?? 0) >= info.size.height, "spacing \(style?.paragraphSpacing ?? 0)")
-        let after = (tv.string as NSString).range(of: "Text after")
-        let mathLine = lm.lineFragmentUsedRect(forGlyphAt: lm.glyphIndexForCharacter(at: location), effectiveRange: nil)
-        let afterLine = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: after.location), effectiveRange: nil)
-        check("following text sits below the formula", afterLine.minY >= mathLine.maxY + info.size.height, "\(afterLine.minY) vs \(mathLine.maxY + info.size.height)")
+    let firstWidth = formulas(in: tv).first?.image?.size.width ?? 0
+    let firstHeight = formulas(in: tv).first?.image?.size.height ?? 0
+    check("the formula is drawn, not a placeholder", firstHeight > 30, "\(firstWidth)×\(firstHeight)")
+    // Copying the formula copies its Markdown
+    if let attachmentRange = Optional((tv.string as NSString).range(of: "\u{FFFC}")), attachmentRange.location != NSNotFound {
+        tv.setSelectedRange(attachmentRange)
+        tv.copy(nil)
+        check("copying the formula copies its Markdown", NSPasteboard.general.string(forType: .string) == "$$\n\\sum_{i=1}^n i\n$$",
+              NSPasteboard.general.string(forType: .string)?.debugDescription ?? "nil")
+        // Text typed after the formula lands after its Markdown
+        tv.setSelectedRange(NSRange(location: (tv.string as NSString).range(of: "Text after").location + 4, length: 0))
+        tv.insertText("X", replacementRange: tv.selectedRange())
+        _ = await wait(timeout: 2) { box.text.contains("TextX after") }
+        check("raw offsets stay right after the formula", box.text == source.replacingOccurrences(of: "Text after", with: "TextX after"), box.text.debugDescription)
+        tv.undoManager?.undo()
+        _ = await wait(timeout: 2) { box.text == source }
     }
     snapshot(host, to: out.appendingPathComponent("editor.png"))
 
-    // Editing the formula: the previous rendering stays (dimmed) until the new one lands
-    let firstWidth = previews(in: tv).first?.1.size.width ?? 0
-    let passes = coordinator.incrementalPassCount
-    let caret = (tv.string as NSString).range(of: "^n i")
-    tv.setSelectedRange(NSRange(location: NSMaxRange(caret), length: 0))
-    tv.insertText(" + \\frac{1}{2}", replacementRange: tv.selectedRange())
-    let newWidth = await wait { (previews(in: tv).first?.1.alpha ?? 0) == 1 && (previews(in: tv).first?.1.size.width ?? 0) > firstWidth + 5 }
-    check("edited formula re-renders", newWidth, "width \(firstWidth) → \(previews(in: tv).first?.1.size.width ?? 0)")
-    check("re-render restyles incrementally", coordinator.incrementalPassCount > passes, "\(coordinator.incrementalPassCount - passes) incremental passes")
-    check("caret stays put after the re-render", tv.selectedRange().location == NSMaxRange(caret) + " + \\frac{1}{2}".utf16.count)
+    // Replacing the formula with new Markdown (a paste over the selected formula) re-renders it
+    func replaceFormula(with markdown: String) {
+        let attachment = (tv.string as NSString).range(of: "\u{FFFC}")
+        tv.setSelectedRange(attachment)
+        tv.insertText(markdown, replacementRange: attachment)
+    }
+    replaceFormula(with: "$$\n\\sum_{i=1}^n i + \\frac{1}{2}\n$$")
+    let newWidth = await wait { mathRenderReady() && (formulas(in: tv).first?.image?.size.width ?? 0) > firstWidth + 5 }
+    check("edited formula re-renders", newWidth, "width \(firstWidth) → \(formulas(in: tv).first?.image?.size.width ?? 0)")
+    check("…and writes its Markdown", box.text.contains("$$\n\\sum_{i=1}^n i + \\frac{1}{2}\n$$\n\nText after"), box.text.debugDescription)
 
-    // A broken formula keeps the last good rendering (dimmed) and shows the error
-    tv.insertText(" \\frac{", replacementRange: tv.selectedRange())
-    let showsError = await wait { previews(in: tv).first?.1.error != nil }
-    let broken = previews(in: tv).first?.1
-    check("invalid TeX shows its error", showsError, broken?.error ?? "")
-    check("…over the last good rendering", (broken?.size.width ?? 0) > 0 && (broken?.alpha ?? 1) < 1)
+    // A broken formula shows its error
+    replaceFormula(with: "$$\n\\sum_{i=1}^n i \\frac{\n$$")
+    let showsError = await wait { mathRenderReady() && (formulas(in: tv).first?.image?.size.height ?? 0) <= 30 }
+    check("invalid TeX shows its error in place of the formula", showsError, "\(formulas(in: tv).first?.image?.size ?? .zero)")
+    check("…and keeps its Markdown", box.text.contains("\\frac{\n$$\n\nText after"), box.text.debugDescription)
     snapshot(host, to: out.appendingPathComponent("editor-error.png"))
-
-    // Undo restores the source; renders never enter the undo stack
-    tv.undoManager?.undo()
-    tv.undoManager?.undo()
-    _ = await wait(timeout: 2) { box.text == source }
-    check("undo returns to the original source", box.text == source, box.text.debugDescription)
 
     // MARK: Preview
     let preview = NSHostingView(rootView: MarkdownPreviewView(text: "Inline $e^{i\\pi} + 1 = 0$ math.\n\n## Heading with $x^2$\n\n" + source, flavor: .github).frame(width: 600, height: 700))
