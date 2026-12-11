@@ -191,6 +191,9 @@ struct SwashApp: App {
         .defaultSize(width: 1040, height: 750)
         // Folder windows open only through File › Open… with a folder, not File › New
         .commandsRemoved()
+        // Nor for a link: without this SwiftUI opens an empty "Folder" window for `swash://new`
+        // (the widget's New Note) beside the note the app delegate makes
+        .handlesExternalEvents(matching: [])
 
         Settings {
             SettingsView()
