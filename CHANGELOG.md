@@ -1,5 +1,16 @@
 # swash
 
+## 1.75.0
+
+### Minor Changes
+
+- e2ed7b2: Give Mermaid diagrams Swash's own quiet look in the editor and in exports: light grey fills, hairline outlines, rounded corners, system text and Swash's accent used only for highlights (start and end states, critical tasks, the mind map's centre, the first pie slice), in light and dark. Diagrams draw at their natural size instead of stretching to the column, sequence diagrams use the same text size as the rest, pies are shown smaller, Gantt charts are wider and easier to read, and mind maps drop the coloured underlines.
+
+### Patch Changes
+
+- c80fdea: Display maths in the Formatted editor now shows only the typeset formula, on the Mac, iPhone and iPad. A ```` ```math ```` or `$$…$$` block becomes one item, like a Mermaid diagram, rather than a code box of LaTeX with the rendering underneath. Its Markdown is unchanged when you copy, save or switch views. While the caret is in a maths block, such as one you've just inserted or are typing, it shows its source with the rendering below it, and it turns back into the formula when you move away. A formula KaTeX can't typeset shows the error in its place.
+- 7ec5527: A Mermaid diagram now fades in over 200ms when its first render replaces the "Mermaid Diagram" placeholder, instead of appearing all at once. Diagrams that re-render while you edit them still update straight away, and with Reduce Motion on the fade is shorter. Labels in sequence diagrams, mind maps and Gantt charts now sit centred in their boxes, and sequence notes on the Mac no longer sit on the top edge of their box.
+
 ## 1.74.5
 
 ### Patch Changes
