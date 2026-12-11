@@ -1,0 +1,138 @@
+{
+  "name": "markdown",
+  "summary": "Plain Markdown that draws its own diagrams, tables and maths as you write.",
+  "docFile": "scripts/app_store_samples/en-US/Launch Plan.md",
+  "mode": "off",
+  "appearance": "light",
+  "textSize": 15,
+  "click": [
+    0.6,
+    0.11
+  ],
+  "frames": {
+    "window": [
+      0,
+      0,
+      1280,
+      800
+    ],
+    "diagram": [
+      10,
+      200,
+      600,
+      190
+    ],
+    "table": [
+      10,
+      420,
+      420,
+      170
+    ],
+    "maths": [
+      20,
+      615,
+      860,
+      140
+    ]
+  },
+  "actions": [
+    {
+      "wait": 1.5
+    },
+    {
+      "mark": "top"
+    },
+    {
+      "wait": 5
+    },
+    {
+      "mark": "bottom"
+    },
+    {
+      "wait": 5
+    },
+    {
+      "mark": "end"
+    },
+    {
+      "wait": 0.5
+    }
+  ],
+  "timeline": [
+    {
+      "type": "splash",
+      "dur": 3.0,
+      "text": "Swash"
+    },
+    {
+      "type": "title",
+      "dur": 2.6,
+      "headline": "Just Markdown.",
+      "subhead": "Diagrams, tables and maths draw themselves as you write."
+    },
+    {
+      "type": "footage",
+      "clips": [
+        {
+          "from": "top-0.2",
+          "to": "end",
+          "rate": 1
+        }
+      ],
+      "camera": [
+        {
+          "at": "top+0.8",
+          "move": "camera-glide",
+          "ms": 1300,
+          "frame": "diagram"
+        },
+        {
+          "at": "top+2.8",
+          "move": "camera-whip-pan",
+          "ms": 700,
+          "frame": "table"
+        },
+        {
+          "at": "bottom+0.4",
+          "move": "camera-glide",
+          "ms": 1200,
+          "frame": "maths"
+        },
+        {
+          "at": "bottom+1.8",
+          "hold": "camera-ken-burns",
+          "values": {
+            "zoomStart": 1,
+            "zoomEnd": 1.1,
+            "angle": 15
+          },
+          "ms": 3000
+        }
+      ],
+      "captions": [
+        {
+          "at": "top+1.7",
+          "dur": 1.5,
+          "text": "A Mermaid block becomes a diagram.",
+          "align": "right"
+        },
+        {
+          "at": "top+3.5",
+          "dur": 1.6,
+          "text": "Tables line themselves up."
+        },
+        {
+          "at": "bottom+1.5",
+          "dur": 3.0,
+          "text": "Write LaTeX, see the maths."
+        }
+      ]
+    },
+    {
+      "type": "end",
+      "dur": 3.2,
+      "headline": "Just write.",
+      "subhead": "Swash for Mac."
+    }
+  ]
+}

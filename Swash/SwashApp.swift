@@ -40,6 +40,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         WritingBandleaderFactory.installPixerateBandleader()
         WritingBandleaderFactory.installOnDeviceBandleader()
+        #if DEBUG
+        // App Store preview recordings: a scripted partner (scripts/app_preview/)
+        WritingBandleaderFactory.installDemoScriptedBandleaderIfRequested()
+        #endif
         // A mode highlighted in a menu plays its demo beside the menu
         WritingPartnerMenuPreview.install()
         WritingBandleaderFactory.presentPaywall = { onUnlocked in
