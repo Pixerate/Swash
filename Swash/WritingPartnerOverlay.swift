@@ -459,6 +459,29 @@ final class WritingPartnerOverlay: NSView {
     private var typingStart: Double?
     private var timer: Timer?
 
+    /// What the partner was typing as last drawn (the stage's target, when it began, the font), and
+    /// when it stopped being drawn.
+    private typealias Typing = (target: FlairTreatmentTarget, start: Double, font: NSFont?)
+    private var lastTyping: Typing?
+    private var lastTypingEnded: (typing: Typing, at: Double)?
+    /// What the partner typed, still drawn for a moment after its edit landed. Applying and
+    /// restyling a long edit keeps the main thread busy for several frames, and Flair's renderer
+    /// puts its layers on screen at once: taken away with the edit, what was typed was gone while
+    /// the words it replaced still showed. Held, it goes on the first frame after the edit is drawn.
+    private var heldTyping: (typing: Typing, until: Double)?
+    /// How long what was typed stays after its edit lands, in ms.
+    static let typingHoldMs: Double = 50
+
+    /// The partner's edit landed: what it typed stays drawn, and finishes typing, for `typingHoldMs`.
+    func holdTyping() {
+        let now = Self.now
+        guard let typing = lastTyping ?? lastTypingEnded.flatMap({ now - $0.at < 100 ? $0.typing : nil }) else { return }
+        lastTyping = nil
+        lastTypingEnded = nil
+        heldTyping = (typing, now + Self.typingHoldMs)
+        render()
+    }
+
     private static var now: Double { CACurrentMediaTime() * 1000 }
 
     /// Sweeps across `rects`: what the partner looked at and left alone.
@@ -543,6 +566,7 @@ final class WritingPartnerOverlay: NSView {
         if let subscription { self.carets?.unsubscribe(subscription) }
         self.carets = carets
         self.target = target
+        target.onCanvasCommit = { [weak self] _ in self?.holdTyping() }
         subscription = carets.subscribe { [weak self] _ in
             self?.render()
             // What a fix changed is measured again once the editor has restyled it
@@ -607,7 +631,7 @@ final class WritingPartnerOverlay: NSView {
         }
     }
 
-    private var isPlaying: Bool { !playbacks.isEmpty || !(carets?.carets.isEmpty ?? true) || hasExternalCarets }
+    private var isPlaying: Bool { !playbacks.isEmpty || !(carets?.carets.isEmpty ?? true) || hasExternalCarets || heldTyping != nil }
 
     private func stop() {
         timer?.invalidate()
@@ -677,6 +701,7 @@ final class WritingPartnerOverlay: NSView {
                                                       color: Self.rgba(layout.attributes[.foregroundColor] as? NSColor ?? textView.textColor, in: textView),
                                                       background: Self.rgba(background, in: textView))
                     live.append(look.plan(.typing, at: now - (typingStart ?? now), over: typing))
+                    lastTyping = (typing, typingStart ?? now, font)
                 } else if caret.selection.length > 0 {
                     typingStart = nil
                     selectStart = selectStart ?? now
@@ -689,6 +714,19 @@ final class WritingPartnerOverlay: NSView {
                 if let head {
                     live.append(look.plan(.caret, at: now - (caretStart ?? now), over: FlairTreatmentTarget(caret: head)))
                 }
+            }
+        }
+
+        if target?.ghost == nil, let typing = lastTyping {
+            lastTyping = nil
+            lastTypingEnded = (typing, now)
+        }
+        if let held = heldTyping {
+            if now < held.until {
+                live.append(look.plan(.typing, at: now - held.typing.start, over: held.typing.target))
+                font = font ?? held.typing.font
+            } else {
+                heldTyping = nil
             }
         }
 

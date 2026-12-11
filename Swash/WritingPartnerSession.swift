@@ -55,6 +55,9 @@ final class WritingPartnerTarget: AgentTextTarget {
     var onGhostChange: (() -> Void)?
     /// Called after a commit: the raw range replaced, its new text, and where the person's caret was.
     var onCommit: ((NSRange, String, Int) -> Void)?
+    /// Called after a commit with the raw range of the new text, for the canvas to keep drawing
+    /// what was typed while the editor applies and draws the edit.
+    var onCanvasCommit: ((NSRange) -> Void)?
     /// Optional caret offset override for the next commit when the selection hasn't moved.
     var pendingCaretOverride: (before: Int, after: Int)?
     /// Set when a commit couldn't be made (the person is composing with an input method).
@@ -115,6 +118,7 @@ final class WritingPartnerTarget: AgentTextTarget {
         pendingCaretOverride = nil
         host.applyPartnerEdit(newRawText: current.replacingCharacters(in: real, with: text),
                               rawSelection: NSRange(location: caret, length: 0), actionName: actionName)
+        onCanvasCommit?(NSRange(location: real.location, length: length))
         onCommit?(real, text, selection.location)
     }
 
@@ -1344,7 +1348,17 @@ final class WritingPartnerSession {
         let director = AgentTextDirector(target: target, linger: 300)
         let overlay = host.partnerCanvas
         overlay?.attach(carets: director.carets, target: target)
-        target.onGhostChange = { [weak overlay] in overlay?.renderPartner() }
+        target.onGhostChange = { [weak overlay, weak target] in
+            // The director takes the typed word away just before it commits the edit, in the same
+            // turn. Drawn at once, that frame showed the words being replaced until the editor had
+            // drawn the edit; a turn later the canvas holds what was typed instead (or, if no
+            // edit came, clears it).
+            if target?.ghost == nil {
+                DispatchQueue.main.async { overlay?.renderPartner() }
+            } else {
+                overlay?.renderPartner()
+            }
+        }
         target.onCommit = { [weak self] range, text, caret in self?.committed(range, text: text, caretBefore: caret) }
         self.director = director
         self.target = target

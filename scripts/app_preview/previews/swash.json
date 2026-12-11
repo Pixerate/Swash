@@ -1,0 +1,140 @@
+{
+  "name": "swash",
+  "summary": "One preview: Swash ignites, Ghostwrite rewrites rough notes and ⌘Z puts them back, Copyedit fixes slips behind you, and Markdown draws its diagrams, tables and maths. It plays the ghostwrite, copyedit and markdown recordings.",
+  "timeline": [
+    {
+      "type": "splash",
+      "dur": 3.0,
+      "text": "Swash"
+    },
+    {
+      "type": "footage",
+      "source": "markdown",
+      "clips": [
+        {
+          "from": "top-0.2",
+          "to": "top+7.6",
+          "rate": 1
+        }
+      ],
+      "camera": [
+        {
+          "at": "top",
+          "move": "camera-glide",
+          "ms": 1000,
+          "frame": "diagram"
+        },
+        {
+          "at": "top+2.6",
+          "move": "camera-glide",
+          "ms": 1000,
+          "frame": "table"
+        },
+        {
+          "at": "top+4.6",
+          "move": "camera-glide",
+          "ms": 1000,
+          "frame": "maths"
+        }
+      ],
+      "captions": [
+        {
+          "at": "top+0.6",
+          "dur": 6.0,
+          "text": "Your Markdown, rendered: diagrams, tables and maths.",
+          "align": "right"
+        }
+      ]
+    },
+    {
+      "type": "footage",
+      "source": "copyedit",
+      "clips": [
+        {
+          "from": "p1-0.3",
+          "to": "p1-typed",
+          "rate": 2.0
+        },
+        {
+          "from": "p1-typed",
+          "to": "end-0.3",
+          "rate": 1.0
+        }
+      ],
+      "camera": [
+        {
+          "at": "p1+1.4",
+          "hold": "camera-ken-burns",
+          "values": {
+            "zoomStart": 1,
+            "zoomEnd": 1.04,
+            "angle": 0
+          },
+          "ms": 2000
+        },
+        {
+          "at": "half+1.4",
+          "move": "camera-glide",
+          "ms": 1300,
+          "frame": "p1-right"
+        },
+        {
+          "at": "p1-typed",
+          "move": "camera-glide",
+          "ms": 1000,
+          "frame": "p1"
+        }
+      ],
+      "captions": [
+        {
+          "at": "p1+1",
+          "dur": 5.6,
+          "text": "Type fast. Copyedit crosses the t’s and dots the i’s."
+        }
+      ],
+      "open": "p1-left"
+    },
+    {
+      "type": "footage",
+      "source": "ghostwrite",
+      "clips": [
+        {
+          "from": "p2-0.2",
+          "to": "p2-typed",
+          "rate": 2.2
+        },
+        {
+          "from": "p2-typed",
+          "to": "end-0.2",
+          "rate": 1.0
+        }
+      ],
+      "camera": [
+        {
+          "at": "p2-typed+1",
+          "hold": "camera-ken-burns",
+          "values": {
+            "zoomStart": 1,
+            "zoomEnd": 1.05,
+            "angle": 0
+          },
+          "ms": 4000
+        }
+      ],
+      "captions": [
+        {
+          "at": "p2+0.3",
+          "dur": 5.4,
+          "text": "Jot notes. Ghostwrite writes them up."
+        }
+      ],
+      "open": "p2"
+    },
+    {
+      "type": "end",
+      "dur": 3.4,
+      "headline": "Just write.",
+      "subhead": "Some features need a subscription."
+    }
+  ]
+}

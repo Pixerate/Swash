@@ -1,0 +1,373 @@
+<!doctype html>
+<!--
+  Composes one App Store app preview (1920×1080) frame by frame from a preview's timeline
+  (scripts/app_preview/previews/<name>.json) and its recorded footage, with Flair's brand effects
+  (docs/BRAND.md): neon-splash-burst for the opening, the swash-text ribbon for headlines,
+  neon-square-drift behind everything, comet-wand-sweep between shots, and Flair's camera moves
+  (glide, punch-zoom, whip-pan, Ken Burns, handheld) framing the app window.
+  Timing rules, so nothing looks cut off: each shot's own effect (the ignite, the ribbon) finishes
+  before the sweep that ends the shot; the sweep always crosses the whole frame, entering and
+  leaving off-screen, over the cut; and a camera move never starts until the one before it ends
+  (or until the sweep into its shot has passed), and must end before the sweep out of it.
+  Driven by scripts/app_preview/render.swift, which serves the repository root over HTTP and calls
+  window.renderFrame(i) for each frame. Open ?preview=<name>&t=<seconds> in a browser to look at one frame.
+-->
+<meta charset="utf-8">
+<script type="importmap">
+  { "imports": {
+      "@pixerate/flair": "/build/app-preview/node_modules/@pixerate/flair/dist/index.js",
+      "@pixerate/flair/catalog": "/build/app-preview/node_modules/@pixerate/flair/dist/catalog/index.js"
+  } }
+</script>
+<body style="margin:0;background:#0D061A">
+<canvas id="out" width="1920" height="1080" style="width:960px;height:540px"></canvas>
+<script type="module">
+  import { ShaderFrames, frame as frameRect } from '@pixerate/flair';
+  import { getEffect, getCameraMove } from '@pixerate/flair/catalog';
+
+  const W = 1920, H = 1080, FPS = 30;
+  // The wand sweep over each cut. Its head starts 16% of the way across its canvas (measured: it
+  // leaves the right edge at progress 0.6, its tail by 0.85, and wake sparkles linger after), so
+  // it's drawn on a canvas a quarter wider than the frame with only the right-hand part showing:
+  // the head enters from off-screen left, crosses at constant speed, and leaves off-screen right,
+  // and the lingering sparkles fade out over the last quarter. Progress runs 0 to 1 over `dur`
+  // seconds and reaches `atCut` (head mid-frame) on the cut.
+  const SWEEP = { tail: 0.35, from: 0, to: 1, atCut: 0.42, dur: 1.6 };
+  SWEEP.width = Math.ceil(W / 0.8);
+  SWEEP.lead = (SWEEP.atCut - SWEEP.from) / (SWEEP.to - SWEEP.from) * SWEEP.dur;
+  // How long a footage shot holds still at its start, while the sweep into it passes.
+  const SETTLE = SWEEP.dur - SWEEP.lead - 0.35;
+  const STAGE = { width: W, height: H, caption: 0 };
+  const params = new URLSearchParams(location.search);
+  const name = params.get('preview');
+  const preview = await (await fetch(`/scripts/app_preview/previews/${name}.json`)).json();
+  // Each footage shot plays one recording: its own (`source` left out) or another preview's, with
+  // that recording's marks, frames and named framings (the preview's own framings win).
+  const recordings = {};
+  const recording = async (source) => {
+    if (!recordings[source]) {
+      const own = source === name ? preview : await (await fetch(`/scripts/app_preview/previews/${source}.json`)).json();
+      recordings[source] = {
+        name: source,
+        marks: await (await fetch(`/build/app-preview/${source}/marks.json`)).json(),
+        frameInfo: await (await fetch(`/build/app-preview/${source}/frames/info.json`)).json(),
+        frames: { ...(own.frames || {}), ...(source === name ? {} : preview.frames || {}) },
+      };
+    }
+    return recordings[source];
+  };
+
+  // Brand colours (docs/BRAND.md): the dark page and surface, ink and muted text, and the accent
+  // gradient with violet and indigo standing in for the effects' cyan and ice blue.
+  const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+  const C = { page: '#0D061A', surface: '#1A0B2E', ink: '#F4EEFB', muted: '#A99CBD',
+              pink: '#EC4899', fuchsia: '#E12AFB', magenta: '#EE6BFF', violet: '#8E51FF', indigo: '#6D63F0' };
+  const SERIF = "ui-serif, 'New York', Georgia, serif";
+  const SANS = "-apple-system, 'SF Pro Display', system-ui, sans-serif";
+
+  // WebKit measures text in a fallback font until the fonts are ready.
+  await document.fonts.ready;
+  const out = document.getElementById('out');
+  const ctx = out.getContext('2d');
+  const canFilter = 'filter' in ctx;
+  const ease = (u) => u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u);
+  const clamp01 = (u) => Math.max(0, Math.min(1, u));
+
+  // ---- Marks: "p1", "p1-typed+0.4", "undo-0.3" are seconds into the recording.
+  const markTime = (rec, spec) => {
+    const m = /^(.*?)([+-]\d+(?:\.\d+)?)?$/.exec(String(spec));
+    if (!(m[1] in rec.marks)) throw new Error(`No mark "${m[1]}" in ${rec.name}`);
+    return rec.marks[m[1]] + (m[2] ? Number(m[2]) : 0);
+  };
+
+  // ---- The timeline: shots back to back.
+  const shots = [];
+  let cursor = 0;
+  for (const shot of preview.timeline) {
+    const s = { ...shot, start: cursor };
+    if (shot.type === 'footage') {
+      const rec = s.rec = await recording(shot.source || name);
+      const markTime_ = (spec) => markTime(rec, spec);
+      s.clips = shot.clips.map((c) => ({ from: markTime_(c.from), to: markTime_(c.to), rate: c.rate || 1 }));
+      let acc = 0;
+      for (const c of s.clips) { c.at = acc; acc += (c.to - c.from) / c.rate; }
+      s.dur = acc;
+      // Footage time → time into the shot, for camera keys and captions.
+      s.local = (ft) => {
+        for (const c of s.clips) if (ft >= c.from && ft <= c.to) return c.at + (ft - c.from) / c.rate;
+        const after = s.clips.filter((c) => ft > c.to).pop();
+        return after ? after.at + (after.to - after.from) / after.rate : 0;
+      };
+      s.footage = (lt) => {
+        const c = s.clips.find((k) => lt < k.at + (k.to - k.from) / k.rate) || s.clips[s.clips.length - 1];
+        return c.from + (lt - c.at) * c.rate;
+      };
+      // Where the camera starts (a framing name): the shot opens framed on it, under the sweep in
+      s.open = shot.open;
+      s.keys = (shot.camera || []).map((k) => ({ ...k, t: s.local(markTime_(k.at)) })).sort((a, b) => a.t - b.t);
+      // A move plays out in full: the next key waits for it, and nothing moves while the sweep
+      // into the shot is still crossing.
+      let busy = SETTLE;
+      for (const k of s.keys) {
+        k.t = Math.max(k.t, busy);
+        if (k.move) busy = k.t + k.ms / 1000;
+      }
+      s.captionsAt = (shot.captions || []).map((c) => ({ ...c, t: s.local(markTime_(c.at)) }));
+    }
+    cursor += s.dur;
+    shots.push(s);
+  }
+  const DURATION = cursor;
+  const warnings = [];
+  for (const s of shots.slice(0, -1)) {
+    for (const k of s.keys || []) {
+      if (k.move && k.t + k.ms / 1000 > s.dur - SWEEP.lead)
+        warnings.push(`${name}: camera ${k.move} at ${k.at} ends ${(k.t + k.ms / 1000).toFixed(2)}s into a ${s.dur.toFixed(2)}s shot, under the sweep out`);
+    }
+  }
+
+  // ---- Flair shaders, each on its own canvas, drawn into the frame.
+  const shader = async (id, width, height, values) => {
+    const frames = new ShaderFrames({ source: getEffect(id).source, width, height, alpha: true, values });
+    await frames.ready();
+    // ShaderFrames.setValues replaces every value, so a per-frame update keeps the ones set here
+    // (without this, uAnimate falls back to true and the effect runs on its own clock).
+    frames.update = (changes) => frames.setValues({ ...values, ...changes });
+    return frames;
+  };
+  /** Words drawn white on a clear canvas the size of their box, `scale` times over, in the headline
+   *  font (New York bold, tight), handed to a shader as a live picture. */
+  const wordsImage = async (text, size, font = SERIF, scale = 2) => {
+    const m = document.createElement('canvas').getContext('2d');
+    m.font = `bold ${size}px ${font}`;
+    m.letterSpacing = `${-0.025 * size}px`;
+    const t = m.measureText(text);
+    const width = Math.ceil(t.width), ascent = t.fontBoundingBoxAscent, height = Math.ceil(ascent + t.fontBoundingBoxDescent);
+    const c = document.createElement('canvas');
+    c.width = width * scale; c.height = height * scale;
+    const g = c.getContext('2d');
+    g.scale(scale, scale);
+    g.font = m.font; g.letterSpacing = m.letterSpacing; g.fillStyle = '#fff'; g.textBaseline = 'alphabetic';
+    g.fillText(text, 0, ascent);
+    return { bitmap: await createImageBitmap(c), width, height };
+  };
+  // The site's dark-theme ribbon in the app icon's colours.
+  const RIBBON = { uTail: hex('#FFB38A'), uMid: hex('#ED6BFF'), uHead: hex('#B58CFF'), uFrostColor: [0.73, 0.65, 1], uGlow: 0.45, uOpacity: 0.92 };
+  const RIBBON_SIZE = 0.6;
+  const headline = async (text, size) => {
+    const img = await wordsImage(text, size);
+    const h = Math.ceil(img.height / RIBBON_SIZE), w = Math.ceil(img.width + (h - img.height) * 1.2);
+    const frames = await shader('swash-text', w, h, { uInk: hex(C.ink), uSize: RIBBON_SIZE, uBackgroundAlpha: 0,
+      uSparkle: 0.5, uAnimate: false, uProgress: 0, ...RIBBON });
+    frames.setLiveSource('uText', img.bitmap);
+    return { frames, w, h };
+  };
+
+  // Backdrop: drifting rounded squares in violet, indigo and magenta.
+  const drift = await shader('neon-square-drift', W, H, { uColorA: hex(C.violet), uColorB: hex(C.indigo), uColorC: hex(C.magenta),
+    uBackgroundAlpha: 0, uCount: 9, uSpeed: 0.45, uGlow: 0.9, uFloorGlow: 0.2 });
+  // Between shots: the wand sweep, cyan swapped for violet.
+  const comet = await shader('comet-wand-sweep', SWEEP.width, H, { uAnimate: false, uProgress: 0, uCyanColor: hex(C.violet),
+    uCoreColor: hex(C.magenta), uVioletColor: hex(C.indigo), uBackgroundAlpha: 0, uY: 0.5, uThickness: 0.02, uSparkles: 28,
+    uTail: SWEEP.tail, uTilt: 0.08, uArch: 0.06 });
+  // Titles and the end card.
+  for (const s of shots) {
+    if (s.type === 'title' || s.type === 'end') s.ribbon = await headline(s.headline, 150);
+    if (s.type === 'splash') {
+      // The opening (docs/BRAND.md: a one-off reveal): the name igniting, in New York bold.
+      const img = await wordsImage(s.text, 160);
+      s.splash = await shader('neon-splash-burst', W, H, { uAnimate: false, uProgress: 0, uSize: 0.62,
+        uColorA: hex(C.pink), uColorB: hex(C.violet), uColorC: hex(C.magenta), uBackground: hex(C.page), uBackgroundAlpha: 0 });
+      s.splash.setLiveSource('uSubject', img.bitmap);
+    }
+  }
+  const icon = new Image();
+  icon.src = '/Swash/Assets.xcassets/AppIcon.appiconset/icon_512x512@2x.png';
+  await icon.decode().catch(() => {});
+
+  // The page behind it all: obsidian gradient and soft glows (as the screenshots).
+  const backdrop = document.createElement('canvas');
+  backdrop.width = W; backdrop.height = H;
+  {
+    const b = backdrop.getContext('2d');
+    const g = b.createLinearGradient(0, 0, 0, H); g.addColorStop(0, C.surface); g.addColorStop(1, C.page);
+    b.fillStyle = g; b.fillRect(0, 0, W, H);
+    const glow = (col, a, x, y, r) => {
+      const rg = b.createRadialGradient(x, y, 0, x, y, r);
+      rg.addColorStop(0, col + Math.round(a * 255).toString(16).padStart(2, '0')); rg.addColorStop(1, col + '00');
+      b.fillStyle = rg; b.fillRect(0, 0, W, H);
+    };
+    glow(C.fuchsia, 0.30, 1560, 60, 900); glow(C.pink, 0.14, 1000, -100, 700);
+    glow(C.violet, 0.28, 260, 900, 900); glow(C.indigo, 0.26, 900, 1250, 800);
+  }
+
+  // ---- The app window on the stage, and Flair's camera over it.
+  const WIN_PT = [1280, 800];
+  const BOARD = { scale: 1.2 };
+  BOARD.w = WIN_PT[0] * BOARD.scale; BOARD.h = WIN_PT[1] * BOARD.scale;
+  BOARD.x = (W - BOARD.w) / 2; BOARD.y = (H - BOARD.h) / 2;
+  const stageRect = ([x, y, w, h]) => ({ x: BOARD.x + x * BOARD.scale, y: BOARD.y + y * BOARD.scale, width: w * BOARD.scale, height: h * BOARD.scale });
+  const viewFor = (rec, frameName) => {
+    if (!frameName || frameName === 'stage') return { zoom: 1, scrollX: 0, scrollY: 0 };
+    if (!rec.frames[frameName]) throw new Error(`No framing "${frameName}" for ${rec.name}`);
+    const r = stageRect(rec.frames[frameName]);
+    // Some air around the framed region.
+    const pad = 0.08;
+    return frameRect({ x: r.x - r.width * pad, y: r.y - r.height * pad, width: r.width * (1 + 2 * pad), height: r.height * (1 + 2 * pad) }, STAGE);
+  };
+  const motionView = (id, from, to, u, ms, values) => {
+    const move = getCameraMove(id);
+    const defaults = Object.fromEntries(move.controls.map((c) => [c.name, c.default]));
+    return move.motion.view({ from, to, u, stage: STAGE, ms }, { ...defaults, ...(values || {}) });
+  };
+  const cameraAt = (s, lt) => {
+    let current = s.open ? viewFor(s.rec, s.open) : { zoom: 1, scrollX: 0, scrollY: 0 };
+    for (let i = 0; i < s.keys.length; i++) {
+      const k = s.keys[i], next = s.keys[i + 1];
+      if (lt < k.t) return current;
+      if (k.move) {
+        const to = viewFor(s.rec, k.frame);
+        if (lt < k.t + k.ms / 1000) return motionView(k.move, current, to, (lt - k.t) / (k.ms / 1000), k.ms, k.values);
+        current = to;
+      } else if (k.hold) {
+        const until = next ? next.t : Infinity;
+        const at = (t) => motionView(k.hold, current, current, clamp01((t - k.t) / (k.ms / 1000)), k.ms, k.values);
+        if (lt < until) return at(lt);
+        current = { ...at(until), blur: 0 };
+      }
+    }
+    return current;
+  };
+
+  const frameCache = new Map();
+  const footageFrame = async (rec, ft) => {
+    const i = Math.max(1, Math.min(rec.frameInfo.count, Math.round(ft * rec.frameInfo.fps) + 1));
+    const key = `${rec.name}/${i}`;
+    if (frameCache.has(key)) return frameCache.get(key);
+    const img = new Image();
+    img.src = `/build/app-preview/${rec.name}/frames/${String(i).padStart(5, '0')}.jpg`;
+    await img.decode();
+    frameCache.clear();
+    frameCache.set(key, img);
+    return img;
+  };
+
+  const roundRect = (c, x, y, w, h, r) => { c.beginPath(); c.roundRect(x, y, w, h, r); };
+
+  const drawFootage = async (s, lt) => {
+    const img = await footageFrame(s.rec, s.footage(lt));
+    const v = cameraAt(s, lt);
+    ctx.save();
+    // Camera: screen = (stage + scroll) × zoom, rolled about the middle by a handheld move.
+    if (v.roll) { ctx.translate(W / 2, H / 2); ctx.rotate(v.roll * Math.PI / 180); ctx.translate(-W / 2, -H / 2); }
+    ctx.setTransform(ctx.getTransform().multiply(new DOMMatrix([v.zoom, 0, 0, v.zoom, v.scrollX * v.zoom, v.scrollY * v.zoom])));
+    if (canFilter && v.blur > 0.5) ctx.filter = `blur(${Math.min(v.blur, 24) / 3}px)`;
+    // Window shadow, then the window clipped to its rounded corners.
+    ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 70; ctx.shadowOffsetY = 26;
+    ctx.fillStyle = '#ffffff';
+    roundRect(ctx, BOARD.x, BOARD.y, BOARD.w, BOARD.h, 16 * BOARD.scale); ctx.fill();
+    ctx.shadowColor = 'transparent';
+    roundRect(ctx, BOARD.x, BOARD.y, BOARD.w, BOARD.h, 16 * BOARD.scale); ctx.clip();
+    ctx.drawImage(img, BOARD.x, BOARD.y, BOARD.w, BOARD.h);
+    ctx.restore();
+    ctx.filter = 'none';
+    // Captions: one line in a pill at the bottom, fading and rising in.
+    for (const c of s.captionsAt) {
+      const u = (lt - c.t) / c.dur;
+      if (u < 0 || u > 1) continue;
+      const fade = Math.min(ease((lt - c.t) / 0.3), ease((c.t + c.dur - lt) / 0.3));
+      // Drawn whole, then faded as one layer: faded apart, the light text met a pill that the white
+      // window showed through, and the pill looked empty while it went.
+      if (!c.layer) {
+        const m = document.createElement('canvas').getContext('2d');
+        m.font = `600 44px ${SANS}`;
+        const tw = m.measureText(c.text).width, ph = 92, pw = tw + 88, pad = 60;
+        const layer = document.createElement('canvas');
+        layer.width = Math.ceil(pw + pad * 2); layer.height = ph + pad * 2;
+        const g = layer.getContext('2d');
+        g.shadowColor = 'rgba(0,0,0,0.5)'; g.shadowBlur = 40;
+        g.fillStyle = 'rgba(26,11,46,0.92)';
+        roundRect(g, pad, pad, pw, ph, ph / 2); g.fill();
+        g.shadowColor = 'transparent';
+        g.strokeStyle = 'rgba(238,107,255,0.45)'; g.lineWidth = 2; g.stroke();
+        g.font = `600 44px ${SANS}`;
+        g.fillStyle = C.ink; g.textBaseline = 'middle'; g.textAlign = 'center';
+        g.fillText(c.text, pad + pw / 2, pad + ph / 2 + 2);
+        c.layer = { canvas: layer, pw, ph, pad };
+      }
+      const { canvas, pw, pad } = c.layer;
+      const px = c.align === 'right' ? W - pw - 96 : (W - pw) / 2, py = H - 150 + (1 - fade) * 16;
+      ctx.save();
+      ctx.globalAlpha = fade;
+      ctx.drawImage(canvas, px - pad, py - pad);
+      ctx.restore();
+    }
+  };
+
+  const drawRibbonCard = (s, lt, withIcon) => {
+    const { frames, w, h } = s.ribbon;
+    // The ribbon swashes in over most of the shot and comes to rest before frosting away.
+    frames.update({ uProgress: 0.08 + 0.5 * ease(lt / (s.dur - SWEEP.lead - 0.15)) });
+    frames.render(lt);
+    const top = withIcon ? 330 : 380;
+    if (withIcon && icon.complete && icon.naturalWidth) {
+      const a = ease(lt / 0.5), size = 170;
+      ctx.save(); ctx.globalAlpha = a;
+      ctx.drawImage(icon, (W - size) / 2, top - 200 + (1 - a) * 20, size, size);
+      ctx.restore();
+    }
+    ctx.drawImage(frames.canvas, (W - w) / 2, top, w, h);
+    const a = ease((lt - 0.45) / 0.5);
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.font = `400 46px ${SANS}`; ctx.fillStyle = C.muted; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.fillText(s.subhead, W / 2, top + h + 10 + (1 - a) * 12);
+    ctx.restore();
+  };
+
+  const drawShot = async (s, lt) => {
+    if (s.type === 'footage') return drawFootage(s, lt);
+    if (s.type === 'title') return drawRibbonCard(s, lt, false);
+    if (s.type === 'end') return drawRibbonCard(s, lt, true);
+    if (s.type === 'splash') {
+      // The whole ignite plays out before the sweep out of the shot arrives.
+      s.splash.update({ uProgress: clamp01(lt / (s.dur - SWEEP.lead)) });
+      s.splash.render(lt);
+      ctx.drawImage(s.splash.canvas, 0, 0, W, H);
+    }
+  };
+
+  window.renderFrame = async (i) => {
+    const t = i / FPS;
+    ctx.globalAlpha = 1;
+    ctx.drawImage(backdrop, 0, 0);
+    drift.render(t);
+    ctx.globalAlpha = 0.55; ctx.drawImage(drift.canvas, 0, 0); ctx.globalAlpha = 1;
+    const idx = Math.max(0, shots.findIndex((s) => t < s.start + s.dur));
+    const s = shots[idx === -1 ? shots.length - 1 : idx];
+    const lt = t - s.start;
+    // Each shot fades in and out under the wand sweep at its edges (not at the very start or end).
+    const fadeIn = idx > 0 ? ease(lt / 0.3) : 1;
+    const fadeOut = idx < shots.length - 1 ? ease((s.dur - lt) / 0.3) : 1;
+    ctx.save();
+    ctx.globalAlpha = Math.min(fadeIn, fadeOut);
+    await drawShot(s, lt);
+    ctx.restore();
+    // The wand sweeps across each cut, its head mid-frame on the cut.
+    for (let k = 1; k < shots.length; k++) {
+      const u = (t - (shots[k].start - SWEEP.lead)) / SWEEP.dur;
+      if (u <= 0 || u >= 1) continue;
+      comet.update({ uProgress: SWEEP.from + (SWEEP.to - SWEEP.from) * u });
+      comet.render(t);
+      ctx.save();
+      ctx.globalAlpha = 1 - ease((u - 0.75) / 0.25);
+      ctx.drawImage(comet.canvas, SWEEP.width - W, 0, W, H, 0, 0, W, H);
+      ctx.restore();
+    }
+    return out.toDataURL('image/jpeg', 0.94);
+  };
+  window.previewInfo = { frames: Math.round(DURATION * FPS), fps: FPS, duration: DURATION, warnings };
+  for (const w of warnings) console.warn(w);
+  if (params.has('t')) await window.renderFrame(Math.round(Number(params.get('t')) * FPS));
+  window.previewReady = true;
+</script>
