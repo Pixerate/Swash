@@ -1,5 +1,16 @@
 # swash
 
+## 1.76.0
+
+### Minor Changes
+
+- 0f54a4f: In the Formatted editor, a Mermaid diagram now shows its source as a code box while the caret is in it, with the live diagram drawn below, and collapses back into the diagram once the caret leaves, as display maths does. Clicking or tapping a rendered diagram or formula opens it with the caret on its first line. On the Mac, a formula below a diagram you've opened no longer shows the diagram's image in its place. A diagram or formula being typed at the very end of a document no longer has its live rendering cut off.
+
+### Patch Changes
+
+- ec136c4: Fixes from the clean-Mac check: the widget's New Note no longer opens an empty "Folder" window; the share sheet shows the shared text, suggests a title from it (or the page's title) and shows Swash's icon; Finder thumbnails draw as a white page with the document's headings and text; Format › Insert Table adds a starter table; and Insert Table of Contents explains when the document has no headings instead of only beeping; and spaces typed at the end of a line in the Formatted view show as you type them.
+- 97fd2de: Swash Pro's plans are accent-filled buttons, so it's clear they're what you click to subscribe (PixerateAccount 0.5.2).
+
 ## 1.75.0
 
 ### Minor Changes
