@@ -44,8 +44,8 @@ async function swashTypeset(html, title) {
   if (diagrams.length > 0) {
     try {
       await swashLoadScript("mermaid.min.js");
-      mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "default",
-                           fontFamily: "-apple-system, Helvetica Neue, sans-serif" });
+      // Swash's diagram look (swash-mermaid.js), on white paper, fitted to the page
+      mermaid.initialize(swashMermaidConfig(false, 14, true));
       let count = 0;
       for (const code of diagrams) {
         count += 1;
@@ -54,6 +54,7 @@ async function swashTypeset(html, title) {
           const figure = document.createElement("div");
           figure.className = "mermaid";
           figure.innerHTML = svg;
+          swashMermaidFinish(figure.querySelector("svg"));
           code.parentElement.replaceWith(figure);
         } catch (error) {
           failures.push(String(error));

@@ -990,6 +990,8 @@ struct StyledTextView: UIViewRepresentable {
             let ready = pendingRichPreviews.filter { RichContentRenderer.cachedOutcome($0.request) != nil }
             guard !ready.isEmpty else { return }
             pendingRichPreviews.removeAll { pending in ready.contains { $0.request == pending.request } }
+            // A diagram that only had its badge so far fades in (RichPreviewFade)
+            let firstDiagrams = ready.filter { $0.request.kind == .mermaid && richPreviewMemory[$0.location] == nil }.map(\.location)
             if var blocks = lastBlocks {
                 for item in ready {
                     if let index = blocks.firstIndex(where: { NSLocationInRange(item.location, $0.range) }) {
@@ -1001,6 +1003,9 @@ struct StyledTextView: UIViewRepresentable {
                 forceFullRestyle = true
             }
             highlight(in: textView)
+            for location in firstDiagrams where richPreviewMemory[location] != nil {
+                RichPreviewFade.fadeIn(attachmentAt: storageRange(forRaw: NSRange(location: location, length: 0), in: textView).location, in: textView)
+            }
         }
 
         /// Rendered previews are drawn for one appearance; switching re-renders them.

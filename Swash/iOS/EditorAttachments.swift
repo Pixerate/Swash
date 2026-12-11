@@ -11,8 +11,13 @@
 import SwiftUI
 import UIKit
 
-final class ImageTextAttachment: NSTextAttachment, RawMarkdownAttachment {
+final class ImageTextAttachment: NSTextAttachment, RawMarkdownAttachment, FadingAttachment {
     static let fileTypeIdentifier = "com.pixerate.swash.image"
+    var fadeStart: CFTimeInterval? {
+        didSet { if fadeStart == nil { fadedImages = [:] } }
+    }
+    /// The image at each step of its fade (RichPreviewFade).
+    private var fadedImages: [Int: UIImage] = [:]
     let alt: String
     let urlString: String
     let rawMarkdown: String
@@ -28,6 +33,13 @@ final class ImageTextAttachment: NSTextAttachment, RawMarkdownAttachment {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func image(forBounds imageBounds: CGRect, textContainer: NSTextContainer?, characterIndex charIndex: Int) -> UIImage? {
+        let image = super.image(forBounds: imageBounds, textContainer: textContainer, characterIndex: charIndex)
+        let alpha = RichPreviewFade.alpha(since: fadeStart)
+        guard alpha < 1, let image else { return image }
+        return RichPreviewFade.faded(image, alpha: alpha, cache: &fadedImages)
     }
 }
 
