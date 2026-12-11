@@ -162,6 +162,8 @@ struct EditorAttachmentRequest {
         case table(source: String, headers: [String], alignments: [TableAlignment], rows: [[String]])
         case image(alt: String, urlString: String, rawMarkdown: String, width: CGFloat?)
         case mermaid(source: String, rawMarkdown: String)
+        /// A display-maths block (```math or $$…$$), drawn by KaTeX at `fontSize`.
+        case math(source: String, rawMarkdown: String, fontSize: CGFloat)
         case genui(block: GenUIParsedBlock, rawMarkdown: String)
     }
     let range: NSRange
@@ -252,6 +254,20 @@ final class MarkdownEditorStyler {
     private(set) var pendingRichPreviews: [(location: Int, request: RichContentRenderer.Request)] = []
     /// Identifies the editor, so a block's newer render request replaces its older queued one.
     var richPreviewOwner: ObjectIdentifier? = nil
+    /// The selection (raw offsets) while the text can be edited. A display-maths block holding it shows
+    /// its source, with the rendering below, instead of collapsing into the rendering.
+    var editingSelection: NSRange? = nil
+    /// The display-maths block (raw range, and whether its closing fence is there) left showing its
+    /// source because it holds the selection.
+    private(set) var revealedMath: (range: NSRange, closed: Bool)? = nil
+
+    /// Whether `selection` is inside a display-maths block at `range`: strictly between its ends, since
+    /// a caret at either end sits beside the collapsed formula. An unclosed block runs to the end of the
+    /// document, where the caret is while it is being typed, so its end counts.
+    static func selection(_ selection: NSRange, isInsideMath range: NSRange, closed: Bool) -> Bool {
+        let end = NSMaxRange(range)
+        return selection.location > range.location && (NSMaxRange(selection) < end || (!closed && NSMaxRange(selection) == end))
+    }
 
     typealias RichPreviewSlot = RichContentRenderer.RichPreviewSlot
 
@@ -380,8 +396,9 @@ final class MarkdownEditorStyler {
 
     private var fullRange: NSRange { NSRange(location: 0, length: storage.length) }
     
-    /// Reserves space below a display-math or Mermaid block's last line for its rendering, which the
-    /// layout manager draws there; requests the render when it is not cached yet.
+    /// Reserves space below a display-maths block's last line for its rendering, which the layout
+    /// manager draws there (while its source is shown for editing); requests the render when it is not
+    /// cached yet.
     private func addRichPreview(_ node: MarkdownNode, kind: RichContentRenderer.Kind) {
         guard RichContentRenderer.isAvailable, !node.literal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         // The block's content: between the opening and closing fences
@@ -813,6 +830,19 @@ final class MarkdownEditorStyler {
                 codeRanges.append(node.range)
                 return
             }
+            // Display maths shows only its rendering, like Mermaid. It stays a code box, so its source can
+            // be read and typed, while the caret is in it (with the rendering drawn below), without the
+            // renderer (Quick Look), or with nothing to render yet.
+            let closed = !fenced || node.markers.count > 1
+            let editingMath = language == "math" && editingSelection.map { Self.selection($0, isInsideMath: node.range, closed: closed) } == true
+            if language == "math", RichContentRenderer.isAvailable, !editingMath,
+               !node.literal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                setParagraphStyle(context, lineSpacing: 0, paragraphSpacing: 8, paragraphSpacingBefore: 8, over: node.range)
+                attachments.append(EditorAttachmentRequest(range: node.range, kind: .math(source: node.literal, rawMarkdown: source(node.range),
+                                                                                          fontSize: typography.scaled(16))))
+                codeRanges.append(node.range)
+                return
+            }
             if let genuiBlock = GenUIBlockParser.parse(info: info, source: node.literal) {
                 setParagraphStyle(context, lineSpacing: 0, paragraphSpacing: 8, paragraphSpacingBefore: 8, over: node.range)
                 attachments.append(EditorAttachmentRequest(range: node.range, kind: .genui(block: genuiBlock, rawMarkdown: source(node.range))))
@@ -848,7 +878,10 @@ final class MarkdownEditorStyler {
                 hideContinuationIndent(in: node.range, maxColumns: 4, includeFirstLine: true)
             }
             if language != "math" { highlightCode(in: node, language: language) }
-            if language == "math" { addRichPreview(node, kind: .displayMath) }
+            if editingMath {
+                revealedMath = (node.range, closed)
+                addRichPreview(node, kind: .displayMath)
+            }
             codeRanges.append(node.range)
 
         case .htmlBlock:

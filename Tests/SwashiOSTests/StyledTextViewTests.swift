@@ -212,6 +212,42 @@ final class StyledTextViewTests: XCTestCase {
         XCTAssertEqual(e.attachments().count, 0)
     }
 
+    /// Display maths shows only its rendering, like a Mermaid diagram: one attachment that stands for
+    /// its whole source, so the Markdown and the raw offsets after it are unchanged.
+    func testDisplayMathCollapsesIntoItsRendering() throws {
+        let markdown = "Intro\n\n$$\n\\sum_{i=1}^n i\n$$\n\n```math\nx^2\n```\n\nAfter"
+        let e = try editor(markdown)
+        let formulas = e.attachments().compactMap { $0.attachment as? ImageTextAttachment }.filter { $0.alt == "Math" }
+        XCTAssertEqual(formulas.map(\.rawMarkdown), ["$$\n\\sum_{i=1}^n i\n$$", "```math\nx^2\n```"])
+        XCTAssertFalse(e.storage.string.contains("\\sum"), "the LaTeX source isn't shown")
+        XCTAssertEqual(swashRawMarkdown(from: e.storage), markdown)
+        XCTAssertEqual(e.text, markdown)
+        e.caret(after: "After")
+        e.type("!")
+        XCTAssertEqual(e.text, markdown + "!", "typing after the formulas lands at the right raw offset")
+    }
+
+    /// A display-maths block shows its source while the caret is in it, so a formula can be typed into
+    /// what Insert › Math adds, and collapses into its rendering once the caret leaves.
+    func testDisplayMathShowsItsSourceWhileTheCaretIsInIt() throws {
+        let e = try editor("Intro\n\n$$\n\n$$\n\nAfter")
+        XCTAssertTrue(e.attachments().isEmpty, "an empty block stays a code box")
+        _ = e.textView.becomeFirstResponder()
+        e.select(raw: NSRange(location: "Intro\n\n$$\n".utf16.count, length: 0))
+        e.type("x^2")
+        XCTAssertEqual(e.text, "Intro\n\n$$\nx^2\n$$\n\nAfter")
+        XCTAssertTrue(e.storage.string.contains("x^2"), "the source shows while the caret is in the block")
+        XCTAssertTrue(e.attachments().isEmpty)
+        e.caret(after: "After")
+        e.pump(0.3)
+        let formulas = e.attachments().compactMap { $0.attachment as? ImageTextAttachment }.filter { $0.alt == "Math" }
+        XCTAssertEqual(formulas.map(\.rawMarkdown), ["$$\nx^2\n$$"], "leaving the block collapses it")
+        XCTAssertFalse(e.storage.string.contains("x^2"))
+        XCTAssertEqual(e.text, "Intro\n\n$$\nx^2\n$$\n\nAfter")
+        e.type("!")
+        XCTAssertEqual(e.text, "Intro\n\n$$\nx^2\n$$\n\nAfter!")
+    }
+
     // MARK: - Structural editing through the text view
 
     func testKeyboardBarCharacterIsAnUndoableKeystroke() throws {

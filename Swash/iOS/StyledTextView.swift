@@ -509,7 +509,34 @@ struct StyledTextView: UIViewRepresentable {
                     writingPartner.selectionDidChange(in: host)
                 }
                 scheduleInsertAffordanceTimer(in: styled)
+                if revealedMath != nil {
+                    // After the edit that moved it has been styled
+                    DispatchQueue.main.async { [weak self, weak styled] in
+                        guard let self, let styled else { return }
+                        self.collapseLeftMath(in: styled)
+                    }
+                }
             }
+        }
+
+        /// The display-maths block showing its source because the caret was in it (see
+        /// `MarkdownEditorStyler.editingSelection`).
+        private var revealedMath: (range: NSRange, closed: Bool)?
+
+        /// Restyles the display-maths block showing its source once the selection has left it, so it
+        /// collapses into its rendering again.
+        private func collapseLeftMath(in textView: StyledUITextView) {
+            guard let revealed = revealedMath, !isHighlighting, lastStyledText != nil else { return }
+            let selection = rawRange(forStorage: textView.selectedRange, in: textView)
+            guard !MarkdownEditorStyler.selection(selection, isInsideMath: revealed.range, closed: revealed.closed) else { return }
+            if var blocks = lastBlocks, let index = blocks.firstIndex(where: { NSLocationInRange(revealed.range.location, $0.range) }) {
+                blocks[index].source = "\u{0}" + blocks[index].source
+                lastBlocks = blocks
+            } else {
+                forceFullRestyle = true
+            }
+            revealedMath = nil
+            highlight(in: textView)
         }
 
         func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
@@ -731,8 +758,10 @@ struct StyledTextView: UIViewRepresentable {
             cachedParsedDocument = (rawText, parent.flavor, document)
             let styler = MarkdownEditorStyler(storage: storage, document: document)
             styler.typography = parent.typography
+            styler.editingSelection = textView.isEditable ? savedRawSelection : nil
             configureRichPreviews(styler, for: textView)
             styler.style()
+            revealedMath = styler.revealedMath
             collectRichPreviews(from: styler, fullPass: true)
             collapseAttachments(styler.attachments, shift: 0, in: textView)
             storage.endEditing()
@@ -802,8 +831,14 @@ struct StyledTextView: UIViewRepresentable {
 
             let styler = MarkdownEditorStyler(storage: storage, document: document, storageShift: shift)
             styler.typography = parent.typography
+            styler.editingSelection = textView.isEditable ? savedRawSelection : nil
             configureRichPreviews(styler, for: textView)
             styler.style(blocks: Array(blocks[firstStyled..<(blocks.count - suffix)]))
+            if let revealed = styler.revealedMath {
+                revealedMath = revealed
+            } else if let old = revealedMath, old.range.location >= start, old.range.location < end {
+                revealedMath = nil
+            }
             collectRichPreviews(from: styler, fullPass: false)
             collapseAttachments(styler.attachments, shift: shift, in: textView)
             storage.endEditing()
@@ -847,23 +882,9 @@ struct StyledTextView: UIViewRepresentable {
                     }
                     attachment = ImageTextAttachment(image: image, alt: alt, urlString: urlString, rawMarkdown: rawMarkdown)
                 case .mermaid(let source, let rawMarkdown):
-                    // Rendered by RichContentRenderer; the last good render (or a placeholder) stands in until it lands
-                    let location = request.range.location
-                    let render = RichContentRenderer.Request(kind: .mermaid, source: source, dark: textView.traitCollection.userInterfaceStyle == .dark, fontSize: 13)
-                    var image: UIImage
-                    switch RichContentRenderer.cachedOrRequest(render, owner: RichContentRenderer.RichPreviewSlot(owner: ObjectIdentifier(self), location: location)) {
-                    case .rendered(let rendered):
-                        image = rendered.image
-                        richPreviewMemory[location] = rendered
-                    case .failed:
-                        image = richPreviewMemory[location]?.image ?? MarkdownParser.placeholderImage(alt: "Mermaid Diagram")
-                    case nil:
-                        image = richPreviewMemory[location]?.image ?? MarkdownParser.placeholderImage(alt: "Mermaid Diagram")
-                        if RichContentRenderer.isAvailable { pendingRichPreviews.append((location, render)) }
-                    }
-                    let available = max(120, textView.bounds.width - textView.textContainerInset.left - textView.textContainerInset.right - 24)
-                    image = MarkdownParser.scaleImageForEditor(image, maxWidth: min(550, available))
-                    attachment = ImageTextAttachment(image: image, alt: "Mermaid Diagram", urlString: "", rawMarkdown: rawMarkdown)
+                    attachment = renderedAttachment(.mermaid, source: source, fontSize: 13, rawMarkdown: rawMarkdown, location: request.range.location, in: textView)
+                case .math(let source, let rawMarkdown, let fontSize):
+                    attachment = renderedAttachment(.displayMath, source: source, fontSize: fontSize, rawMarkdown: rawMarkdown, location: request.range.location, in: textView)
                 case .genui(let block, let rawMarkdown):
                     let image = MarkdownParser.placeholderImage(alt: "GenUI: \(block.kind.rawValue)")
                     attachment = ImageTextAttachment(image: image, alt: "GenUI: \(block.kind.rawValue)", urlString: "", rawMarkdown: rawMarkdown)
@@ -872,6 +893,30 @@ struct StyledTextView: UIViewRepresentable {
                 replacement.addAttributes(baseAttributes, range: NSRange(location: 0, length: replacement.length))
                 storage.replaceCharacters(in: range, with: replacement)
             }
+        }
+
+        /// A Mermaid or display-maths block's rendering, by RichContentRenderer. The last good render (or a
+        /// placeholder) stands in until it lands; a failed formula shows its error.
+        private func renderedAttachment(_ kind: RichContentRenderer.Kind, source: String, fontSize: CGFloat, rawMarkdown: String,
+                                        location: Int, in textView: StyledUITextView) -> NSTextAttachment {
+            let alt = kind.attachmentAlt
+            let render = RichContentRenderer.Request(kind: kind, source: source, dark: textView.traitCollection.userInterfaceStyle == .dark, fontSize: fontSize)
+            var image: UIImage
+            switch RichContentRenderer.cachedOrRequest(render, owner: RichContentRenderer.RichPreviewSlot(owner: ObjectIdentifier(self), location: location)) {
+            case .rendered(let rendered):
+                image = rendered.image
+                richPreviewMemory[location] = rendered
+            case .failed(let message):
+                image = kind == .mermaid
+                    ? richPreviewMemory[location]?.image ?? MarkdownParser.placeholderImage(alt: alt)
+                    : MarkdownParser.placeholderImage(alt: kind.failureSummary(message), symbol: "exclamationmark.triangle")
+            case nil:
+                image = richPreviewMemory[location]?.image ?? MarkdownParser.placeholderImage(alt: alt)
+                if RichContentRenderer.isAvailable { pendingRichPreviews.append((location, render)) }
+            }
+            let available = max(120, textView.bounds.width - textView.textContainerInset.left - textView.textContainerInset.right - 24)
+            image = MarkdownParser.scaleImageForEditor(image, maxWidth: min(550, available))
+            return ImageTextAttachment(image: image, alt: alt, urlString: "", rawMarkdown: rawMarkdown)
         }
 
         /// Bookkeeping after a styling pass: selection, scroll position, state.
