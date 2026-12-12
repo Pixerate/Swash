@@ -394,6 +394,22 @@ final class StyledTextViewTests: XCTestCase {
         XCTAssertEqual(e.text, "Hello\n world")
     }
 
+    /// Return at the visual start of a line that opens with hidden `**` moves the whole line down,
+    /// instead of leaving the marker behind (the caret is snapped past the hidden marker).
+    func testReturnBeforeHiddenBoldMovesTheWholeLine() throws {
+        let e = try editor("first\n**bold** rest")
+        e.caret(before: "**bold")
+        e.pressReturn()
+        XCTAssertEqual(e.text, "first\n\n**bold** rest")
+    }
+
+    func testReturnBeforeHiddenBoldInAHeadingMovesTheWholeLine() throws {
+        let e = try editor("first\n## **Bold** title")
+        e.caret(before: "## ")
+        e.pressReturn()
+        XCTAssertEqual(e.text, "first\n\n## **Bold** title")
+    }
+
     func testBackspaceAtItemStartUnformats() throws {
         let e = try editor("- item")
         e.caret(before: "item")

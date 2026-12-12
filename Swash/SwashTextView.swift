@@ -2849,7 +2849,19 @@ struct SwashTextView: NSViewRepresentable {
                     onCommit()
                     return true
                 }
-                return applyStructuralEdit(in: textView, actionName: "New Line") { MarkdownEditingCommands.newline(text: $0, selection: $1, document: self.cachedDocument(for: $0)) }
+                // At the start of a line that opens with hidden `**`, split before the marker (HiddenMarkerCaret)
+                var storageSelection = textView.selectedRange()
+                if parent.isStyled, let storage = textView.textStorage {
+                    storageSelection = HiddenMarkerCaret.beforeHiddenInlineOpener(storageSelection, in: storage.string as NSString) {
+                        isHiddenCharacter($0, in: storage)
+                    }
+                }
+                let moved = storageSelection != textView.selectedRange()
+                return applyStructuralEdit(in: textView, actionName: "New Line", storageSelection: storageSelection) { raw, selection in
+                    // A plain line gets no structural edit, so insert the newline here when the caret moved
+                    MarkdownEditingCommands.newline(text: raw, selection: selection, document: self.cachedDocument(for: raw))
+                        ?? (moved ? HiddenMarkerCaret.newline(in: raw, at: selection) : nil)
+                }
             } else if commandSelector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)) {
                 if writingPartner.acceptSuggestionAtCaret(in: textView, coordinator: self) { return true }
             } else if commandSelector == #selector(NSResponder.insertTab(_:)) {
@@ -2875,10 +2887,11 @@ struct SwashTextView: NSViewRepresentable {
         }
         
         /// Runs a structural editing command on the raw Markdown; returns false to fall back to the default key behaviour.
-        private func applyStructuralEdit(in textView: NSTextView, actionName: String, _ command: (String, NSRange) -> MarkdownEdit?) -> Bool {
+        private func applyStructuralEdit(in textView: NSTextView, actionName: String, storageSelection: NSRange? = nil,
+                                         _ command: (String, NSRange) -> MarkdownEdit?) -> Bool {
             guard parent.onCommit == nil, let storage = textView.textStorage else { return false }
             let raw = parent.isStyled ? buildRawMarkdown(from: storage) : textView.string
-            let rawSelection = rawRange(forStorage: textView.selectedRange(), in: textView)
+            let rawSelection = rawRange(forStorage: storageSelection ?? textView.selectedRange(), in: textView)
             guard let edit = command(raw, rawSelection) else { return false }
             applyEdit(in: textView, newRawText: edit.text, rawSelection: edit.selection, actionName: actionName)
             return true

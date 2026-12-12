@@ -325,9 +325,10 @@ struct StyledTextView: UIViewRepresentable {
         }
 
         /// Runs a structural editing command on the raw Markdown; false falls back to the default key behaviour.
-        private func applyStructuralEdit(in textView: StyledUITextView, actionName: String, _ command: (String, NSRange) -> MarkdownEdit?) -> Bool {
+        private func applyStructuralEdit(in textView: StyledUITextView, actionName: String, storageSelection: NSRange? = nil,
+                                         _ command: (String, NSRange) -> MarkdownEdit?) -> Bool {
             let raw = swashRawMarkdown(from: textView.textStorage)
-            let selection = rawRange(forStorage: textView.selectedRange, in: textView)
+            let selection = rawRange(forStorage: storageSelection ?? textView.selectedRange, in: textView)
             guard let edit = command(raw, selection) else { return false }
             if !isUpdatingFromSwiftUI, !textView.isWritingToolsActive, let host = partnerHost {
                 let diff = IOSWritingPartnerHost.rawDiff(from: raw, to: edit.text)
@@ -443,8 +444,16 @@ struct StyledTextView: UIViewRepresentable {
                   textView.markedTextRange == nil else { return true }
             textView.dismissBlockMenu()
             if replacement == "\n", range.length == 0 {
-                let handled = applyStructuralEdit(in: textView, actionName: "New Line") {
-                    MarkdownEditingCommands.newline(text: $0, selection: $1, document: cachedDocument(for: $0))
+                // At the start of a line that opens with hidden `**`, split before the marker (HiddenMarkerCaret)
+                let storage = textView.textStorage
+                let storageSelection = HiddenMarkerCaret.beforeHiddenInlineOpener(textView.selectedRange, in: storage.string as NSString) {
+                    isHiddenCharacter($0, in: storage)
+                }
+                let moved = storageSelection != textView.selectedRange
+                let handled = applyStructuralEdit(in: textView, actionName: "New Line", storageSelection: storageSelection) { raw, selection in
+                    // A plain line gets no structural edit, so insert the newline here when the caret moved
+                    MarkdownEditingCommands.newline(text: raw, selection: selection, document: cachedDocument(for: raw))
+                        ?? (moved ? HiddenMarkerCaret.newline(in: raw, at: selection) : nil)
                 }
                 if handled {
                     partnerDidChange(textView)
