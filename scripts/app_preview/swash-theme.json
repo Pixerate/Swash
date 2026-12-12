@@ -1,0 +1,48 @@
+{
+  "extends": "apple",
+  "id": "swash",
+  "colors": {
+    "page": "#0D061A",
+    "surface": "#1A0B2E",
+    "ink": "#F4EEFB",
+    "muted": "#A99CBD",
+    "accents": ["#8E51FF", "#6D63F0", "#EE6BFF"]
+  },
+  "fonts": {
+    "headline": "'New York', Georgia, serif",
+    "body": "'SF Pro', system-ui, sans-serif",
+    "files": [
+      { "family": "New York", "src": "/System/Library/Fonts/NewYork.ttf", "weight": "1 1000" },
+      { "family": "SF Pro", "src": "/System/Library/Fonts/SFNS.ttf", "weight": "1 1000" }
+    ]
+  },
+  "window": { "cornerRadius": 16, "shadow": { "color": "rgba(0,0,0,0.55)", "blur": 58, "y": 22 }, "scale": 0.889 },
+  "effects": {
+    "backdrop": {
+      "effect": "neon-square-drift",
+      "values": { "uBackgroundAlpha": 0, "uCount": 9, "uSpeed": 0.45, "uGlow": 0.9, "uFloorGlow": 0.2 },
+      "opacity": 0.55
+    },
+    "splash": {
+      "effect": "neon-splash-burst",
+      "values": { "uColorA": "#EC4899", "uColorB": "accent1", "uColorC": "accent3", "uBackgroundAlpha": 0, "uSize": 0.62 }
+    },
+    "headline": {
+      "effect": "swash-text",
+      "values": {
+        "uInk": "ink", "uSize": 0.6, "uBackgroundAlpha": 0, "uSparkle": 0.5,
+        "uTail": "#FFB38A", "uMid": "#ED6BFF", "uHead": "#B58CFF", "uFrostColor": "#BAA6FF", "uGlow": 0.45, "uOpacity": 0.92
+      },
+      "progress": [0.08, 0.58]
+    },
+    "cut": {
+      "effect": "comet-wand-sweep",
+      "ms": 1600,
+      "values": {
+        "uCyanColor": "accent1", "uCoreColor": "accent3", "uVioletColor": "accent2", "uBackgroundAlpha": 0,
+        "uY": 0.5, "uThickness": 0.02, "uSparkles": 28, "uTail": 0.35, "uTilt": 0.08, "uArch": 0.06
+      },
+      "overlay": { "atCut": 0.42, "overscan": { "left": 0.25 }, "fadeOut": 0.25 }
+    }
+  }
+}
