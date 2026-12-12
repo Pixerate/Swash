@@ -38,6 +38,15 @@ nonisolated enum MarkdownThumbnail {
     }
 
     static func draw(_ text: String, in context: CGContext, size: CGSize) {
+        // Quick Look's bitmap is `size` times the screen scale in pixels, with no scale applied
+        // to the context, so drawing in points filled only its bottom-left corner (GOTCHAS #203).
+        // Scale to the bitmap's pixels unless the context is already scaled.
+        let pixels = CGFloat(context.width) / size.width
+        let applied = abs(context.ctm.a)
+        if pixels > 0, applied > 0, abs(pixels - applied) > 0.01 {
+            context.scaleBy(x: pixels / applied, y: pixels / applied)
+        }
+
         let bounds = CGRect(origin: .zero, size: size)
         // A page is white whatever the appearance, as Finder draws text documents
         context.setFillColor(CGColor(gray: 1, alpha: 1))
