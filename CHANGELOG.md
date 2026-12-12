@@ -1,5 +1,11 @@
 # swash
 
+## 1.76.3
+
+### Patch Changes
+
+- 9d3aee7: Return at the start of a line that opens with bold (or another hidden marker, or in a heading) in Formatted mode now moves the whole line down, instead of leaving the `**` behind.
+
 ## 1.76.2
 
 ### Patch Changes
