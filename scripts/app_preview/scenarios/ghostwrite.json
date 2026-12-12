@@ -1,0 +1,85 @@
+{
+  "name": "ghostwrite",
+  "summary": "Rough notes become finished prose when you pause; one ⌘Z puts your words back.",
+  "launch": {
+    "document": "scripts/app_preview/scenarios/ghostwrite.md",
+    "args": [
+      "-writingPartnerMode",
+      "ghostwrite",
+      "-appearance",
+      "light",
+      "-typographyTextSize",
+      "20"
+    ]
+  },
+  "appearance": "light",
+  "window": {
+    "x": 80,
+    "y": 60,
+    "width": 1280,
+    "height": 800
+  },
+  "focusClick": [
+    0.5,
+    0.8
+  ],
+  "partner": [
+    {
+      "match": "met sam",
+      "replacement": "I met Sam about the launch. We agreed to ship on the Mac first and follow with iOS, so the screenshots need to be ready by Friday.",
+      "why": "Finished the thought"
+    },
+    {
+      "match": "pricing stays",
+      "replacement": "Pricing stays the same, with a discount on the yearly plan. I'll ask Jo about the free trial.",
+      "why": "Finished the thought"
+    }
+  ],
+  "actions": [
+    {
+      "key": "cmd+down",
+      "interval": 0.6
+    },
+    {
+      "wait": 1.5
+    },
+    {
+      "mark": "p1"
+    },
+    {
+      "type": "met sam re launch. agreed mac first, ios after. need screenshots by fri",
+      "cps": 36
+    },
+    {
+      "mark": "p1-typed"
+    },
+    {
+      "wait": 5
+    },
+    {
+      "mark": "p1-done"
+    },
+    {
+      "key": "return"
+    },
+    {
+      "key": "return"
+    },
+    {
+      "mark": "p2"
+    },
+    {
+      "type": "pricing stays same, yearly gets discount. ask jo about the trial",
+      "cps": 36
+    },
+    {
+      "mark": "p2-typed"
+    },
+    {
+      "wait": 7
+    },
+    {
+      "mark": "end"
+    }
+  ]
+}
