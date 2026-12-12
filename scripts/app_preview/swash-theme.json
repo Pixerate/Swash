@@ -8,6 +8,14 @@
     "muted": "#A99CBD",
     "accents": ["#8E51FF", "#6D63F0", "#EE6BFF"]
   },
+  "fonts": {
+    "headline": "'New York', Georgia, serif",
+    "body": "'SF Pro', system-ui, sans-serif",
+    "files": [
+      { "family": "New York", "src": "/System/Library/Fonts/NewYork.ttf", "weight": "1 1000" },
+      { "family": "SF Pro", "src": "/System/Library/Fonts/SFNS.ttf", "weight": "1 1000" }
+    ]
+  },
   "window": { "cornerRadius": 16, "shadow": { "color": "rgba(0,0,0,0.55)", "blur": 58, "y": 22 }, "scale": 0.889 },
   "effects": {
     "backdrop": {

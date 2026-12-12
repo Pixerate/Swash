@@ -6,8 +6,8 @@ shared tools:
 - **circus** (`@pixerate/circus`) records the app (`recordMacApp`), holds the App Store's delivery
   spec (the `mac-app-store-preview` destination preset, with its source) and uploads the preview
   (`uploadAppPreview`).
-- **flair** (`@pixerate/flair`) compiles the storyboard into a scene (`demoVideoScene`) with the
-  Swash theme and records it (`recordScene`).
+- **flair** (`@pixerate/flair`) renders the storyboard with `flair demo render`, which compiles it
+  into a scene (`demoVideoScene`) with the Swash theme and draws it in headless Chromium.
 - **media-core** (`@pixerate/media-core`) encodes the result to the spec, checks it
   (`transcodeToSpec`) and writes the poster frame (`extractFrame`).
 
@@ -18,7 +18,7 @@ What stays in Swash is what's particular to it:
 | `scenarios/<name>.json` | What to record, as a circus `DemoScenario`: the document (`launch.document`), launch arguments for the mode, appearance and text size, the window, where to click, and the typing and key presses with their marks. `partner` is Swash's own: the scripted writing partner's answers, passed as `-demoPartnerScript` (`Swash/DemoScriptedBandleader.swift`, Debug builds only), so Ghostwrite and Copyedit record with no account or network. |
 | `scenarios/<name>.md` | The documents typed into, exactly as they start. Keep the blank line at the end: an extra one is tidied away by the writing partner mid-recording and the text jumps up a line. The Markdown recording opens `scripts/app_store_samples/en-US/Launch Plan.md`. |
 | `previews/swash.json` | The storyboard, a flair `DemoVideo`: the stage, the theme, each recording's framings (regions of the 1280×800-point window for the camera), the timeline and the `poster`. |
-| `swash-theme.json` | The Swash theme: flair's `apple` theme with the brand's colours (`docs/BRAND.md`), the window's size on the stage, and the brand effects with their colours. |
+| `swash-theme.json` | The Swash theme: flair's `apple` theme with the brand's colours (`docs/BRAND.md`), its fonts, the window's size on the stage, and the brand effects with their colours. |
 | `make.mjs` | Runs it all. |
 
 ## Apple's rules these follow
@@ -60,13 +60,13 @@ still.
 
 ```bash
 node scripts/app_preview/make.mjs                          # → build/app-preview/swash-preview.mp4
-node scripts/app_preview/make.mjs --stills 2,8,14,20,27    # PNGs to look at, in build/app-preview/swash/stills
+node scripts/app_preview/make.mjs --stills 2,8,14,20,27    # PNGs and a contact sheet, in build/app-preview/swash/stills
 node scripts/app_preview/make.mjs --record                 # record every scenario again first
 ```
 
 The first run installs circus, flair, media-core and playwright-core into
-`build/app-preview/tools` (not the repository's packages) and Playwright's Chromium. It needs
-`ffmpeg` and `ffprobe` on the `PATH`.
+`build/app-preview/tools` (not the repository's packages), and Playwright's Chromium if flair finds
+no Chrome. It needs `ffmpeg` and `ffprobe` on the `PATH`.
 
 1. **Record.** Each recording the storyboard plays that has no `build/app-preview/<name>/footage.mov`
    is recorded with `recordMacApp` (`--record` records them all). It launches a Debug build of
@@ -75,8 +75,11 @@ The first run installs circus, flair, media-core and playwright-core into
    writing partner's introductions already seen, the default toolbar, no update check. The
    terminal running it needs Screen Recording and Accessibility permission. It takes over the
    keyboard and mouse for about 30 s a recording: don't touch them until it says it's done.
-2. **Render.** `demoVideoScene` compiles the storyboard with the recordings' marks and prints its
-   issues (errors stop it). `recordScene` renders it in headless Chromium at 30 fps.
+2. **Render.** The storyboard is written out as the plan flair takes,
+   `build/app-preview/swash/plan.json`: the theme merged onto `apple`, and each recording's
+   footage, marks and window size. `flair demo render` compiles it, prints its shots, warnings and
+   poster (errors stop it), and renders a master at 30 fps. To try a change to the plan by hand:
+   `node build/app-preview/tools/node_modules/@pixerate/flair/dist/cli.js demo render build/app-preview/swash/plan.json --check`.
 3. **Finalize.** `transcodeToSpec` encodes it to the `mac-app-store-preview` preset (limited-range
    yuv420p, H.264 High, a silent stereo AAC track), checks it and exits 1 if it misses. The poster
    is written as `swash-preview-poster.png`, and its timecode to `swash-preview.json`.
@@ -93,8 +96,9 @@ The first run installs circus, flair, media-core and playwright-core into
    `APP_STORE_CONNECT_API_KEY` (the `.p8` in Base64, as in `docs/RELEASING.md`) works in place of
    the path.
 
-Headlines use the theme's serif, New York, which Chromium doesn't have: until flair ships its
-theme fonts they are drawn in Georgia (GOTCHAS #204).
+Chromium has no Apple fonts, so the theme names macOS's own New York and SF Pro files
+(`/System/Library/Fonts/NewYork.ttf`, `SFNS.ttf`) in `fonts.files`, and flair embeds them in the
+words it draws. The repository holds no font files; render on a Mac (GOTCHAS #204).
 
 ## Changing it
 
