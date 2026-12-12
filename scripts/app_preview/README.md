@@ -98,7 +98,7 @@ no Chrome. It needs `ffmpeg` and `ffprobe` on the `PATH`.
 
 Chromium has no Apple fonts, so the theme names macOS's own New York and SF Pro files
 (`/System/Library/Fonts/NewYork.ttf`, `SFNS.ttf`) in `fonts.files`, and flair embeds them in the
-words it draws. The repository holds no font files; render on a Mac (GOTCHAS #204).
+words it draws. The repository holds no font files; render on a Mac (GOTCHAS #205).
 
 ## Changing it
 

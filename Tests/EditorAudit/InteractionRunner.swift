@@ -147,6 +147,27 @@ struct InteractionRunner {
         do { let b = TextBox("- item"); let tv = makeEditor(b); caretBefore("item", in: tv)
              tv.doCommand(by: #selector(NSResponder.deleteBackward(_:))); pump()
              log("backspace-at-list-start", "- item", b.text, expect: "item") }
+        // 7b. Return at the start of a line that opens with hidden bold moves the whole line down
+        do { let b = TextBox("first\n**bold** rest"); let tv = makeEditor(b)
+             tv.setSelectedRange(NSRange(location: (tv.string as NSString).range(of: "\n").location + 1, length: 0)); pump()
+             tv.doCommand(by: #selector(NSResponder.insertNewline(_:))); pump()
+             log("enter-before-hidden-bold", "first\n**bold** rest", b.text, "the ** must move down with its line", expect: "first\n\n**bold** rest") }
+        do { let b = TextBox("**bold** rest"); let tv = makeEditor(b)
+             tv.setSelectedRange(NSRange(location: 0, length: 0)); pump()
+             tv.doCommand(by: #selector(NSResponder.insertNewline(_:))); pump()
+             log("enter-before-hidden-bold-first-line", "**bold** rest", b.text, expect: "\n**bold** rest") }
+        do { let b = TextBox("## **Bold** title"); let tv = makeEditor(b)
+             tv.setSelectedRange(NSRange(location: 0, length: 0)); pump()
+             let at = tv.selectedRange().location
+             tv.doCommand(by: #selector(NSResponder.insertNewline(_:))); pump()
+             log("enter-before-hidden-bold-in-heading", "## **Bold** title", b.text, "caret snapped to \(at); heading prefix stays with its line", expect: "\n## **Bold** title") }
+        do { let b = TextBox("## Title"); let tv = makeEditor(b)
+             tv.setSelectedRange(NSRange(location: 0, length: 0)); pump()
+             tv.doCommand(by: #selector(NSResponder.insertNewline(_:))); pump()
+             log("enter-at-heading-start", "## Title", b.text, expect: "\n## Title") }
+        do { let b = TextBox("- **bold** item"); let tv = makeEditor(b); caretAfter("item", in: tv)
+             tv.doCommand(by: #selector(NSResponder.insertNewline(_:))); pump(); tv.insertText("next", replacementRange: tv.selectedRange()); pump()
+             log("enter-after-bold-list-item", "- **bold** item", b.text, expect: "- **bold** item\n- next") }
         // 8. Arrow keys across hidden markers: count presses to move from before 'x' to after 'y' in 'x **b** y'
         do { let b = TextBox("x **b** y"); let tv = makeEditor(b); caretAfter("x", in: tv)
              var presses = 0; let target = (tv.string as NSString).range(of: " y").location
