@@ -1,7 +1,97 @@
 {
   "name": "swash",
-  "poster": 0,
-  "summary": "One preview: Swash ignites, Ghostwrite rewrites rough notes and ⌘Z puts them back, Copyedit fixes slips behind you, and Markdown draws its diagrams, tables and maths. It plays the ghostwrite, copyedit and markdown recordings.",
+  "stage": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30
+  },
+  "theme": "swash",
+  "recordings": {
+    "markdown": {
+      "framings": {
+        "window": [
+          0,
+          0,
+          1280,
+          800
+        ],
+        "diagram": [
+          10,
+          166,
+          600,
+          190
+        ],
+        "table": [
+          10,
+          367,
+          420,
+          170
+        ],
+        "maths": [
+          15,
+          545,
+          520,
+          90
+        ]
+      }
+    },
+    "copyedit": {
+      "framings": {
+        "window": [
+          0,
+          0,
+          1280,
+          800
+        ],
+        "p1-left": [
+          0,
+          110,
+          700,
+          150
+        ],
+        "p1-right": [
+          270,
+          110,
+          700,
+          150
+        ],
+        "p1": [
+          0,
+          60,
+          1050,
+          260
+        ]
+      }
+    },
+    "ghostwrite": {
+      "framings": {
+        "window": [
+          0,
+          0,
+          1280,
+          800
+        ],
+        "p1": [
+          0,
+          110,
+          860,
+          160
+        ],
+        "p2": [
+          0,
+          180,
+          860,
+          160
+        ],
+        "both": [
+          0,
+          40,
+          1100,
+          320
+        ]
+      }
+    }
+  },
   "timeline": [
     {
       "type": "splash",
@@ -135,7 +225,9 @@
       "type": "end",
       "dur": 3.4,
       "headline": "Just write.",
-      "subhead": "Some features need a subscription."
+      "subhead": "Some features need a subscription.",
+      "icon": "Swash/Assets.xcassets/AppIcon.appiconset/icon_512x512@2x.png"
     }
-  ]
+  ],
+  "poster": 0
 }

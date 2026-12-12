@@ -1,0 +1,95 @@
+{
+  "name": "copyedit",
+  "summary": "A partner a few words behind you fixes spelling and punctuation as you type, on your Mac.",
+  "launch": {
+    "document": "scripts/app_preview/scenarios/copyedit.md",
+    "args": [
+      "-writingPartnerMode",
+      "copyedit",
+      "-appearance",
+      "light",
+      "-typographyTextSize",
+      "20"
+    ]
+  },
+  "appearance": "light",
+  "window": {
+    "x": 80,
+    "y": 60,
+    "width": 1280,
+    "height": 800
+  },
+  "focusClick": [
+    0.5,
+    0.8
+  ],
+  "partner": [
+    {
+      "match": "draft",
+      "fixes": [
+        {
+          "find": "Teh",
+          "replace": "The",
+          "kind": "spelling"
+        },
+        {
+          "find": "friday",
+          "replace": "Friday",
+          "kind": "spelling"
+        },
+        {
+          "find": "its nearly",
+          "replace": "it's nearly",
+          "kind": "punctuation"
+        },
+        {
+          "find": "their.",
+          "replace": "there.",
+          "kind": "wrong-word"
+        },
+        {
+          "find": "Lets",
+          "replace": "Let's",
+          "kind": "punctuation"
+        },
+        {
+          "find": "recieve",
+          "replace": "receive",
+          "kind": "spelling"
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "key": "cmd+down",
+      "interval": 0.6
+    },
+    {
+      "wait": 1.5
+    },
+    {
+      "mark": "p1"
+    },
+    {
+      "type": "Teh draft is due on friday and its nearly their. ",
+      "cps": 36
+    },
+    {
+      "mark": "half"
+    },
+    {
+      "type": "Lets keep the intro short so readers recieve the point quickly.",
+      "cps": 36
+    },
+    {
+      "mark": "p1-typed"
+    },
+    {
+      "wait": 4
+    },
+    {
+      "mark": "end"
+    }
+  ]
+}

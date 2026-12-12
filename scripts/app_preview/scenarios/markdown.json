@@ -1,0 +1,53 @@
+{
+  "name": "markdown",
+  "summary": "Plain Markdown that draws its own diagrams, tables and maths as you write.",
+  "launch": {
+    "document": "scripts/app_store_samples/en-US/Launch Plan.md",
+    "args": [
+      "-writingPartnerMode",
+      "off",
+      "-appearance",
+      "light",
+      "-typographyTextSize",
+      "15"
+    ]
+  },
+  "appearance": "light",
+  "window": {
+    "x": 80,
+    "y": 60,
+    "width": 1280,
+    "height": 800
+  },
+  "focusClick": [
+    0.6,
+    0.11
+  ],
+  "actions": [
+    {
+      "key": "cmd+up",
+      "interval": 0.6
+    },
+    {
+      "wait": 1.5
+    },
+    {
+      "mark": "top"
+    },
+    {
+      "wait": 5
+    },
+    {
+      "mark": "bottom"
+    },
+    {
+      "wait": 5
+    },
+    {
+      "mark": "end"
+    },
+    {
+      "wait": 0.5
+    }
+  ]
+}
