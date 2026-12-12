@@ -1,5 +1,11 @@
 # swash
 
+## 1.76.2
+
+### Patch Changes
+
+- 0a9a965: Fix Markdown thumbnails in Finder drawing small in the bottom-left corner of the page on Retina displays.
+
 ## 1.76.1
 
 ### Patch Changes
