@@ -362,6 +362,8 @@ final class MarkdownEditorStyler {
             let lineText = text.substring(with: lineRange)
             let s = MarkdownFormatting.structure(of: lineText)
             guard s.content.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+            // A bullet or number with no space after it is still being typed: it stays text
+            if s.format != .taskList, let last = s.marker.unicodeScalars.last, last != " ", last != "\t" { continue }
             let glyph: String
             var color: PlatformColor? = nil
             switch s.format {
@@ -723,6 +725,35 @@ final class MarkdownEditorStyler {
 
     // MARK: - Blocks
 
+    private func styleParagraph(_ node: MarkdownNode, _ context: BlockContext) {
+        let inList = context.listDepth > 0
+        let paragraphSpacing: CGFloat = inList ? (context.isTightList ? 6 : 4) : 4
+        setParagraphStyle(context, lineSpacing: 5, paragraphSpacing: paragraphSpacing, over: node.range)
+        apply(context.inline, to: node.range)
+        hideContinuationIndent(in: node.range, maxColumns: nil)
+        styleInlines(node, context.inline)
+    }
+
+    /// Whether `markers` is one block marker with no space or tab after it and nothing else after it on
+    /// its line, such as a `#`, `>`, `-` or `1.` just typed. CommonMark makes each an empty block, but
+    /// hiding it would hide the character as it's typed; it's styled as text until a space follows.
+    /// Caret-independent, so moving the caret never restyles it.
+    private func isBareMarker(_ markers: [NSRange]) -> Bool {
+        guard markers.count == 1, let marker = markers.first, marker.length > 0 else { return false }
+        let end = NSMaxRange(marker)
+        guard end <= text.length else { return false }
+        let last = text.character(at: end - 1)
+        guard ![0x20, 0x09, 0x0A, 0x0D].contains(last) else { return false }
+        return end == text.length || [0x0A, 0x0D].contains(text.character(at: end))
+    }
+
+    /// Whether a setext heading's underline is a single `-` or `=` (trailing spaces aside): typed under
+    /// a line, it's far more often the start of a list item or a rule than a heading.
+    private func isOneCharacterUnderline(_ node: MarkdownNode) -> Bool {
+        guard let underline = node.markers.last else { return false }
+        return source(underline).trimmingCharacters(in: .whitespacesAndNewlines).count == 1
+    }
+
     private func styleBlock(_ node: MarkdownNode, _ context: BlockContext) {
         switch node.kind {
         case .document:
@@ -737,13 +768,15 @@ final class MarkdownEditorStyler {
             codeRanges.append(node.range)
 
         case .paragraph:
-            let inList = context.listDepth > 0
-            let lineSpacing: CGFloat = 5
-            let paragraphSpacing: CGFloat = inList ? (context.isTightList ? 6 : 4) : 4
-            setParagraphStyle(context, lineSpacing: lineSpacing, paragraphSpacing: paragraphSpacing, over: node.range)
-            apply(context.inline, to: node.range)
-            hideContinuationIndent(in: node.range, maxColumns: nil)
-            styleInlines(node, context.inline)
+            styleParagraph(node, context)
+
+        case .heading(_, true) where isOneCharacterUnderline(node),
+             .heading(_, false) where node.children.isEmpty && isBareMarker(node.markers),
+             .blockQuote where node.children.isEmpty && isBareMarker(node.markers),
+             .listItem(nil) where node.children.isEmpty && isBareMarker(node.markers):
+            // A block marker typed alone (`#`, `>`, `-`, `1.`, or a one-character setext underline
+            // under a line) stays the character that was typed until a space follows it
+            styleParagraph(node, context)
 
         case .heading(let level, let setext):
             var inline = context.inline
@@ -822,7 +855,12 @@ final class MarkdownEditorStyler {
             inner.indent = context.indent + 24
             let markers = node.markers
             if let bullet = markers.first {
-                let markerRange = markers.count > 1 ? NSUnionRange(bullet, markers[1]) : bullet
+                var markerRange = markers.count > 1 ? NSUnionRange(bullet, markers[1]) : bullet
+                // An empty task's `[ ]` marker runs to its line break (the engine accepts a newline
+                // after `]`). Hiding the break would leave the line with nothing the caret can rest
+                // on, so a click there landed on the next line.
+                while markerRange.length > 0, NSMaxRange(markerRange) <= text.length,
+                      [0x0A, 0x0D].contains(text.character(at: NSMaxRange(markerRange) - 1)) { markerRange.length -= 1 }
                 let glyph: String
                 var color: PlatformColor? = nil
                 if let task = task {
