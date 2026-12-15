@@ -1435,7 +1435,7 @@ struct InteractionRunner {
                  let choiceTitles = overlayClick?.choicesView?.rows.map(\.item.title).joined(separator: "|") ?? "none"
                  log("writing-partner-click-opens-choices", "click on 'form'",
                      "text=\(boxClick.text) choices=\(choiceTitles) shownDuringClick=\(shownDuringClick.value) shown=\(coordClick.writingPartner.suggestions.map(\.edit.original).joined())",
-                     expect: "text=\(initial) choices=Use “from”|Use “for”|Keep “form” shownDuringClick= shown=form")
+                     expect: "text=\(initial) choices=Use “from”|Use “for”|Keep “form”|Learn Spelling shownDuringClick= shown=form")
                  // The callout doesn't sit on the word's line
                  if let choicesFrame = overlayClick?.choicesView?.frame,
                     let wordRect = MacWritingPartnerHost.host(for: tvClick)?.partnerRects(forRaw: (initial as NSString).range(of: "form")).first {
