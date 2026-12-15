@@ -268,6 +268,12 @@ struct StyledTextView: UIViewRepresentable {
             writingPartner.didChange(in: host)
         }
 
+        /// After a size change: the partner's drawing, and its open choices, follow the text.
+        func refreshPartnerLayout() {
+            refreshPartnerDrawing()
+            if let host = partnerHost { writingPartner.relayoutChoices(in: host) }
+        }
+
         /// Restyling moves the text: the partner's underlines, marks and cursor follow it.
         func refreshPartnerDrawing() {
             guard let host = partnerHost, let overlay = host.existingOverlay else { return }
@@ -711,17 +717,25 @@ struct StyledTextView: UIViewRepresentable {
 
         /// Typing next to a hidden marker must not inherit its collapsed font or clear colour.
         private func sanitizeTypingAttributes(_ textView: UITextView) {
-            var attributes = textView.typingAttributes
-            var changed = false
-            if let font = attributes[.font] as? UIFont, font.pointSize < 1 {
-                attributes[.font] = baseFont
-                changed = true
+            let attributes = textView.typingAttributes
+            let hidden = (attributes[.font] as? UIFont).map { $0.pointSize < 1 } == true
+                || (attributes[.foregroundColor] as? UIColor) == .clear
+                || attributes[.hiddenMarkerFont] != nil || attributes[.hiddenMarkerColor] != nil
+            if hidden {
+                textView.typingAttributes = EditorTypingAttributes.sanitized(attributes, fallbackFont: baseFont, fallbackColor: UIColor.label)
             }
-            if let color = attributes[.foregroundColor] as? UIColor, color == .clear {
-                attributes[.foregroundColor] = UIColor.label
-                changed = true
-            }
-            if changed { textView.typingAttributes = attributes }
+        }
+
+        /// After a styling pass, text typed at an empty selection takes the restyled font and colour
+        /// at the caret (a heading's size), not the plain body font it then grows out of on the next pass.
+        func typingAttributesAfterStyling(in textView: UITextView) -> [NSAttributedString.Key: Any] {
+            var attributes = baseAttributes
+            guard textView.selectedRange.length == 0, textView.markedTextRange == nil,
+                  let style = EditorTypingAttributes.typingStyle(at: textView.selectedRange.location, in: textView.textStorage,
+                                                                 fallbackFont: baseFont, fallbackColor: UIColor.label) else { return attributes }
+            attributes[.font] = style.font
+            attributes[.foregroundColor] = style.color
+            return attributes
         }
 
         // MARK: Styling
@@ -961,7 +975,7 @@ struct StyledTextView: UIViewRepresentable {
             }
             lastSelection = restored
             isHighlighting = false
-            textView.typingAttributes = baseAttributes
+            textView.typingAttributes = typingAttributesAfterStyling(in: textView)
             applyFocus(in: textView)
             if parent.writingOptions.typewriter, !isCaretCentringHeld {
                 centerCaret(in: textView)
@@ -1299,7 +1313,13 @@ final class StyledUITextView: MarkdownEditingTextView {
             coordinator?.updateColumnInsets(in: self)
             if widthChanged {
                 needsOverlayLayout = true
-                if !isFirstLayout { coordinator?.widthChanged(in: self) }
+                if !isFirstLayout {
+                    coordinator?.widthChanged(in: self)
+                    // The text settles at its new width a pass later (a fold, a rotation): measure
+                    // the partner's marks and open choices again then, or they stay where the
+                    // old layout had them
+                    DispatchQueue.main.async { [weak self] in self?.coordinator?.refreshPartnerLayout() }
+                }
             }
         }
         // Tables and badge buttons are content subviews: they scroll with the text, so they only

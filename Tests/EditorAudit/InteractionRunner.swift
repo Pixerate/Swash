@@ -2469,6 +2469,72 @@ struct InteractionRunner {
                 "caret line at \(caretMid) of \(clip.bounds.height)", expect: "centred=true")
         }
 
+        // Typed text goes in at its styled size: typing attributes follow each restyle, and a hidden
+        // marker gives the font it had (a heading's), not the body font
+        do {
+            func fontSize(_ tv: NSTextView, _ i: Int) -> CGFloat { (tv.textStorage!.attribute(.font, at: i, effectiveRange: nil) as? NSFont)?.pointSize ?? 0 }
+            for (id, text, expected) in [("empty-heading", "## ", "20"), ("heading", "# Title", "24"), ("paragraph", "Some text", "14"),
+                                         ("after-bold", "Plain **bold**", "14 regular"), ("after-code-span", "Plain `code`", "14 regular")] {
+                let b = TextBox(text); let tv = makeEditor(b)
+                tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0)); pump()
+                var sizes: [String] = []
+                for ch in "abc" {
+                    tv.insertText(String(ch), replacementRange: tv.selectedRange())
+                    let at = tv.selectedRange().location - 1
+                    let typed = fontSize(tv, at)
+                    pump(0.05)
+                    let font = tv.textStorage!.attribute(.font, at: at, effectiveRange: nil) as! NSFont
+                    let styled = font.pointSize
+                    let regular = !font.fontDescriptor.symbolicTraits.contains(.bold) && !font.fontDescriptor.symbolicTraits.contains(.monoSpace)
+                    sizes.append(typed == styled ? "\(Int(styled))\(expected.hasSuffix("regular") ? (regular ? " regular" : " styled") : "")" : "\(Int(typed))→\(Int(styled))")
+                }
+                log("typing-keeps-styled-size-\(id)", text, Set(sizes).sorted().joined(separator: ","), "typed→styled size of each character", expect: expected)
+            }
+            // Return at the end of a heading: the new line is body text from its first character
+            let b = TextBox("## Heading"); let tv = makeEditor(b)
+            tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0)); pump()
+            tv.doCommand(by: #selector(NSResponder.insertNewline(_:))); pump()
+            tv.insertText("x", replacementRange: tv.selectedRange())
+            let at = tv.selectedRange().location - 1
+            let typed = fontSize(tv, at); pump()
+            log("typing-after-heading-return", "## Heading", "\(Int(typed))→\(Int(fontSize(tv, at)))", expect: "14→14")
+        }
+
+        // Code block text follows the appearance at draw time, whatever appearance was current when it
+        // was styled: frozen to the light appearance it was black in dark mode
+        do {
+            func resolved(_ color: NSColor?, _ name: NSAppearance.Name) -> String {
+                var white: CGFloat = -1
+                NSAppearance(named: name)!.performAsCurrentDrawingAppearance { white = color?.usingColorSpace(.genericGray)?.whiteComponent ?? -1 }
+                return white > 0.5 ? "light" : "dark"
+            }
+            for styledUnder in [NSAppearance.Name.aqua, .darkAqua] {
+                let saved = NSAppearance.current
+                NSAppearance.current = NSAppearance(named: styledUnder)
+                let b = TextBox("Intro\n\n```\nplain text\n```\n\n```\n```"); let tv = makeEditor(b)
+                NSAppearance.current = saved
+                let at = (tv.string as NSString).range(of: "plain").location
+                let color = tv.textStorage!.attribute(.foregroundColor, at: at, effectiveRange: nil) as? NSColor
+                // Typing in an empty block
+                let empty = (tv.string as NSString).range(of: "```\n```").location + 4
+                tv.setSelectedRange(NSRange(location: empty, length: 0)); pump()
+                tv.insertText("z", replacementRange: tv.selectedRange())
+                let z = tv.selectedRange().location - 1
+                let typed = tv.textStorage!.attribute(.foregroundColor, at: z, effectiveRange: nil) as? NSColor
+                pump()
+                let restyled = tv.textStorage!.attribute(.foregroundColor, at: z, effectiveRange: nil) as? NSColor
+                log("code-block-typed-text-follows-appearance-\(styledUnder == .aqua ? "styled-light" : "styled-dark")", "",
+                    "light:\(resolved(restyled, .aqua)) dark:\(resolved(restyled, .darkAqua)) typing-dark:\(resolved(tv.typingAttributes[.foregroundColor] as? NSColor, .darkAqua))",
+                    expect: "light:dark dark:light typing-dark:light")
+                log("code-block-text-follows-appearance-\(styledUnder == .aqua ? "styled-light" : "styled-dark")", "",
+                    "light:\(resolved(color, .aqua)) dark:\(resolved(color, .darkAqua)) typed-light:\(resolved(typed, .aqua)) typed-dark:\(resolved(typed, .darkAqua))",
+                    "text colour resolved in each appearance (light = light-coloured text)",
+                    expect: "light:dark dark:light typed-light:dark typed-dark:light")
+            }
+            log("preview-code-block-text", "", "light:\(resolved(CodeBlockView.plainTextColor(dark: false), .darkAqua)) dark:\(resolved(CodeBlockView.plainTextColor(dark: true), .aqua))",
+                "Preview colour for each scheme, resolved under the other appearance", expect: "light:dark dark:light")
+        }
+
         // SWA-82: Partner style settings section should not render the redundant treatment description footer
         do {
             let sectionHost = NSHostingView(rootView: Form { WritingPartnerStyleSection(level: .copyedit) }
