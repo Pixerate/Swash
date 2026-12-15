@@ -477,6 +477,17 @@ struct StyledTextView: UIViewRepresentable {
                     return false
                 }
             }
+            // `-[]` + space → `- [ ] `, text after a bare `- [ ]`, and ``` → a closed code block (TypingShortcuts)
+            if range.length == 0, !isUpdatingFromSwiftUI,
+               TypingShortcuts.mayApply(typing: replacement, before: range.location, in: textView.textStorage.string as NSString) {
+                let handled = applyStructuralEdit(in: textView, actionName: "Typing", storageSelection: range) {
+                    TypingShortcuts.edit(typing: replacement, text: $0, selection: $1)
+                }
+                if handled {
+                    partnerDidChange(textView)
+                    return false
+                }
+            }
             // The person's own typing, for the writing partner (GOTCHAS #78): not SwiftUI updates or Writing Tools
             if !isUpdatingFromSwiftUI, !textView.isWritingToolsActive, let host = partnerHost {
                 writingPartner.willType(replacement, inRaw: rawRange(forStorage: range, in: textView), host: host)
