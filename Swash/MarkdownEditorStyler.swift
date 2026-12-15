@@ -90,6 +90,75 @@ extension NSAttributedString.Key {
     /// Marks the last character of a display-math or Mermaid block; the layout manager draws the
     /// rendered formula or diagram in the paragraph spacing reserved below that line.
     static let richPreview = NSAttributedString.Key("SwashRichPreviewKey")
+    /// On a hidden marker: the font it had before it was collapsed, so text typed beside the marker
+    /// takes the styling of the text it belongs to (a heading's size) rather than the plain body font.
+    static let hiddenMarkerFont = NSAttributedString.Key("SwashHiddenMarkerFontKey")
+    /// On a hidden marker: the colour it had before it was made clear.
+    static let hiddenMarkerColor = NSAttributedString.Key("SwashHiddenMarkerColorKey")
+}
+
+/// Typing attributes in Edit Text. The editor restyles after each keystroke, on the next run-loop
+/// turn, so a typed character first appears in the typing attributes and only then takes its styled
+/// font; when those disagree, text visibly changes size as it's typed.
+enum EditorTypingAttributes {
+    /// `base` with `alpha`, following the appearance at draw time, unlike `withAlphaComponent` on an AppKit
+    /// system colour, which resolves it once against `NSAppearance.current` (GOTCHAS #61).
+    static func dynamic(_ base: PlatformColor, alpha: CGFloat) -> PlatformColor {
+        #if os(macOS)
+        return NSColor(name: nil) { appearance in
+            var resolved = base
+            appearance.performAsCurrentDrawingAppearance { resolved = base.usingColorSpace(.sRGB) ?? base }
+            return resolved.withAlphaComponent(alpha)
+        }
+        #else
+        return UIColor { traits in
+            base.resolvedColor(with: traits).withAlphaComponent(alpha)
+        }
+        #endif
+    }
+
+    /// Code block text, a slightly softened label colour in both appearances.
+    static let codeText = dynamic(.primaryTextColor, alpha: 0.85)
+    /// Code block box fill and border.
+    static let codeFill = dynamic(.textColor, alpha: 0.04)
+    static let codeBorder = dynamic(.textColor, alpha: 0.12)
+    /// Inline code background.
+    static let inlineCodeBackground = dynamic(.textColor, alpha: 0.08)
+
+    /// Replaces a hidden marker's collapsed font and clear colour with the ones it had before it was
+    /// hidden (`fallbackFont`/`fallbackColor` when it has none, or when the attributes have none), and drops
+    /// the marker keys.
+    static func sanitized(_ attributes: [NSAttributedString.Key: Any], fallbackFont: PlatformFont, fallbackColor: PlatformColor) -> [NSAttributedString.Key: Any] {
+        var attributes = attributes
+        if let font = attributes[.font] as? PlatformFont, font.pointSize < 1 {
+            attributes[.font] = (attributes[.hiddenMarkerFont] as? PlatformFont) ?? fallbackFont
+        }
+        if let color = attributes[.foregroundColor] as? PlatformColor, color == .clear {
+            attributes[.foregroundColor] = (attributes[.hiddenMarkerColor] as? PlatformColor) ?? fallbackColor
+        }
+        // Without a colour, text draws black in either appearance
+        if attributes[.foregroundColor] == nil { attributes[.foregroundColor] = fallbackColor }
+        if attributes[.font] == nil { attributes[.font] = fallbackFont }
+        attributes[.hiddenMarkerFont] = nil
+        attributes[.hiddenMarkerColor] = nil
+        return attributes
+    }
+
+    /// The font and colour text typed at an empty selection at `location` gets, read from the styled
+    /// storage as the text system does: the character before the caret, or at the start of a
+    /// paragraph its first character. Nil when there is no character to read.
+    static func typingStyle(at location: Int, in storage: NSAttributedString, fallbackFont: PlatformFont, fallbackColor: PlatformColor) -> (font: PlatformFont, color: PlatformColor)? {
+        let string = storage.string as NSString
+        guard storage.length > 0, location >= 0, location <= storage.length else { return nil }
+        var index = location - 1
+        let atParagraphStart = location == 0 || string.character(at: location - 1) == 0x0A
+        if atParagraphStart, location < storage.length, string.character(at: location) != 0x0A {
+            index = location
+        }
+        guard index >= 0, storage.attribute(.attachment, at: index, effectiveRange: nil) == nil else { return nil }
+        let attributes = sanitized(storage.attributes(at: index, effectiveRange: nil), fallbackFont: fallbackFont, fallbackColor: fallbackColor)
+        return ((attributes[.font] as? PlatformFont) ?? fallbackFont, (attributes[.foregroundColor] as? PlatformColor) ?? fallbackColor)
+    }
 }
 
 /// A rendered formula or diagram shown under its source in Edit Text.
@@ -499,6 +568,13 @@ final class MarkdownEditorStyler {
     private func hide(_ range: NSRange) {
         let r = valid(range)
         guard r.length > 0 else { return }
+        // Remember what the marker looked like, for typing beside it (EditorTypingAttributes)
+        storage.enumerateAttribute(.font, in: r) { value, run, _ in
+            if let font = value as? PlatformFont, font.pointSize >= 1 { storage.addAttribute(.hiddenMarkerFont, value: font, range: run) }
+        }
+        storage.enumerateAttribute(.foregroundColor, in: r) { value, run, _ in
+            if let color = value as? PlatformColor, color != .clear { storage.addAttribute(.hiddenMarkerColor, value: color, range: run) }
+        }
         storage.addAttribute(.font, value: PlatformFont.systemFont(ofSize: 0.01), range: r)
         storage.addAttribute(.foregroundColor, value: PlatformColor.clear, range: r)
     }
@@ -563,7 +639,7 @@ final class MarkdownEditorStyler {
             storage.addAttribute(.backgroundColor, value: PlatformColor.systemYellow.withAlphaComponent(0.35), range: r)
         }
         if style.keyboard {
-            storage.addAttribute(.backgroundColor, value: PlatformColor.textColor.withAlphaComponent(0.08), range: r)
+            storage.addAttribute(.backgroundColor, value: EditorTypingAttributes.inlineCodeBackground, range: r)
         }
     }
 
@@ -934,10 +1010,10 @@ final class MarkdownEditorStyler {
                 return
             }
             var inner = context
-            pushBox(&inner, over: node.range, fill: PlatformColor.textColor.withAlphaComponent(0.04), borderColor: PlatformColor.textColor.withAlphaComponent(0.12),
+            pushBox(&inner, over: node.range, fill: EditorTypingAttributes.codeFill, borderColor: EditorTypingAttributes.codeBorder,
                     borderWidth: 0.5, leftBorderWidth: 3, padding: 8, leftPadding: 12)
             setParagraphStyle(inner, lineSpacing: 4, paragraphSpacing: 6, paragraphSpacingBefore: 4, over: node.range)
-            apply(InlineStyle(size: typography.scaled(14), mono: true, color: PlatformColor.primaryTextColor.withAlphaComponent(0.85)), to: node.range)
+            apply(InlineStyle(size: typography.scaled(14), mono: true, color: EditorTypingAttributes.codeText), to: node.range)
             if fenced {
                 for marker in node.markers { hideMarker(marker, collapseLine: true) }
                 // Language badge, drawn at the top-right of the first visible line of the block
@@ -1068,7 +1144,8 @@ final class MarkdownEditorStyler {
             s.mono = true
             if s.link == nil { s.color = typography.accentColor }
             apply(s, to: node.range)
-            for marker in node.markers { hideMarker(marker) }
+            // The hidden backticks keep the surrounding style, which text typed beside them takes
+            for marker in node.markers { apply(style, to: marker); hideMarker(marker) }
             codeRanges.append(node.range)
         case .emphasis:
             var s = style

@@ -107,7 +107,8 @@ struct IOSContentView: View {
                 }
             }
         }
-        .modifier(IOSDocumentFeatures(model: features, text: document.text, editor: editor, partnerPaused: $partnerPaused))
+        .modifier(IOSDocumentFeatures(model: features, text: document.text, editor: editor, partnerPaused: $partnerPaused,
+                                        document: activity))
         .sheet(isPresented: $showingSettings) {
             IOSSettingsView()
         }
@@ -130,7 +131,11 @@ struct IOSContentView: View {
         } message: {
             Text(renameError ?? "")
         }
-        .onChange(of: fileURL) { _, _ in renamedFileURL = nil }
+        .onChange(of: fileURL) { _, newURL in
+            renamedFileURL = nil
+            // Saved for the first time, renamed or moved: the writing partner mode goes with it (GOTCHAS #208)
+            if let newURL { activity.fileURL = newURL }
+        }
         .alert("Couldn’t Resolve Conflict", isPresented: Binding(
             get: { conflictError != nil },
             set: { if !$0 { conflictError = nil } }
@@ -189,6 +194,8 @@ struct IOSContentView: View {
                                                                    select: sceneActions.selectViewMode))
         .focusedSceneValue(\.documentActivity, activity.activity)
         .focusedSceneValue(\.writingAids, WritingAidsControl(activity))
+        // Edit › Writing Partner and its shortcuts change this document's mode (GOTCHAS #208)
+        .focusedSceneValue(\.writingPartnerMode, WritingPartnerModeControl(activity))
         .focusedSceneValue(\.showProPaywall, sceneActions.showProPaywall)
         .onChange(of: partnerPaused) { _, paused in
             editor.setPartnerPaused(paused)
@@ -469,7 +476,7 @@ struct IOSContentView: View {
     /// overflow; New Document, Undo / Redo and Find join them when there's room.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        IOSDocumentToolbar(model: features, text: document.text, editor: editor,
+        IOSDocumentToolbar(model: features, text: document.text, editor: editor, document: activity,
                            regularWidth: horizontalSizeClass == .regular,
                            isWriting: barIsWriting, aids: activity.aidsBinding,
                            distractionFree: $distractionFree, partnerPaused: $partnerPaused,
@@ -562,6 +569,8 @@ struct IOSContentView: View {
         }
         if let movedTo {
             renamedFileURL = movedTo
+            // The document's writing partner mode goes with it (GOTCHAS #208)
+            activity.fileURL = movedTo
         } else if let error = moveError ?? coordinatorError {
             renameError = "“\(sourceURL.lastPathComponent)” couldn’t be renamed. \(error.localizedDescription)"
         }

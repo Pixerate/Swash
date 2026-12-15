@@ -1,5 +1,15 @@
 # swash
 
+## 1.77.0
+
+### Minor Changes
+
+- 5efe9b1: Writing partner: clicking or tapping a marked word now opens its choices (each suggestion, Keep as Written, Learn Spelling) in a small callout beside the word instead of applying the fix; accept with Tab, ⌥⏎ or a choice. Block suggestions such as "Make a heading" appear as a callout pointing at the lines they would change, never over the line you're typing on. The offer to pause the partner now waits until you've undone (or redone) several of its fixes within a couple of minutes, rather than appearing after the first undo.
+
+### Patch Changes
+
+- a443b3d: Mac: Save on a new document now offers the title of its first heading as the file name, and notes made with a `swash://new` link ask where to save instead of saving into a temporary folder. The bubble menu no longer looks like it has an extra border: it's a soft capsule with round highlights.
+
 ## 1.76.5
 
 ### Patch Changes
