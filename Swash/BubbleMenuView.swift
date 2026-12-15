@@ -301,8 +301,8 @@ struct BubbleMenuView: View {
                 }
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        // The same inset on every side keeps the capsule highlights concentric with the menu
+        .padding(BubbleMenuBackground.inset)
         .animation(.spring(response: 0.28, dampingFraction: 0.72), value: activeFormats)
         .animation(.spring(response: 0.28, dampingFraction: 0.72), value: activeCodeFormat)
         .animation(.spring(response: 0.28, dampingFraction: 0.72), value: activeHeadingLevel)
@@ -358,7 +358,7 @@ struct BubbleMenuView: View {
             .padding(.horizontal, 6)
             .frame(height: 28)
             .background(current != nil ? Color.accentColor.opacity(0.12) : Color.clear)
-            .cornerRadius(6)
+            .clipShape(Capsule()) // concentric with the menu (BubbleMenuBackground)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -444,7 +444,7 @@ struct BubbleMenuView: View {
             .padding(.horizontal, 6)
             .frame(height: 28)
             .background(Color.accentColor.opacity(0.12))
-            .cornerRadius(6)
+            .clipShape(Capsule()) // concentric with the menu (BubbleMenuBackground)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -482,7 +482,7 @@ struct BubbleMenuView: View {
             .padding(.horizontal, 6)
             .frame(height: 28)
             .background(Color.accentColor.opacity(0.12))
-            .cornerRadius(6)
+            .clipShape(Capsule()) // concentric with the menu (BubbleMenuBackground)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -665,23 +665,20 @@ struct ImageAltTextPopoverView: View {
     }
 }
 
-/// Liquid Glass on macOS 26 and later (#72); the material and hairline before that.
+/// A capsule, so the 28 pt capsule highlights `inset` inside it share its centres of curvature
+/// (a rounded rectangle with smaller-radius highlights read as a frame inside a frame).
+/// No Liquid Glass: over a flat text view its rim read as a second, hard border (#72 adopted it).
+/// A material with a soft shadow lifts the menu off the page without an outline.
 private struct BubbleMenuBackground: ViewModifier {
+    static let inset: CGFloat = 6
+
+    @Environment(\.colorScheme) private var colorScheme
+
     func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content.glassEffect(.regular, in: .rect(cornerRadius: 12))
-        } else {
-            content
-                .background(
-                    RoundedRectangle(cornerRadius: 10)
-                        .fill(.ultraThinMaterial)
-                        .shadow(color: Color.black.opacity(0.15), radius: 8, x: 0, y: 4)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(Color.primary.opacity(0.1), lineWidth: 0.5)
-                )
-        }
+        content
+            .background(.regularMaterial, in: Capsule())
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.14), radius: 10, x: 0, y: 4)
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.3 : 0.06), radius: 1.5, x: 0, y: 0.5)
     }
 }
 
@@ -708,7 +705,7 @@ struct BubbleButton: View {
             .foregroundColor(isActive ? Color.accentColor : (isHovered ? .primary : .primary.opacity(0.75)))
             .frame(width: 28, height: 28)
             .background(isActive ? Color.accentColor.opacity(0.15) : (isHovered ? Color.primary.opacity(0.1) : Color.clear))
-            .cornerRadius(6)
+            .clipShape(Capsule()) // concentric with the menu (BubbleMenuBackground)
         }
         .buttonStyle(.plain)
         .onHover { hovering in
