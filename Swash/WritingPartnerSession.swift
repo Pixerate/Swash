@@ -1255,13 +1255,26 @@ final class WritingPartnerSession {
 
     private func presentChoices(_ choices: PartnerChoices, in host: any WritingPartnerHost) {
         shownChoices = choices
+        guard placeChoices(choices, in: host) else { return }
+        announce("\(choices.label). " + choices.items.map(\.title).joined(separator: ", "), in: host)
+    }
+
+    /// Puts the open choices back beside their word once the text has moved under them (the
+    /// iPhone Duo folding or unfolding, a rotation, a window resize).
+    func relayoutChoices(in host: any WritingPartnerHost) {
+        guard let choices = shownChoices else { return }
+        placeChoices(choices, in: host)
+    }
+
+    @discardableResult
+    private func placeChoices(_ choices: PartnerChoices, in host: any WritingPartnerHost) -> Bool {
         let rects = host.partnerRects(forRaw: choices.range)
-        guard let anchor = rects.first ?? host.partnerCaretRect(atRaw: choices.range.location) else { return }
+        guard let anchor = rects.first ?? host.partnerCaretRect(atRaw: choices.range.location) else { return false }
         host.partnerCanvas?.showChoices(choices, at: anchor) { [weak self, weak host] action in
             guard let self, let host else { return }
             self.choose(action, in: host)
         }
-        announce("\(choices.label). " + choices.items.map(\.title).joined(separator: ", "), in: host)
+        return true
     }
 
     /// Closes the choices, leaving the mark (or offer) as it was.

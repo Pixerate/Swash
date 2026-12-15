@@ -266,6 +266,12 @@ struct StyledTextView: UIViewRepresentable {
             writingPartner.didChange(in: host)
         }
 
+        /// After a size change: the partner's drawing, and its open choices, follow the text.
+        func refreshPartnerLayout() {
+            refreshPartnerDrawing()
+            if let host = partnerHost { writingPartner.relayoutChoices(in: host) }
+        }
+
         /// Restyling moves the text: the partner's underlines, marks and cursor follow it.
         func refreshPartnerDrawing() {
             guard let host = partnerHost, let overlay = host.existingOverlay else { return }
@@ -1297,7 +1303,13 @@ final class StyledUITextView: MarkdownEditingTextView {
             coordinator?.updateColumnInsets(in: self)
             if widthChanged {
                 needsOverlayLayout = true
-                if !isFirstLayout { coordinator?.widthChanged(in: self) }
+                if !isFirstLayout {
+                    coordinator?.widthChanged(in: self)
+                    // The text settles at its new width a pass later (a fold, a rotation): measure
+                    // the partner's marks and open choices again then, or they stay where the
+                    // old layout had them
+                    DispatchQueue.main.async { [weak self] in self?.coordinator?.refreshPartnerLayout() }
+                }
             }
         }
         // Tables and badge buttons are content subviews: they scroll with the text, so they only
