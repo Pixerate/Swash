@@ -95,5 +95,12 @@ const jsonLd = {
         for (const el of document.querySelectorAll('[data-reveal]')) watch.observe(el);
       })();
     </script>
+    {/* Nitpick: Option+Shift+N opens the feedback overlay, but only for someone running a local
+        uchiage-runners daemon that accepts this page. The overlay ships in this site's own bundle and
+        is loaded only then; for everyone else the loader does nothing. */}
+    <script>
+      import { installNitpickLoader } from '@pixerate/nitpick/loader';
+      installNitpickLoader({ app: 'swash' });
+    </script>
   </body>
 </html>

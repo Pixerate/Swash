@@ -16,6 +16,7 @@
     "@astrojs/node": "^11.2.0",
     "@astrojs/svelte": "^9.1.7",
     "@pixerate/flair": "^0.157.3",
+    "@pixerate/nitpick": "^0.10.1",
     "@slopmachine/svelte": "^1.4.0",
     "@tailwindcss/vite": "^4.3.5",
     "astro": "^7.4.14",
