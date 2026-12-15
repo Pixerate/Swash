@@ -291,8 +291,13 @@ final class WritingPartnerSession {
         let hasPro = (testingBandleader != nil && testingBandleaderHasPro)
             || MainActor.assumeIsolated { WritingBandleaderFactory.overrideBandleader != nil }
             || WritingBandleaderFactory.isPixerateAvailable()
-        return WritingPartnerDefaults.effectiveMode(defaults, hasPro: hasPro)
+        let stored = document?()?.storedPartnerMode ?? WritingPartnerDefaults.storedMode(defaults)
+        return stored.effective(isSubscribed: hasPro, canCopyedit: WritingBandleaderFactory.isCopyeditAvailable())
     }
+
+    /// The open document this session's editor shows, whose own mode it follows (GOTCHAS #206).
+    /// Set by the editor's coordinator; nil (tests, previews) follows the app-wide default.
+    var document: (@MainActor () -> DocumentActivityModel?)?
 
     private struct Step {
         var voice: WritingPartnerVoice
@@ -322,6 +327,7 @@ final class WritingPartnerSession {
     var partner: any WritingPartner
     private nonisolated(unsafe) var defaultsObserver: NSObjectProtocol?
     private nonisolated(unsafe) var availabilityObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var documentModeObserver: NSObjectProtocol?
     private var lastEffectiveMode: WritingPartnerMode
     /// Where a mark was just accepted: its paragraph is reviewed again once the fix has played.
     private var reviewAfterFix: Int?
@@ -349,6 +355,14 @@ final class WritingPartnerSession {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.handleDefaultsDidChange() }
         }
+        // A mode chosen in a document: its own sessions catch up, other documents' see no change
+        self.documentModeObserver = NotificationCenter.default.addObserver(
+            forName: WritingPartnerDocumentModes.didChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.handleDefaultsDidChange() }
+        }
     }
 
     /// Nonisolated: an isolated deinit crashes on the iOS Simulator (GOTCHAS #103).
@@ -356,6 +370,7 @@ final class WritingPartnerSession {
         if let undoObserver { NotificationCenter.default.removeObserver(undoObserver) }
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         if let availabilityObserver { NotificationCenter.default.removeObserver(availabilityObserver) }
+        if let documentModeObserver { NotificationCenter.default.removeObserver(documentModeObserver) }
     }
 
     private func handleDefaultsDidChange() {
@@ -433,7 +448,10 @@ final class WritingPartnerSession {
             return
         }
         WritingPartnerDefaults.setIntroShown(true, defaults)
+        // First-run setup: the choice is the default for every document (GOTCHAS #206), and this
+        // document's too if it had one of its own
         defaults.set(chosenMode.rawValue, forKey: WritingPartnerDefaults.mode)
+        if let document = document?(), document.chosenPartnerMode != nil { document.choosePartnerMode(chosenMode) }
         hideIntroduction(in: host)
         if chosenMode != .off {
             prewarmBandleaderIfNeeded(in: host)
@@ -451,12 +469,17 @@ final class WritingPartnerSession {
         }
     }
 
-    /// Dismisses the first-run introduction ("Not now" / Escape), remembering `.off` in `UserDefaults`.
+    /// Dismisses the first-run introduction ("Not now" / Escape), turning the partner off in this
+    /// document only (GOTCHAS #206); without a document (tests), off becomes the default.
     @discardableResult
     func dismissIntroduction(in host: (any WritingPartnerHost)? = nil) -> Bool {
         guard hasActiveIntroduction else { return false }
         WritingPartnerDefaults.setIntroShown(true, defaults)
-        defaults.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
+        if let document = document?() {
+            document.choosePartnerMode(.off)
+        } else {
+            defaults.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
+        }
         pendingBoundaries = []
         pendingPasteRanges = []
         cancelFix()

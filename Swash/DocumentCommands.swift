@@ -168,11 +168,17 @@ struct DocumentMenuCommands: Commands {
     #endif
     @AppStorage("statusStatistic") private var statistic: StatusStatistic = .words
     @FocusedValue(\.isDocumentWriting) private var isDocumentWriting
-    @AppStorage(WritingPartnerDefaults.mode) private var storedPartnerMode: WritingPartnerMode = .copyedit
+    /// The app-wide default; the focused document's own mode (`partnerMode`) wins (GOTCHAS #206).
+    @AppStorage(WritingPartnerDefaults.mode) private var defaultPartnerMode: WritingPartnerMode = .copyedit
+    @FocusedValue(\.writingPartnerMode) private var partnerMode
 
     private var proBridge: WritingPartnerProBridge { .shared }
+    /// The focused document's mode before Swash Pro gating.
+    private var storedPartnerMode: WritingPartnerMode {
+        partnerMode?.storedMode(default: defaultPartnerMode) ?? defaultPartnerMode
+    }
     private var effectivePartnerMode: WritingPartnerMode { proBridge.effectiveMode(for: storedPartnerMode) }
-    private var partnerMenuEnabled: Bool { handler != nil && (isDocumentWriting ?? false) }
+    private var partnerMenuEnabled: Bool { handler != nil && partnerMode != nil && (isDocumentWriting ?? false) }
     /// The partner is on in a document being written: the items below also need something to act on.
     private var partnerIsWorking: Bool { partnerMenuEnabled && effectivePartnerMode != .off }
     private var menuState: PartnerMenuState { partnerMenuState ?? PartnerMenuState() }
@@ -186,7 +192,7 @@ struct DocumentMenuCommands: Commands {
                         get: { effectivePartnerMode == mode },
                         set: { isOn in
                             guard isOn else { return }
-                            proBridge.selectMode(mode) {
+                            proBridge.selectMode(mode, for: partnerMode?.model) {
                                 handler?(.showProPaywall)
                             }
                         }

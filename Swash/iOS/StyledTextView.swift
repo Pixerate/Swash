@@ -183,6 +183,8 @@ struct StyledTextView: UIViewRepresentable {
         init(_ parent: StyledTextView) {
             self.parent = parent
             super.init()
+            // The partner follows this document's own mode (GOTCHAS #206)
+            writingPartner.document = { [weak self] in self?.parent.controller.activity }
         }
 
         /// Nonisolated: an isolated deinit crashes on the iOS Simulator (GOTCHAS #103).

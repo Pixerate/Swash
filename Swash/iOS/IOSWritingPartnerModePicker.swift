@@ -14,10 +14,14 @@ import SwiftUI
 struct IOSWritingPartnerModePicker: View {
     var proBridge: WritingPartnerProBridge = .shared
     var previewMode: WritingPartnerMode? = nil
+    /// The document the picker chooses for (GOTCHAS #206): the choice changes it alone.
+    var document: DocumentActivityModel? = nil
     var isPaused: Binding<Bool>
+    /// The default, for a document that hasn't chosen a mode of its own.
+    @AppStorage(WritingPartnerDefaults.mode) private var defaultMode: WritingPartnerMode = .copyedit
     var onShowEdits: () -> Void
     var onDone: () -> Void
-    @AppStorage(WritingPartnerDefaults.mode) private var storedMode: WritingPartnerMode = .copyedit
+    private var storedMode: WritingPartnerMode { document?.storedPartnerMode(default: defaultMode) ?? defaultMode }
     @AppStorage(WritingPartnerDefaults.style) private var style = WritingPartnerDefaults.defaultStyle
     @State private var showingPaywall = false
 
@@ -96,7 +100,7 @@ struct IOSWritingPartnerModePicker: View {
         // The cards already show what each mode does, so the first-use introduction (#314) isn't needed
         WritingPartnerDefaults.markIntroduced(mode)
         if previewMode == nil {
-            proBridge.selectMode(mode, onPaywall: { showingPaywall = true })
+            proBridge.selectMode(mode, for: document, onPaywall: { showingPaywall = true })
         }
         onDone()
     }

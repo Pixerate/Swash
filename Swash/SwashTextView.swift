@@ -2042,6 +2042,8 @@ struct SwashTextView: NSViewRepresentable {
         init(_ parent: SwashTextView) {
             self.parent = parent
             super.init()
+            // The partner follows this document's own mode (GOTCHAS #206)
+            writingPartner.document = { [weak self] in self?.parent.controller?.activity }
             NotificationCenter.default.addObserver(self, selector: #selector(handleRemoveCurrentTable(_:)), name: .removeCurrentTable, object: nil)
             NotificationCenter.default.addObserver(self, selector: #selector(handleWindowWillClose(_:)), name: NSWindow.willCloseNotification, object: nil)
             NotificationCenter.default.addObserver(self, selector: #selector(handleAppWillTerminate(_:)), name: NSApplication.willTerminateNotification, object: nil)

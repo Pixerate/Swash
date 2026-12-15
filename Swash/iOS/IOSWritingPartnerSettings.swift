@@ -4,8 +4,9 @@
 //
 //  The writing partner's preferences in Settings › Writing on iPhone and iPad (#109, #229, #384):
 //  the Mac's Settings › Writing sections, worded for touch (undo instead of ⌘Z, the edit menu
-//  instead of Tab). The mode itself is chosen from the Writing menu in the toolbar (#379), so there
-//  is no mode switch here, and while the partner is off only its style is shown.
+//  instead of Tab). Each document's mode is chosen from the Writing menu in the toolbar (#379); the
+//  switch here is only the mode new documents start with (GOTCHAS #206). While that's off, only the
+//  style is shown.
 //
 
 #if os(iOS)
@@ -50,12 +51,15 @@ struct IOSWritingPartnerSettingsSections: View {
         if activeStoredMode.isOn {
             lines.append(WritingPartnerMode.copyeditUnavailableReason)
         } else {
-            lines.append("The writing partner is off. Turn it on from the Writing menu while writing; its other settings show here once it’s on.")
+            lines.append("New documents start with the writing partner off. Turn it on in a document from the Writing menu while writing; its other settings show here once it’s on for new documents.")
         }
         return lines.joined(separator: "\n\n")
     }
 
     var body: some View {
+        Section {
+            WritingPartnerDefaultModePicker(mode: Binding(get: { activeStoredMode }, set: { mode = $0 }))
+        }
         if effectiveMode.isOn {
             onSections
         } else {

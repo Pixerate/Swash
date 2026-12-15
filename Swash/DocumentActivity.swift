@@ -69,7 +69,16 @@ final class DocumentActivityModel {
     /// tests and previews.
     @ObservationIgnored let defaults: UserDefaults
     /// The file shown, so a shortcut can reach a document that's already open (`model(at:)`).
-    @ObservationIgnored var fileURL: URL?
+    /// Setting it also reads this document's remembered writing partner mode the first time, keeps
+    /// an untitled document's choice once it's saved, and carries the choice along a rename or move
+    /// (`WritingPartnerDocumentModes`).
+    @ObservationIgnored var fileURL: URL? {
+        didSet { fileURLDidChange(from: oldValue) }
+    }
+    /// The writing partner mode chosen in this document, or nil while it follows the app-wide
+    /// default (`WritingPartnerDefaults.mode`, Settings). Changed only by `choosePartnerMode(_:)`,
+    /// so other open documents keep theirs (GOTCHAS #206).
+    private(set) var chosenPartnerMode: WritingPartnerMode?
     /// What a shortcut asked this document's aids to be when it starts writing (`OpenDocumentIntent`).
     @ObservationIgnored private(set) var requestedAids: WritingAidsRequest
 
@@ -213,8 +222,53 @@ final class DocumentActivityModel {
         for model in openDocuments { model.applyStartingAids() }
     }
 
+    // MARK: Writing partner mode (GOTCHAS #206)
+
+    /// This document's mode before Swash Pro gating: its own choice, or the default. Views that
+    /// show it read the default through `@AppStorage` and pass it in, so they update when it changes.
+    func storedPartnerMode(default defaultMode: WritingPartnerMode) -> WritingPartnerMode {
+        chosenPartnerMode ?? defaultMode
+    }
+
+    /// This document's mode before Swash Pro gating, reading the default from `defaults`.
+    var storedPartnerMode: WritingPartnerMode {
+        storedPartnerMode(default: WritingPartnerDefaults.storedMode(defaults))
+    }
+
+    /// Chooses `mode` for this document alone (the toolbar switch, Edit › Writing Partner, its
+    /// shortcuts, "Not now"), remembers it for the file, and tells its editors. The default and
+    /// other open documents are left as they are.
+    func choosePartnerMode(_ mode: WritingPartnerMode) {
+        guard mode != chosenPartnerMode else { return }
+        chosenPartnerMode = mode
+        if let fileURL { WritingPartnerDocumentModes.setMode(mode, for: fileURL, in: defaults) }
+        WritingPartnerDocumentModes.setOpenDocument(ObjectIdentifier(self), isOn: mode.isOn)
+        NotificationCenter.default.post(name: WritingPartnerDocumentModes.didChange, object: self)
+    }
+
+    private func fileURLDidChange(from oldURL: URL?) {
+        guard fileURL != oldURL, let fileURL else { return }
+        if let oldURL {
+            // Renamed or moved while open: the choice goes with it
+            WritingPartnerDocumentModes.move(from: oldURL, to: fileURL, in: defaults)
+            if let chosenPartnerMode, WritingPartnerDocumentModes.mode(for: fileURL, in: defaults) == nil {
+                WritingPartnerDocumentModes.setMode(chosenPartnerMode, for: fileURL, in: defaults)
+            }
+        } else if let chosenPartnerMode {
+            // An untitled document saved for the first time keeps what was chosen in it
+            WritingPartnerDocumentModes.setMode(chosenPartnerMode, for: fileURL, in: defaults)
+        } else if let remembered = WritingPartnerDocumentModes.mode(for: fileURL, in: defaults) {
+            // Opened: what was chosen in it last time. Set before anything observes the model
+            // (the document screens set `fileURL` as they make it), so no view update is disturbed.
+            chosenPartnerMode = remembered
+            WritingPartnerDocumentModes.setOpenDocument(ObjectIdentifier(self), isOn: remembered.isOn)
+        }
+    }
+
     /// Nonisolated: an isolated deinit crashes on the iOS Simulator (GOTCHAS #103).
-    nonisolated deinit {}
+    nonisolated deinit {
+        WritingPartnerDocumentModes.setOpenDocument(ObjectIdentifier(self), isOn: false)
+    }
 }
 
 /// One `DocumentActivityModel` per file, for windows that switch files (the Mac's folder windows,

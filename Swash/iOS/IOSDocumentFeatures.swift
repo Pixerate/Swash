@@ -1156,6 +1156,8 @@ struct IOSDocumentToolbar: ToolbarContent {
     let model: IOSDocumentFeaturesModel
     let text: String
     let editor: IOSEditorController
+    /// The document, for the partner switch's mode (GOTCHAS #206).
+    let document: DocumentActivityModel
     let regularWidth: Bool
     /// Whether the document is being written. Writing-only controls (the partner switch, undo,
     /// the writing aids) are left out while it's read, not shown disabled.
@@ -1177,7 +1179,7 @@ struct IOSDocumentToolbar: ToolbarContent {
         }
         if isWriting {
             ToolbarItem(placement: .primaryAction) {
-                IOSWritingPartnerToolbarButton(isPaused: partnerPaused.wrappedValue) {
+                IOSWritingPartnerToolbarButton(document: document, isPaused: partnerPaused.wrappedValue) {
                     model.showingPartnerModes = true
                 }
             }
@@ -1357,12 +1359,18 @@ extension View {
     }
 }
 
-/// The toolbar's writing partner switch (#269, #377, #379): the mode, or paused, and a tap opens
-/// the mode picker with each mode's sample. Shown only while the document is being written.
+/// The toolbar's writing partner switch (#269, #377, #379): the document's mode (GOTCHAS #206), or
+/// paused, and a tap opens the mode picker with each mode's sample. Shown only while the document is
+/// being written.
 struct IOSWritingPartnerToolbarButton: View {
     var proBridge: WritingPartnerProBridge = .shared
     var previewMode: WritingPartnerMode? = nil
-    @AppStorage(WritingPartnerDefaults.mode) private var storedMode: WritingPartnerMode = .copyedit
+    /// The default, for a document that hasn't chosen a mode of its own.
+    @AppStorage(WritingPartnerDefaults.mode) private var defaultMode: WritingPartnerMode = .copyedit
+    /// The document it shows the mode of. Passed in, not through the environment, which left the
+    /// document screen blank in a loop (GOTCHAS #206, #116).
+    var document: DocumentActivityModel? = nil
+    private var storedMode: WritingPartnerMode { document?.storedPartnerMode(default: defaultMode) ?? defaultMode }
     var isPaused: Bool
     var action: () -> Void
 
@@ -1448,7 +1456,13 @@ struct IOSDocumentFeatures: ViewModifier {
     let text: String
     let editor: IOSEditorController
     var partnerPaused: Binding<Bool>
-    @AppStorage(WritingPartnerDefaults.mode) private var storedPartnerMode: WritingPartnerMode = .copyedit
+    /// The document, whose mode the picker shows and changes (GOTCHAS #206).
+    let document: DocumentActivityModel
+    @AppStorage(WritingPartnerDefaults.mode) private var defaultPartnerMode: WritingPartnerMode = .copyedit
+    /// This document's mode (GOTCHAS #206): its own choice, or the default.
+    private var storedPartnerMode: WritingPartnerMode {
+        document.storedPartnerMode(default: defaultPartnerMode)
+    }
     @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
@@ -1492,7 +1506,7 @@ struct IOSDocumentFeatures: ViewModifier {
                 model.showingPartnerEdits = true
             }
         }) {
-            IOSWritingPartnerModePicker(isPaused: partnerPaused, onShowEdits: {
+            IOSWritingPartnerModePicker(document: document, isPaused: partnerPaused, onShowEdits: {
                 model.showsPartnerEditsAfterModes = true
                 model.showingPartnerModes = false
             }, onDone: { model.showingPartnerModes = false })

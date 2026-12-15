@@ -36,7 +36,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         WritingPartnerProBridge.shared.makePaywallSheet = { AnyView(SwashProPaywallSheet()) }
         PixerateAccess.startAtLaunch()
         PixerateAccess.shared.isFeatureEnabled = {
-            WritingPartnerDefaults.mode() != .off || WritingPartnerDefaults.quickNoteTidy()
+            // A document can have the partner on while the default is off (GOTCHAS #206)
+            WritingPartnerDefaults.mode() != .off || WritingPartnerDocumentModes.anyOpenDocumentOn
+                || WritingPartnerDefaults.quickNoteTidy()
         }
         WritingBandleaderFactory.installPixerateBandleader()
         WritingBandleaderFactory.installOnDeviceBandleader()

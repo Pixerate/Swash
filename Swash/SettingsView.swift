@@ -389,6 +389,7 @@ private struct WritingPartnerSettingsView: View {
             WritingAidsSettingsSection()
 
             Section {
+                WritingPartnerDefaultModePicker(mode: $mode)
                 Toggle(isOn: $suggestions) {
                     Text("Suggestions")
                     Text("Underlines fixes it isn't sure of instead of making them. Review with ⌥⌘' or the count in the status bar.")
@@ -407,7 +408,7 @@ private struct WritingPartnerSettingsView: View {
                     Text(WritingPartnerMode.copyeditUnavailableReason)
                         .settingsFooterStyle()
                 } else {
-                    Text(effectiveMode.isOn ? "\(effectiveMode.summary) Every fix is its own undo step. Edit › Writing Partner › Writing Partner Edits… shows what it changed this session, to revert one edit or a whole layer." : "The writing partner is off. Turn it on from Edit › Writing Partner.")
+                    Text(effectiveMode.isOn ? "\(effectiveMode.summary) Every fix is its own undo step. Edit › Writing Partner › Writing Partner Edits… shows what it changed this session, to revert one edit or a whole layer." : "New documents start with the writing partner off. Turn it on in a document from Edit › Writing Partner.")
                         .settingsFooterStyle()
                 }
                 if let voiceNote = WritingPartnerVoice.settingsNote(for: flavor) {
