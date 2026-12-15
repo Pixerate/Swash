@@ -9,7 +9,7 @@ OUT="build/shortcuts"; mkdir -p "$OUT"
 SDK="$(xcrun --show-sdk-path --sdk macosx)"
 EXTRAS="$(scripts/build_mac_appkit_extras.sh)"
 swiftc $EXTRAS -O -target arm64-apple-macos14.0 -sdk "$SDK" \
-  -DSWASH_SHORTCUTS_TEST_RUNNER \
+  -DSWASH_SHORTCUTS_TEST_RUNNER -DSWASH_WITHOUT_WRITING_PARTNER \
   $PIXERATE_MARKDOWN \
   Swash/PlatformTypes.swift \
   Swash/MarkdownFlavor.swift \

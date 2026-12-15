@@ -33,6 +33,33 @@ struct WritingPartnerModeMenuLabel: View {
     .padding()
 }
 
+/// Settings › Writing's choice of the mode new documents start with (GOTCHAS #208). Each document
+/// then has its own: choosing one in a document (the toolbar switch, Edit › Writing Partner)
+/// changes that document only, and this default doesn't change with it.
+struct WritingPartnerDefaultModePicker: View {
+    @Binding var mode: WritingPartnerMode
+    var proBridge: WritingPartnerProBridge = .shared
+
+    var body: some View {
+        Picker(selection: $mode) {
+            ForEach(WritingPartnerMode.allCases) { mode in
+                WritingPartnerModeMenuLabel(mode: mode, needsPro: proBridge.needsPro(mode)).tag(mode)
+            }
+        } label: {
+            Text("New Documents")
+            Text("Each document keeps its own mode, chosen from Writing Partner while writing.")
+        }
+    }
+}
+
+#Preview("Default mode picker", traits: .sizeThatFitsLayout) {
+    @Previewable @State var mode = WritingPartnerMode.copyedit
+    Form {
+        WritingPartnerDefaultModePicker(mode: $mode, proBridge: .preview(isSubscribed: false))
+    }
+    .frame(width: 460)
+}
+
 #if os(iOS)
 /// Opens the Swash Pro paywall from an iPadOS hardware-keyboard menu command (GOTCHAS #142).
 struct ProPaywallAction {
@@ -56,10 +83,14 @@ struct IOSWritingPartnerCommands: Commands {
     @AppStorage(WritingPartnerDefaults.mode) private var storedPartnerMode: WritingPartnerMode = .copyedit
     @FocusedValue(\.documentActivity) private var activity
     @FocusedValue(\.showProPaywall) private var showProPaywall
+    /// The focused document's own mode: the commands change that document only (GOTCHAS #208)
+    @FocusedValue(\.writingPartnerMode) private var partnerMode
 
     private var proBridge: WritingPartnerProBridge { .shared }
-    private var effectiveMode: WritingPartnerMode { proBridge.effectiveMode(for: storedPartnerMode) }
-    private var isEnabled: Bool { activity != .reading && showProPaywall != nil }
+    private var effectiveMode: WritingPartnerMode {
+        proBridge.effectiveMode(for: partnerMode?.storedMode(default: storedPartnerMode) ?? storedPartnerMode)
+    }
+    private var isEnabled: Bool { activity != .reading && showProPaywall != nil && partnerMode != nil }
 
     var body: some Commands {
         CommandGroup(after: .undoRedo) {
@@ -70,7 +101,7 @@ struct IOSWritingPartnerCommands: Commands {
                         get: { effectiveMode == mode },
                         set: { isOn in
                             guard isOn else { return }
-                            proBridge.selectMode(mode) {
+                            proBridge.selectMode(mode, for: partnerMode?.model) {
                                 showProPaywall?()
                             }
                         }
@@ -179,6 +210,36 @@ extension FocusedValues {
     var writingAids: WritingAidsControl? {
         get { self[WritingAidsControlKey.self] }
         set { self[WritingAidsControlKey.self] = newValue }
+    }
+}
+
+/// The focused document's writing partner mode, for Edit › Writing Partner and ⌃⌥⌘0/1/2 (GOTCHAS
+/// #208). Like `WritingAidsControl` it carries the model, not a closure, so it changes only with
+/// the mode or the document (GOTCHAS #116, #142).
+struct WritingPartnerModeControl {
+    /// The mode chosen in the document, or nil while it follows the default.
+    let chosen: WritingPartnerMode?
+    let model: DocumentActivityModel
+
+    @MainActor init(_ model: DocumentActivityModel) {
+        self.chosen = model.chosenPartnerMode
+        self.model = model
+    }
+
+    /// The document's mode before Swash Pro gating, given the default.
+    func storedMode(default defaultMode: WritingPartnerMode) -> WritingPartnerMode {
+        chosen ?? defaultMode
+    }
+}
+
+struct WritingPartnerModeControlKey: FocusedValueKey {
+    typealias Value = WritingPartnerModeControl
+}
+
+extension FocusedValues {
+    var writingPartnerMode: WritingPartnerModeControl? {
+        get { self[WritingPartnerModeControlKey.self] }
+        set { self[WritingPartnerModeControlKey.self] = newValue }
     }
 }
 
