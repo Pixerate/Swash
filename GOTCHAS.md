@@ -57,6 +57,7 @@
 ## 14. Command-Line Test Scripts Compile Explicit File Lists
 - **Issue**: `scripts/run_spec_tests.sh`, `scripts/run_commonmark_spec.sh` and `Tests/EditorAudit/run_audit.sh` call `swiftc` with hand-picked source files. Moving a type into another file (for example `TableAlignment` and `AlertType` into `Swash/Markdown/MarkdownNode.swift`) breaks them, even though the Xcode build, which uses synchronised folders, still succeeds.
 - **Solution**: After moving or adding source files, update the file lists in all three scripts. The Markdown engine is not in this repo any more: each script sources `scripts/pixerate_markdown.sh`, which builds the `PixerateMarkdown` module once and passes it as `$PIXERATE_MARKDOWN` (#63).
+- **Paths with spaces**: the helper scripts hand back swiftc flags as one string (`$PIXERATE_MARKDOWN`, `$PIXERATE_CORE`, `$PIXERATE_ACCOUNT`, the AppKit extras' `-I`/`-L`) that the runners expand unquoted, so an absolute path containing a space (a checkout under "Claude Worktrees") splits into two words and the runner fails with "no such module 'PixerateMarkdown'". The libraries' folders are relative (`build/...`); every runner changes to the repo root first, so keep them relative.
 
 ## 15. Xcode May Rewrite `project.pbxproj` When a New Source Folder Appears
 - **Issue**: The first `xcodebuild` after adding `Swash/Markdown/` rewrote the synchronised-group membership exceptions (dropping `Swash.entitlements`), an unrelated project-file change.

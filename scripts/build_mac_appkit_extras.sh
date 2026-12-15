@@ -8,4 +8,4 @@ swiftc -O -parse-as-library -target arm64-apple-macos14.0 -sdk "$(xcrun --show-s
   -module-name MacAppKitExtras -emit-module -emit-module-path "$OUT/MacAppKitExtras.swiftmodule" \
   -emit-library -static -o "$OUT/libMacAppKitExtras.a" \
   Packages/MacAppKitExtras/Sources/MacAppKitExtras/*.swift >&2
-echo "-I $PWD/$OUT -L $PWD/$OUT -lMacAppKitExtras"
+echo "-I $OUT -L $OUT -lMacAppKitExtras"

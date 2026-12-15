@@ -33,7 +33,7 @@ while IFS= read -r file; do pixerate_account_files+=("$file"); done < <(find "$P
 pixerate_store_files=()
 while IFS= read -r file; do pixerate_store_files+=("$file"); done < <(find "$PIXERATE_ACCOUNT_SRC/Sources/PixerateStore" -name '*.swift' | sort)
 pixerate_account_hash="$(cat "${pixerate_account_files[@]}" "${pixerate_store_files[@]}" | shasum | cut -c1-12)"
-PIXERATE_ACCOUNT_DIR="$PWD/build/pixerate-account/$pixerate_account_hash"
+PIXERATE_ACCOUNT_DIR="build/pixerate-account/$pixerate_account_hash"
 if [[ ! -f "$PIXERATE_ACCOUNT_DIR/libPixerateAccount.a" || ! -f "$PIXERATE_ACCOUNT_DIR/libPixerateStore.a" ]]; then
   echo "Building PixerateAccount & PixerateStore…" >&2
   mkdir -p "$PIXERATE_ACCOUNT_DIR"
