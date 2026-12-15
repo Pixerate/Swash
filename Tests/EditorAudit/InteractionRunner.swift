@@ -1398,7 +1398,9 @@ struct InteractionRunner {
                  log("writing-partner-marks-caret-in-mark", "caret after 'form'", "shown=\(shownInPlace)", expect: "shown=form->from")
                  caretAfter("thei", in: tv2)
                  tv2.insertText("x", replacementRange: tv2.selectedRange()); pump(0.2)
-                 log("writing-partner-marks-edited", "type inside 'their'", "text=\(box2.text) marks=\(coord2.writingPartner.marks.map(\.original).joined(separator: ","))",
+                 // Typing inside the sentence also has it reviewed on the pause (a comma before `and`
+                 // may be offered): only the spelling marks matter here
+                 log("writing-partner-marks-edited", "type inside 'their'", "text=\(box2.text) marks=\(coord2.writingPartner.marks.filter { $0.edit.rules.contains(.spelling) }.map(\.original).joined(separator: ","))",
                      expect: "text=I came form the shop and theixr it was. marks=form")
 
                  // A click on a mark places the caret and opens its choices; it never changes the text by
@@ -1588,6 +1590,60 @@ struct InteractionRunner {
                  log("writing-partner-unmatched-mark-suggestions-off", "Suggestions off",
                      "marks=\(coord4.writingPartner.marks.count)", expect: "marks=0")
                  defaults.removeObject(forKey: WritingPartnerDefaults.suggestions)
+             }
+
+             // macOS 1.74.4 feedback: stray characters after a stop are marked on a pause; a word the
+             // caret leaves is checked; an edit in the middle of a sentence rechecks the whole sentence
+             do {
+                 defaults.removeObject(forKey: WritingPartnerDefaults.stats)
+                 defaults.set(true, forKey: WritingPartnerDefaults.suggestions)
+                 defaults.set(true, forKey: WritingPartnerDefaults.spelling)
+                 defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+
+                 let strayText = "It fixed itself./"
+                 let strayBox = TextBox(strayText)
+                 let tvStray = makeEditor(strayBox, styled: true)
+                 let coordStray = tvStray.delegate as! SwashTextView.Coordinator
+                 caretAfter(strayText, in: tvStray)
+                 coordStray.writingPartner.setBandleaderForTesting(nil)
+                 coordStray.writingPartner.triggerPauseCheckForTesting(in: tvStray, coordinator: coordStray)
+                 waitForPartner(tvStray)
+                 let strayMarks = coordStray.writingPartner.marks.map { "\($0.original)→\($0.candidates.first ?? "")" }
+                 log("writing-partner-stray-characters-pause", strayText, "text=\(strayBox.text) marks=\(strayMarks)",
+                     expect: "text=\(strayText) marks=[\"./→.\"]")
+
+                 for styled in [true, false] {
+                     let mode = styled ? "styled" : "source"
+                     // The caret leaves `itslef` (a click elsewhere): the word is marked with its fix
+                     let leftText = "It fixed itslef and then stopped."
+                     let leftBox = TextBox(leftText)
+                     let tvLeft = makeEditor(leftBox, styled: styled)
+                     let coordLeft = tvLeft.delegate as! SwashTextView.Coordinator
+                     caretAfter("itsl", in: tvLeft); pump(0.05)
+                     caretAfter("stopped", in: tvLeft); pump(0.2)
+                     let leftMarks = coordLeft.writingPartner.marks.map { "\($0.original)→\($0.candidates.first ?? "")" }
+                     log("writing-partner-word-left-checked-\(mode)", leftText, "text=\(leftBox.text) marks=\(leftMarks)",
+                         expect: "text=\(leftText) marks=[\"itslef→itself\"]")
+
+                     // Typing in the middle of a sentence: on the pause, the words before the edit in that
+                     // sentence are looked at again
+                     let midText = "The dog ran fast. It was teh best day."
+                     let midBox = TextBox(midText)
+                     let tvMid = makeEditor(midBox, styled: styled)
+                     let coordMid = tvMid.delegate as! SwashTextView.Coordinator
+                     coordMid.writingPartner.setBandleaderForTesting(nil)
+                     coordMid.writingPartner.setPauseDetectorForTesting(WritingPauseDetector(pauseDelay: 0.2))
+                     caretAfter("best", in: tvMid)
+                     typeEach(" sunny", into: tvMid)
+                     pump(0.6); waitForPartner(tvMid)
+                     let midMarks = coordMid.writingPartner.marks.map { "\($0.original)→\($0.candidates.first ?? "")" }
+                     log("writing-partner-mid-sentence-recheck-\(mode)", "type \" sunny\" after best",
+                         "text=\(midBox.text) marks=\(midMarks)",
+                         expect: "text=The dog ran fast. It was teh best sunny day. marks=[\"teh→the\"]")
+                 }
+                 defaults.removeObject(forKey: WritingPartnerDefaults.suggestions)
+                 defaults.set(false, forKey: WritingPartnerDefaults.spelling)
+                 defaults.removeObject(forKey: WritingPartnerDefaults.stats)
              }
 
              // Pre-warm LanguageModelSession on key-window attach & activation (SWA-43)

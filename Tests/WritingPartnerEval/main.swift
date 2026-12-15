@@ -999,7 +999,7 @@ nonisolated enum Scorer {
                          .runOnSentences, .curlyQuotes, .dashes, .ellipses,
                          .doubledWords, .aAndAn, .agreementAndTense, .missingWords,
                          .formatLists, .formatHeadings, .formatSpacing, .formatSpans, .formatEmphasis, .formatTasks, .formatTables, .formatLinks, .formatTitleLines,
-                         .unmatchedMarks:
+                         .unmatchedMarks, .strayCharacters:
                         isRestored = finalNorm == origNorm
                     }
                     if isRestored {
@@ -1024,7 +1024,7 @@ nonisolated enum Scorer {
                          .runOnSentences, .curlyQuotes, .dashes, .ellipses,
                          .doubledWords, .aAndAn, .agreementAndTense, .missingWords,
                          .formatLists, .formatHeadings, .formatSpacing, .formatSpans, .formatEmphasis, .formatTasks, .formatTables, .formatLinks, .formatTitleLines,
-                         .unmatchedMarks:
+                         .unmatchedMarks, .strayCharacters:
                         isWrong = finalNorm != origNorm
                     }
                     if isWrong {
