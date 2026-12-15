@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import CoreGraphics
 import PixerateMarkdown
 
 /// One place the partner would change, if the person agrees.
@@ -109,6 +110,11 @@ nonisolated enum PartnerMarks {
                        in text: NSString) -> [PartnerUncertainMark] {
         var result = marks
         for mark in new where !kept.contains(key(for: mark)) && (!mark.candidates.isEmpty || mark.isMisspelling) {
+            // A misspelling's mark isn't replaced by a capital for the same word (`teh` → `Teh`)
+            if !mark.edit.rules.contains(.spelling),
+               result.contains(where: { $0.edit.rules.contains(.spelling) && NSIntersectionRange($0.range, mark.range).length > 0 }) {
+                continue
+            }
             result.removeAll { NSIntersectionRange($0.range, mark.range).length > 0 || NSEqualRanges($0.range, mark.range) }
             result.append(mark)
         }
@@ -996,5 +1002,266 @@ nonisolated enum UnmatchedMarks {
             return c == 0x002E || c == 0x0021 || c == 0x003F
         }
         return true
+    }
+}
+
+// MARK: - Stray characters after a stop
+
+/// One or two characters from a key next to the stop typed after the end of a sentence
+/// (`itself./`, `done.;`, `here..`): a suggestion to remove them, never a change on its own.
+nonisolated struct StrayCharacterFinding: Equatable, Sendable {
+    /// The stop and the stray characters after it.
+    var range: NSRange
+    var original: String
+    /// The stop alone.
+    var replacement: String
+
+    func toUncertainMark(id: Int) -> PartnerUncertainMark {
+        PartnerUncertainMark(
+            id: id,
+            edit: PartnerEdit(range: range, original: original, replacement: replacement,
+                              rules: [.strayCharacters], spellingWords: [],
+                              actionName: WritingPartnerDefaults.suggestionActionName,
+                              confidence: 0.6, layer: .copyedit),
+            candidates: [replacement],
+            keepKey: "stray:" + original
+        )
+    }
+}
+
+extension UnmatchedMarks {
+    /// Characters next to `.`, `?` and `!` on the keyboard that slip in after them.
+    private static let strayKeys: Set<unichar> = [0x2F, 0x5C, 0x3B, 0x27, 0x5D, 0x5B, 0x3D] // / \ ; ' ] [ =
+
+    /// Abbreviations a `;` can follow (`etc.;`).
+    private static let abbreviationsBeforeSemicolon: Set<String> = [
+        "etc", "eg", "ie", "vs", "al", "mr", "mrs", "ms", "dr", "st", "jr", "sr", "inc", "ltd", "co", "no",
+    ]
+
+    /// Stray characters after a stop at the end of a sentence in prose paragraphs: not in code, math,
+    /// links, HTML, paths (`./build`, `C:\`), URLs, email addresses or Markdown syntax; not a
+    /// closing quote or bracket the sentence opened, nor a backslash line break.
+    static func strayCharacterFindings(
+        in text: NSString,
+        document: MarkdownDocument,
+        flavor: MarkdownFlavor = .github,
+        paragraphRanges: [NSRange]? = nil
+    ) -> [StrayCharacterFinding] {
+        guard flavor != .slack, text.length > 0 else { return [] }
+        var entries: [ParagraphEntry] = []
+        collectParagraphs(node: document.root, ancestorMarkers: [], into: &entries)
+        var results: [StrayCharacterFinding] = []
+        for entry in entries {
+            if let paragraphRanges,
+               !paragraphRanges.contains(where: { NSIntersectionRange($0, entry.node.range).length > 0 }) {
+                continue
+            }
+            results.append(contentsOf: strayCharacters(in: entry, ns: text))
+        }
+        return results.sorted { $0.range.location < $1.range.location }
+    }
+
+    private static func strayCharacters(in entry: ParagraphEntry, ns: NSString) -> [StrayCharacterFinding] {
+        let pRange = entry.node.range
+        guard pRange.length > 1, NSMaxRange(pRange) <= ns.length else { return [] }
+        let excluded = excludedRanges(for: entry, in: ns)
+        let isExcluded = { (location: Int) in excluded.contains { NSLocationInRange(location, $0) } }
+        let pEnd = NSMaxRange(pRange)
+        var findings: [StrayCharacterFinding] = []
+        var i = pRange.location + 1
+        while i < pEnd - 1 {
+            defer { i += 1 }
+            let stop = ns.character(at: i)
+            guard stop == 0x2E || stop == 0x3F || stop == 0x21, !isExcluded(i) else { continue }
+            let before = ns.character(at: i - 1)
+            guard isWordScalar(before) || before == 0x22 || before == 0x201D || before == 0x2019 || before == 0x29,
+                  before != 0x2E else { continue }
+            // An ellipsis is a choice, not a slip
+            if stop == 0x2E, i + 2 < pEnd, ns.character(at: i + 1) == 0x2E, ns.character(at: i + 2) == 0x2E {
+                i += 2
+                continue
+            }
+            var j = i + 1
+            if stop == 0x2E, ns.character(at: j) == 0x2E { j += 1 } // `here..`
+            while j < pEnd, j - i <= 2, strayKeys.contains(ns.character(at: j)) { j += 1 }
+            let strayCount = j - i - 1
+            guard strayCount >= 1, strayCount <= 2,
+                  j == pEnd || isWhitespace(ns.character(at: j)),
+                  !(i + 1..<j).contains(where: isExcluded) else { continue }
+            let stray = ns.substring(with: NSRange(location: i + 1, length: strayCount))
+            // A backslash before a line break inside the paragraph is a Markdown hard break
+            if stray.hasSuffix("\\"), j < pEnd, ns.character(at: j) == 0x0A { continue }
+
+            let lineStart = lineStartOffset(before: i, minimum: pRange.location, in: ns)
+            var tokenStart = i
+            while tokenStart > lineStart, !isWhitespace(ns.character(at: tokenStart - 1)) { tokenStart -= 1 }
+            let token = ns.substring(with: NSRange(location: tokenStart, length: i - tokenStart))
+            // Paths, URLs, addresses and file names
+            if token.contains("/") || token.contains("\\") || token.contains("@") || token.contains("://")
+                || token.lowercased().hasPrefix("www.") || token.hasPrefix("~") { continue }
+            let word = token.trimmingCharacters(in: CharacterSet(charactersIn: "\"”’)("))
+            if stray.contains(";"),
+               word.contains(".") || abbreviationsBeforeSemicolon.contains(word.lowercased()) { continue }
+            let lineBefore = ns.substring(with: NSRange(location: lineStart, length: i - lineStart))
+            // Closing a quotation or bracket the line opened: `He said 'done.'`, `[See below.]`
+            if stray.hasPrefix("'"), lineBefore.range(of: #"(^|[\s(\[])'"#, options: .regularExpression) != nil { continue }
+            if stray.hasPrefix("]"), lineBefore.contains("[") { continue }
+
+            let range = NSRange(location: i, length: j - i)
+            findings.append(StrayCharacterFinding(range: range, original: ns.substring(with: range),
+                                                  replacement: ns.substring(with: NSRange(location: i, length: 1))))
+            i = j - 1
+        }
+        return findings
+    }
+
+    private static func lineStartOffset(before location: Int, minimum: Int, in ns: NSString) -> Int {
+        var start = location
+        while start > minimum, ns.character(at: start - 1) != 0x0A { start -= 1 }
+        return start
+    }
+}
+
+// MARK: - Choices for a clicked mark
+
+/// What a click or tap on a mark (or an offered fix) shows beside the word: each candidate (the
+/// one shown is what Tab accepts), keeping the text as written, and teaching the dictionary the
+/// word. A click only places the caret and opens these; the text changes only when one is chosen,
+/// or with Tab or ⌥⏎ (GOTCHAS #99).
+nonisolated struct PartnerChoices: Equatable, Sendable {
+    enum Action: Equatable, Sendable {
+        /// Use candidate `n` (an offered fix has only `use(0)`).
+        case use(Int)
+        /// Keep the text as written (a mark), or dismiss the offer.
+        case keep
+        /// Add the word to the person's dictionary, then keep it.
+        case learnSpelling
+    }
+
+    struct Item: Equatable, Sendable {
+        var title: String
+        var action: Action
+        /// The key that does the same from the text, shown beside the item: ⇥ for the candidate
+        /// shown in place, ⎋ for keeping.
+        var shortcut: String?
+    }
+
+    /// What the partner noticed, read first by VoiceOver.
+    var label: String
+    var items: [Item]
+    /// The mark these settle; nil for an offered fix.
+    var markID: Int?
+    /// The raw range of the word they're about, which the callout points at.
+    var range: NSRange
+
+    static let acceptKey = "⇥"
+    static let keepKey = "⎋"
+
+    /// The choices for `mark`, with candidate `shown` the one Tab accepts.
+    static func forMark(_ mark: PartnerUncertainMark, shown: Int = 0) -> PartnerChoices {
+        var items = mark.candidates.enumerated().map { index, candidate in
+            Item(title: "Use “\(candidate)”", action: .use(index), shortcut: index == shown ? acceptKey : nil)
+        }
+        items.append(Item(title: mark.markRange != nil ? "Keep as Written" : "Keep “\(mark.original)”",
+                          action: .keep, shortcut: keepKey))
+        if isLearnable(rules: mark.edit.rules, original: mark.original), mark.markRange == nil {
+            items.append(Item(title: "Learn Spelling", action: .learnSpelling, shortcut: nil))
+        }
+        return PartnerChoices(label: mark.label, items: items, markID: mark.id, range: mark.range)
+    }
+
+    /// The choices for a fix offered as an underline: accept it, dismiss it, or learn the word.
+    static func forOffer(_ edit: PartnerEdit, range: NSRange) -> PartnerChoices {
+        var items: [Item] = []
+        if edit.replacement != edit.original {
+            items.append(Item(title: "Accept “\(edit.replacement)”", action: .use(0), shortcut: acceptKey))
+        }
+        items.append(Item(title: "Dismiss", action: .keep, shortcut: keepKey))
+        if isLearnable(rules: edit.rules, original: edit.original) {
+            items.append(Item(title: "Learn Spelling", action: .learnSpelling, shortcut: nil))
+        }
+        return PartnerChoices(label: "“\(edit.original)” could be “\(edit.replacement)”", items: items, markID: nil, range: range)
+    }
+
+    /// Learn Spelling is offered for a single misspelt word, as in the context menu.
+    private static func isLearnable(rules: [PunctuationRule], original: String) -> Bool {
+        rules.contains(.spelling) && !original.contains(" ") && !original.isEmpty
+    }
+}
+
+// MARK: - Undo churn
+
+/// Counts the partner's steps the person undoes (or redoes back and forth). One undo is a word put
+/// back, not a sign the partner is in the way: only several in a short time are, and then the
+/// reminder offers to pause it (#112).
+nonisolated struct PartnerUndoChurn: Sendable {
+    /// Undos (and redos) of the partner's steps within `window` that bring the reminder.
+    var threshold: Int
+    var window: TimeInterval
+    private(set) var times: [Date] = []
+
+    static let defaultThreshold = 3
+    static let defaultWindow: TimeInterval = 120
+
+    init(threshold: Int = defaultThreshold, window: TimeInterval = defaultWindow) {
+        self.threshold = threshold
+        self.window = window
+    }
+
+    /// Notes one undo or redo of a partner step at `now`; true once there have been `threshold`
+    /// of them within `window`.
+    mutating func note(at now: Date = Date()) -> Bool {
+        times.removeAll { now.timeIntervalSince($0) > window }
+        times.append(now)
+        return times.count >= max(1, threshold)
+    }
+
+    mutating func reset() { times = [] }
+}
+
+// MARK: - Callout placement
+
+/// Where the partner's notes go: next to what they're about, inside the visible text, and never over
+/// the line the caret is on, so the person can keep typing and see what they type (y grows down).
+nonisolated enum PartnerCallout {
+    enum Edge: Equatable, Sendable { case above, below, trailing }
+
+    /// The frame for a note of `size` about `anchor`, trying `order` in turn: the first that fits in
+    /// `visible` and stays clear of `avoiding` (the caret's line, widened to the visible width).
+    /// With none clear, the first edge that fits, else the one that spills out of `visible` least.
+    static func place(size: CGSize, anchor: CGRect, avoiding: CGRect?, visible: CGRect,
+                      order: [Edge] = [.below, .above, .trailing], gap: CGFloat = 8,
+                      margin: CGFloat = 8) -> (frame: CGRect, edge: Edge) {
+        let minX = visible.minX + margin
+        let maxX = max(minX, visible.maxX - size.width - margin)
+        let x = min(max(anchor.minX, minX), maxX)
+        let blocked = avoiding.map { CGRect(x: visible.minX, y: $0.minY, width: visible.width, height: $0.height) }
+        func frame(_ edge: Edge) -> CGRect {
+            switch edge {
+            case .below: return CGRect(x: x, y: anchor.maxY + gap, width: size.width, height: size.height)
+            case .above: return CGRect(x: x, y: anchor.minY - gap - size.height, width: size.width, height: size.height)
+            case .trailing:
+                return CGRect(x: anchor.maxX + gap, y: anchor.midY - size.height / 2, width: size.width, height: size.height)
+            }
+        }
+        func fits(_ rect: CGRect) -> Bool {
+            rect.minY >= visible.minY + margin - 0.5 && rect.maxY <= visible.maxY - margin + 0.5
+                && rect.minX >= visible.minX + margin - 0.5 && rect.maxX <= visible.maxX - margin + 0.5
+        }
+        let edges = order.isEmpty ? [Edge.below] : order
+        func isClear(_ edge: Edge) -> Bool {
+            guard let blocked else { return true }
+            return !frame(edge).intersects(blocked)
+        }
+        if let clear = edges.first(where: { fits(frame($0)) && isClear($0) }) {
+            return (frame(clear), clear)
+        }
+        if let fitting = edges.first(where: { fits(frame($0)) }) { return (frame(fitting), fitting) }
+        // Nothing fits (a keyboard covers most of the text): the edge that spills out least
+        func overflow(_ rect: CGRect) -> CGFloat {
+            max(0, visible.minY + margin - rect.minY) + max(0, rect.maxY - (visible.maxY - margin))
+        }
+        let least = edges.min { overflow(frame($0)) < overflow(frame($1)) } ?? edges[0]
+        return (frame(least), least)
     }
 }

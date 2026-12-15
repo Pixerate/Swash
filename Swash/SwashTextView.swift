@@ -990,7 +990,7 @@ class SwashNSTextView: NSTextView {
             if menu.contains(point) { return .arrow }
         }
         if let overlay = WritingPartnerOverlay.existing(in: self) {
-            let notes: [NSView?] = [overlay.introductionView, overlay.undoReminderView, overlay.suggestionPrompt]
+            let notes: [NSView?] = [overlay.introductionView, overlay.undoReminderView, overlay.suggestionPrompt, overlay.choicesView]
             for case let note? in notes where !note.isHidden {
                 if overlay.convert(note.frame, to: self).contains(point) { return .arrow }
             }
@@ -1065,10 +1065,21 @@ class SwashNSTextView: NSTextView {
             coordinator.followFootnote(link, in: self)
             return
         }
-        if event.clickCount == 1, !event.modifierFlags.contains(.shift),
-           let coordinator = delegate as? SwashTextView.Coordinator,
-           coordinator.writingPartner.acceptSuggestion(at: point, in: self, coordinator: coordinator) {
-            return
+        // A click on a mark or an offered fix places the caret as any click does, then opens its
+        // choices once the click ends; it never changes the text by itself (Tab, ⌥⏎ or a choice do)
+        let partnerCoordinator = delegate as? SwashTextView.Coordinator
+        let opensPartnerChoices = event.clickCount == 1
+            && event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty
+            && partnerCoordinator.map {
+                $0.writingPartner.mark(at: point, in: self, coordinator: $0) != nil
+                    || $0.writingPartner.suggestion(at: point, in: self, coordinator: $0) != nil
+            } == true
+        if opensPartnerChoices { partnerCoordinator?.writingPartner.isPlacingCaretByPointer = true }
+        defer {
+            if opensPartnerChoices, let partnerCoordinator {
+                partnerCoordinator.writingPartner.isPlacingCaretByPointer = false
+                partnerCoordinator.writingPartner.showChoices(at: point, in: self, coordinator: partnerCoordinator)
+            }
         }
         let imageLocation = event.clickCount == 1 ? imageAttachmentLocation(at: point) : nil
         // While reading, a plain click that ends without a drag places a caret, so it enters
@@ -2042,6 +2053,8 @@ struct SwashTextView: NSViewRepresentable {
         init(_ parent: SwashTextView) {
             self.parent = parent
             super.init()
+            // The partner follows this document's own mode (GOTCHAS #208)
+            writingPartner.document = { [weak self] in self?.parent.controller?.activity }
             NotificationCenter.default.addObserver(self, selector: #selector(handleRemoveCurrentTable(_:)), name: .removeCurrentTable, object: nil)
             NotificationCenter.default.addObserver(self, selector: #selector(handleWindowWillClose(_:)), name: NSWindow.willCloseNotification, object: nil)
             NotificationCenter.default.addObserver(self, selector: #selector(handleAppWillTerminate(_:)), name: NSApplication.willTerminateNotification, object: nil)
@@ -2614,6 +2627,21 @@ struct SwashTextView: NSViewRepresentable {
                     return false
                 }
             }
+            if parent.isStyled, let typed = replacementString, affectedCharRange.length == 0,
+               !isApplyingEdit, !isHighlighting, !isUpdatingFromSwiftUI, !isFindReplacement, !textView.hasMarkedText(),
+               let storage = textView.textStorage,
+               TypingShortcuts.mayApply(typing: typed, before: affectedCharRange.location, in: storage.string as NSString) {
+                // `-[]` + space → `- [ ] `, text after a bare `- [ ]`, and ``` → a closed code block (TypingShortcuts)
+                let raw = buildRawMarkdown(from: storage)
+                let selection = rawRange(forStorage: affectedCharRange, in: textView)
+                if let edit = TypingShortcuts.edit(typing: typed, text: raw, selection: selection) {
+                    DispatchQueue.main.async { [weak self, weak textView] in
+                        guard let self = self, let textView = textView else { return }
+                        self.applyEdit(in: textView, newRawText: edit.text, rawSelection: edit.selection, actionName: "Typing")
+                    }
+                    return false
+                }
+            }
             guard parent.isStyled, replacementString == "/", affectedCharRange.length == 0, !isHighlighting,
                   let storage = textView.textStorage else { return true }
             let raw = buildRawMarkdown(from: storage)
@@ -2809,14 +2837,24 @@ struct SwashTextView: NSViewRepresentable {
         
         // Intercept typing attributes inheritance so typing next to or inside hidden tags resets to normal size/color
         func textView(_ textView: NSTextView, shouldChangeTypingAttributes oldTypingAttributes: [String : Any] = [:], toAttributes newTypingAttributes: [NSAttributedString.Key : Any] = [:]) -> [NSAttributedString.Key : Any] {
-            var attrs = newTypingAttributes
-            if let font = attrs[.font] as? NSFont, font.pointSize < 1.0 {
-                attrs[.font] = parent.typography.bodyFont
+            EditorTypingAttributes.sanitized(newTypingAttributes, fallbackFont: parent.typography.bodyFont, fallbackColor: NSColor.textColor)
+        }
+        
+        /// After a styling pass, text typed at an empty selection takes the restyled font and colour
+        /// at the caret. Typing keeps the attributes it started with, so without this each character
+        /// went in at the old size and grew on the next pass (a heading typed after its hidden `## `).
+        func refreshTypingAttributes(in textView: NSTextView) {
+            let selection = textView.selectedRange()
+            guard selection.length == 0, !textView.hasMarkedText(), let storage = textView.textStorage else { return }
+            let font = parent.typography.bodyFont
+            var attributes = EditorTypingAttributes.sanitized(textView.typingAttributes, fallbackFont: font, fallbackColor: NSColor.textColor)
+            if let style = EditorTypingAttributes.typingStyle(at: selection.location, in: storage, fallbackFont: font, fallbackColor: NSColor.textColor) {
+                attributes[.font] = style.font
+                attributes[.foregroundColor] = style.color
             }
-            if let color = attrs[.foregroundColor] as? NSColor, color == .clear {
-                attrs[.foregroundColor] = NSColor.textColor
+            if !NSDictionary(dictionary: attributes).isEqual(to: textView.typingAttributes) {
+                textView.typingAttributes = attributes
             }
-            return attrs
         }
         
         // Key commands: writing-partner suggestions, table-cell navigation, then Notion-style structural editing
@@ -3178,6 +3216,7 @@ struct SwashTextView: NSViewRepresentable {
             if textView.selectedRange() != restoredSelection {
                 textView.setSelectedRange(restoredSelection)
             }
+            refreshTypingAttributes(in: textView)
             
             applyFocus(in: textView)
             if !writingPartner.suggestions.isEmpty {
@@ -3210,6 +3249,8 @@ struct SwashTextView: NSViewRepresentable {
                 didAutoSelect = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self, weak textView] in
                     guard let self = self, let textView = textView else { return }
+                    // Existing documents open for reading, which shows no bubble menu
+                    (textView as? SwashNSTextView)?.enterWriting(.command, placingCaret: false)
                     textView.window?.makeKeyAndOrderFront(nil)
                     textView.window?.makeFirstResponder(textView)
                     let str = textView.string

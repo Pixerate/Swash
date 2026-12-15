@@ -824,6 +824,27 @@ struct InteractionRunner {
                  log("writing-partner-skips-code-\(mode)", "", "\(code.text.contains("dont i ")) \(code.text.contains("don't") || code.text.contains(" I "))",
                      expect: "true false")
              }
+             // The pause reminder (#112) waits for back and forth: one undo of a fix doesn't bring it;
+             // a redo and a second undo of the same fix (three within two minutes) do
+             do {
+                 defaults.removeObject(forKey: WritingPartnerDefaults.stats)
+                 defaults.set(false, forKey: WritingPartnerDefaults.undoReminderShown)
+                 defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+                 let b = TextBox(""); let tv = makeEditor(b, styled: false)
+                 let coord = tv.delegate as! SwashTextView.Coordinator
+                 typeEach("so it works then i ", into: tv)
+                 tv.undoManager?.undo(); pump(0.3)
+                 let afterOne = coord.writingPartner.hasActiveUndoReminder
+                 let flagAfterOne = WritingPartnerDefaults.undoReminderShown(defaults)
+                 tv.undoManager?.redo(); pump(0.3)
+                 let afterRedo = coord.writingPartner.hasActiveUndoReminder
+                 tv.undoManager?.undo(); pump(0.3)
+                 log("writing-partner-undo-reminder-threshold", "undo, redo, undo a fix",
+                     "one=\(afterOne) flag=\(flagAfterOne) redo=\(afterRedo) three=\(coord.writingPartner.hasActiveUndoReminder) shown=\(WritingPartnerDefaults.undoReminderShown(defaults)) view=\(WritingPartnerOverlay.existing(in: tv)?.hasActiveUndoReminder ?? false)",
+                     expect: "one=false flag=false redo=false three=true shown=true view=true")
+                 _ = coord.writingPartner.dismissUndoReminder(in: tv)
+             }
+
              // Each line is a sentence, at normal speed and typed faster than the run loop turns
              let lines = "It's really interesting becuase I dont know how to do this any more\nwhat could be happenign here\nthis should be capitilised but isnt\n"
              let linesFixed = "It's really interesting becuase I don't know how to do this any more.\nWhat could be happenign here?\nThis should be capitilised but isn't.\n"
@@ -1377,8 +1398,75 @@ struct InteractionRunner {
                  log("writing-partner-marks-caret-in-mark", "caret after 'form'", "shown=\(shownInPlace)", expect: "shown=form->from")
                  caretAfter("thei", in: tv2)
                  tv2.insertText("x", replacementRange: tv2.selectedRange()); pump(0.2)
-                 log("writing-partner-marks-edited", "type inside 'their'", "text=\(box2.text) marks=\(coord2.writingPartner.marks.map(\.original).joined(separator: ","))",
+                 // Typing inside the sentence also has it reviewed on the pause (a comma before `and`
+                 // may be offered): only the spelling marks matter here
+                 log("writing-partner-marks-edited", "type inside 'their'", "text=\(box2.text) marks=\(coord2.writingPartner.marks.filter { $0.edit.rules.contains(.spelling) }.map(\.original).joined(separator: ","))",
                      expect: "text=I came form the shop and theixr it was. marks=form")
+
+                 // A click on a mark places the caret and opens its choices; it never changes the text by
+                 // itself, and the candidate isn't shown in place until the click ends
+                 let boxClick = TextBox(initial); let tvClick = makeEditor(boxClick, styled: true)
+                 let coordClick = tvClick.delegate as! SwashTextView.Coordinator
+                 caretAfter(initial, in: tvClick)
+                 coordClick.writingPartner.setBandleaderForTesting(StubWritingBandleader { unsure($0) })
+                 pause(coordClick, tvClick, initial)
+                 final class Seen { var value = "unset" }
+                 let shownDuringClick = Seen()
+                 func click(_ word: String, in tv: NSTextView, shownDuringClick: Seen) {
+                     let ns = tv.string as NSString
+                     let range = ns.range(of: word)
+                     guard let lm = tv.layoutManager, let tc = tv.textContainer, range.location != NSNotFound else { return }
+                     let glyphs = lm.glyphRange(forCharacterRange: NSRange(location: range.location + 1, length: 1), actualCharacterRange: nil)
+                     let rect = lm.boundingRect(forGlyphRange: glyphs, in: tc)
+                     let p = NSPoint(x: rect.midX + tv.textContainerOrigin.x, y: rect.midY + tv.textContainerOrigin.y)
+                     func event(_ type: NSEvent.EventType) -> NSEvent {
+                         NSEvent.mouseEvent(with: type, location: tv.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: tv.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1,
+                                            pressure: type == .leftMouseUp ? 0 : 1)!
+                     }
+                     NSApp.postEvent(event(.leftMouseUp), atStart: false)
+                     let observer = NotificationCenter.default.addObserver(forName: NSTextView.didChangeSelectionNotification, object: tv, queue: nil) { _ in
+                         MainActor.assumeIsolated { shownDuringClick.value = (tv.delegate as! SwashTextView.Coordinator).writingPartner.suggestions.map(\.edit.original).joined() }
+                     }
+                     tv.mouseDown(with: event(.leftMouseDown))
+                     NotificationCenter.default.removeObserver(observer)
+                     pump(0.1)
+                 }
+                 click("form", in: tvClick, shownDuringClick: shownDuringClick)
+                 let overlayClick = WritingPartnerOverlay.existing(in: tvClick)
+                 let choiceTitles = overlayClick?.choicesView?.rows.map(\.item.title).joined(separator: "|") ?? "none"
+                 log("writing-partner-click-opens-choices", "click on 'form'",
+                     "text=\(boxClick.text) choices=\(choiceTitles) shownDuringClick=\(shownDuringClick.value) shown=\(coordClick.writingPartner.suggestions.map(\.edit.original).joined())",
+                     expect: "text=\(initial) choices=Use “from”|Use “for”|Keep “form”|Learn Spelling shownDuringClick= shown=form")
+                 // The callout doesn't sit on the word's line
+                 if let choicesFrame = overlayClick?.choicesView?.frame,
+                    let wordRect = MacWritingPartnerHost.host(for: tvClick)?.partnerRects(forRaw: (initial as NSString).range(of: "form")).first {
+                     log("writing-partner-choices-beside-word", "callout frame", "\(choicesFrame.intersects(wordRect))", expect: "false")
+                 }
+                 // A second click on the same mark still doesn't apply it
+                 click("form", in: tvClick, shownDuringClick: shownDuringClick)
+                 log("writing-partner-second-click-keeps-text", "click again", boxClick.text, expect: initial)
+                 // Choosing the other candidate applies it, through the partner's cursor
+                 overlayClick?.choicesView?.choose(titled: "Use “for”")
+                 waitForPartner(tvClick)
+                 log("writing-partner-choice-applies", "choose 'for'",
+                     "text=\(boxClick.text) choicesOpen=\(overlayClick?.choicesView != nil)",
+                     expect: "text=I came for the shop and their it was. choicesOpen=false")
+                 // Clicking the other mark, then moving away, closes its choices and leaves it marked
+                 click("their", in: tvClick, shownDuringClick: shownDuringClick)
+                 let openOnTheir = overlayClick?.choicesView != nil
+                 caretAfter("I came", in: tvClick); pump(0.1)
+                 log("writing-partner-choices-close-on-move", "click 'their', then move the caret",
+                     "opened=\(openOnTheir) open=\(overlayClick?.choicesView != nil) marks=\(coordClick.writingPartner.marks.map(\.original).joined(separator: ","))",
+                     expect: "opened=true open=false marks=their")
+                 // Tab with the choices open accepts the shown candidate
+                 click("their", in: tvClick, shownDuringClick: shownDuringClick)
+                 tvClick.doCommand(by: #selector(NSResponder.insertTab(_:)))
+                 waitForPartner(tvClick)
+                 log("writing-partner-choices-tab", "click 'their', Tab",
+                     "text=\(boxClick.text) open=\(overlayClick?.choicesView != nil)",
+                     expect: "text=I came for the shop and there it was. open=false")
+                 coordClick.writingPartner.setBandleaderForTesting(nil)
 
                  // With Suggestions off (#229), uncertain fixes are left alone: neither marked nor offered
                  defaults.set(false, forKey: WritingPartnerDefaults.suggestions)
@@ -1504,6 +1592,60 @@ struct InteractionRunner {
                  defaults.removeObject(forKey: WritingPartnerDefaults.suggestions)
              }
 
+             // macOS 1.74.4 feedback: stray characters after a stop are marked on a pause; a word the
+             // caret leaves is checked; an edit in the middle of a sentence rechecks the whole sentence
+             do {
+                 defaults.removeObject(forKey: WritingPartnerDefaults.stats)
+                 defaults.set(true, forKey: WritingPartnerDefaults.suggestions)
+                 defaults.set(true, forKey: WritingPartnerDefaults.spelling)
+                 defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+
+                 let strayText = "It fixed itself./"
+                 let strayBox = TextBox(strayText)
+                 let tvStray = makeEditor(strayBox, styled: true)
+                 let coordStray = tvStray.delegate as! SwashTextView.Coordinator
+                 caretAfter(strayText, in: tvStray)
+                 coordStray.writingPartner.setBandleaderForTesting(nil)
+                 coordStray.writingPartner.triggerPauseCheckForTesting(in: tvStray, coordinator: coordStray)
+                 waitForPartner(tvStray)
+                 let strayMarks = coordStray.writingPartner.marks.map { "\($0.original)→\($0.candidates.first ?? "")" }
+                 log("writing-partner-stray-characters-pause", strayText, "text=\(strayBox.text) marks=\(strayMarks)",
+                     expect: "text=\(strayText) marks=[\"./→.\"]")
+
+                 for styled in [true, false] {
+                     let mode = styled ? "styled" : "source"
+                     // The caret leaves `itslef` (a click elsewhere): the word is marked with its fix
+                     let leftText = "It fixed itslef and then stopped."
+                     let leftBox = TextBox(leftText)
+                     let tvLeft = makeEditor(leftBox, styled: styled)
+                     let coordLeft = tvLeft.delegate as! SwashTextView.Coordinator
+                     caretAfter("itsl", in: tvLeft); pump(0.05)
+                     caretAfter("stopped", in: tvLeft); pump(0.2)
+                     let leftMarks = coordLeft.writingPartner.marks.map { "\($0.original)→\($0.candidates.first ?? "")" }
+                     log("writing-partner-word-left-checked-\(mode)", leftText, "text=\(leftBox.text) marks=\(leftMarks)",
+                         expect: "text=\(leftText) marks=[\"itslef→itself\"]")
+
+                     // Typing in the middle of a sentence: on the pause, the words before the edit in that
+                     // sentence are looked at again
+                     let midText = "The dog ran fast. It was teh best day."
+                     let midBox = TextBox(midText)
+                     let tvMid = makeEditor(midBox, styled: styled)
+                     let coordMid = tvMid.delegate as! SwashTextView.Coordinator
+                     coordMid.writingPartner.setBandleaderForTesting(nil)
+                     coordMid.writingPartner.setPauseDetectorForTesting(WritingPauseDetector(pauseDelay: 0.2))
+                     caretAfter("best", in: tvMid)
+                     typeEach(" sunny", into: tvMid)
+                     pump(0.6); waitForPartner(tvMid)
+                     let midMarks = coordMid.writingPartner.marks.map { "\($0.original)→\($0.candidates.first ?? "")" }
+                     log("writing-partner-mid-sentence-recheck-\(mode)", "type \" sunny\" after best",
+                         "text=\(midBox.text) marks=\(midMarks)",
+                         expect: "text=The dog ran fast. It was teh best sunny day. marks=[\"teh→the\"]")
+                 }
+                 defaults.removeObject(forKey: WritingPartnerDefaults.suggestions)
+                 defaults.set(false, forKey: WritingPartnerDefaults.spelling)
+                 defaults.removeObject(forKey: WritingPartnerDefaults.stats)
+             }
+
              // Pre-warm LanguageModelSession on key-window attach & activation (SWA-43)
              do {
                  defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
@@ -1611,6 +1753,14 @@ struct InteractionRunner {
                  coordCopy.writingPartner.triggerPauseCheckForTesting(in: tvCopy, coordinator: coordCopy)
                  waitForPartner(tvCopy)
                  let promptTitle = WritingPartnerOverlay.existing(in: tvCopy)?.suggestionPrompt?.currentTitle ?? ""
+                 // The prompt is a callout beside the lines, never over the line the caret is on
+                 if let prompt = WritingPartnerOverlay.existing(in: tvCopy)?.suggestionPrompt,
+                    let hostCopy = MacWritingPartnerHost.host(for: tvCopy, coordinator: coordCopy),
+                    let caretLine = hostCopy.partnerCaretRect(atRaw: hostCopy.partnerRawSelection.location) {
+                     let line = NSRect(x: 0, y: caretLine.minY, width: tvCopy.bounds.width, height: caretLine.height)
+                     log("writing-partner-structural-prompt-off-caret-line", "prompt frame vs caret line",
+                         "overlaps=\(prompt.frame.intersects(line))", expect: "overlaps=false")
+                 }
                  tvCopy.doCommand(by: #selector(NSResponder.insertTab(_:)))
                  waitForPartner(tvCopy)
                  let copyLayer = coordCopy.writingPartner.layerEdits(in: tvCopy, coordinator: coordCopy).map(\.layer.rawValue).joined(separator: ",")
@@ -2319,6 +2469,72 @@ struct InteractionRunner {
                 "caret line at \(caretMid) of \(clip.bounds.height)", expect: "centred=true")
         }
 
+        // Typed text goes in at its styled size: typing attributes follow each restyle, and a hidden
+        // marker gives the font it had (a heading's), not the body font
+        do {
+            func fontSize(_ tv: NSTextView, _ i: Int) -> CGFloat { (tv.textStorage!.attribute(.font, at: i, effectiveRange: nil) as? NSFont)?.pointSize ?? 0 }
+            for (id, text, expected) in [("empty-heading", "## ", "20"), ("heading", "# Title", "24"), ("paragraph", "Some text", "14"),
+                                         ("after-bold", "Plain **bold**", "14 regular"), ("after-code-span", "Plain `code`", "14 regular")] {
+                let b = TextBox(text); let tv = makeEditor(b)
+                tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0)); pump()
+                var sizes: [String] = []
+                for ch in "abc" {
+                    tv.insertText(String(ch), replacementRange: tv.selectedRange())
+                    let at = tv.selectedRange().location - 1
+                    let typed = fontSize(tv, at)
+                    pump(0.05)
+                    let font = tv.textStorage!.attribute(.font, at: at, effectiveRange: nil) as! NSFont
+                    let styled = font.pointSize
+                    let regular = !font.fontDescriptor.symbolicTraits.contains(.bold) && !font.fontDescriptor.symbolicTraits.contains(.monoSpace)
+                    sizes.append(typed == styled ? "\(Int(styled))\(expected.hasSuffix("regular") ? (regular ? " regular" : " styled") : "")" : "\(Int(typed))→\(Int(styled))")
+                }
+                log("typing-keeps-styled-size-\(id)", text, Set(sizes).sorted().joined(separator: ","), "typed→styled size of each character", expect: expected)
+            }
+            // Return at the end of a heading: the new line is body text from its first character
+            let b = TextBox("## Heading"); let tv = makeEditor(b)
+            tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0)); pump()
+            tv.doCommand(by: #selector(NSResponder.insertNewline(_:))); pump()
+            tv.insertText("x", replacementRange: tv.selectedRange())
+            let at = tv.selectedRange().location - 1
+            let typed = fontSize(tv, at); pump()
+            log("typing-after-heading-return", "## Heading", "\(Int(typed))→\(Int(fontSize(tv, at)))", expect: "14→14")
+        }
+
+        // Code block text follows the appearance at draw time, whatever appearance was current when it
+        // was styled: frozen to the light appearance it was black in dark mode
+        do {
+            func resolved(_ color: NSColor?, _ name: NSAppearance.Name) -> String {
+                var white: CGFloat = -1
+                NSAppearance(named: name)!.performAsCurrentDrawingAppearance { white = color?.usingColorSpace(.genericGray)?.whiteComponent ?? -1 }
+                return white > 0.5 ? "light" : "dark"
+            }
+            for styledUnder in [NSAppearance.Name.aqua, .darkAqua] {
+                let saved = NSAppearance.current
+                NSAppearance.current = NSAppearance(named: styledUnder)
+                let b = TextBox("Intro\n\n```\nplain text\n```\n\n```\n```"); let tv = makeEditor(b)
+                NSAppearance.current = saved
+                let at = (tv.string as NSString).range(of: "plain").location
+                let color = tv.textStorage!.attribute(.foregroundColor, at: at, effectiveRange: nil) as? NSColor
+                // Typing in an empty block
+                let empty = (tv.string as NSString).range(of: "```\n```").location + 4
+                tv.setSelectedRange(NSRange(location: empty, length: 0)); pump()
+                tv.insertText("z", replacementRange: tv.selectedRange())
+                let z = tv.selectedRange().location - 1
+                let typed = tv.textStorage!.attribute(.foregroundColor, at: z, effectiveRange: nil) as? NSColor
+                pump()
+                let restyled = tv.textStorage!.attribute(.foregroundColor, at: z, effectiveRange: nil) as? NSColor
+                log("code-block-typed-text-follows-appearance-\(styledUnder == .aqua ? "styled-light" : "styled-dark")", "",
+                    "light:\(resolved(restyled, .aqua)) dark:\(resolved(restyled, .darkAqua)) typing-dark:\(resolved(tv.typingAttributes[.foregroundColor] as? NSColor, .darkAqua))",
+                    expect: "light:dark dark:light typing-dark:light")
+                log("code-block-text-follows-appearance-\(styledUnder == .aqua ? "styled-light" : "styled-dark")", "",
+                    "light:\(resolved(color, .aqua)) dark:\(resolved(color, .darkAqua)) typed-light:\(resolved(typed, .aqua)) typed-dark:\(resolved(typed, .darkAqua))",
+                    "text colour resolved in each appearance (light = light-coloured text)",
+                    expect: "light:dark dark:light typed-light:dark typed-dark:light")
+            }
+            log("preview-code-block-text", "", "light:\(resolved(CodeBlockView.plainTextColor(dark: false), .darkAqua)) dark:\(resolved(CodeBlockView.plainTextColor(dark: true), .aqua))",
+                "Preview colour for each scheme, resolved under the other appearance", expect: "light:dark dark:light")
+        }
+
         // SWA-82: Partner style settings section should not render the redundant treatment description footer
         do {
             let sectionHost = NSHostingView(rootView: Form { WritingPartnerStyleSection(level: .copyedit) }
@@ -2345,6 +2561,99 @@ struct InteractionRunner {
                 "Partner style section height (\(Int(sectionHeight))pt) matches footerless reference (\(Int(referenceHeight))pt)",
                 expect: "extraFooter=false")
         }
+
+        // Typing shortcuts and bare block markers (Formatted)
+        func typeEach(_ s: String, into tv: NSTextView) {
+            for ch in s { tv.insertText(String(ch), replacementRange: tv.selectedRange()); pump(0.05) }
+            pump()
+        }
+        /// Characters drawn tiny (hidden), and characters carrying a drawn list marker
+        func hiddenAndMarked(_ tv: NSTextView) -> String {
+            guard let storage = tv.textStorage else { return "" }
+            var hidden = 0, marked = 0
+            for i in 0..<storage.length {
+                if let font = storage.attribute(.font, at: i, effectiveRange: nil) as? NSFont, font.pointSize < 1 { hidden += 1 }
+                if storage.attribute(.listMarker, at: i, effectiveRange: nil) != nil { marked += 1 }
+            }
+            return "hidden=\(hidden) marked=\(marked)"
+        }
+        let bodySize: CGFloat = {
+            let tv = makeEditor(TextBox("plain")); pump()
+            return (tv.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize ?? 0
+        }()
+        for typed in ["#", "##", ">", "-", "*", "+", "1.", "Foo\n-", "Foo\n=", "> -", "#item"] {
+            let b = TextBox(""); let tv = makeEditor(b)
+            typeEach(typed, into: tv)
+            let size = (tv.textStorage?.attribute(.font, at: (tv.string as NSString).length - 1, effectiveRange: nil) as? NSFont)?.pointSize ?? 0
+            let state = hiddenAndMarked(tv) + (size == bodySize ? "" : " size=\(size)")
+            // `> -`: the quote's `> ` is hidden (it has its space), the `-` is not
+            log("bare-marker-stays-literal \(typed.debugDescription)", typed, b.text + " | " + state,
+                expect: typed + " | " + (typed == "> -" ? "hidden=2 marked=0" : "hidden=0 marked=0"))
+        }
+        for typed in ["# ", "- ", "> "] {
+            let b = TextBox(""); let tv = makeEditor(b)
+            typeEach(typed + "x", into: tv)
+            log("marker-with-space-hides \(typed.debugDescription)", typed, hiddenAndMarked(tv),
+                expect: typed == "- " ? "hidden=2 marked=2" : "hidden=2 marked=0")
+        }
+        for (typed, expected) in [("-[] task", "- [ ] task"), ("-[x] done", "- [x] done"), ("[] task", "- [ ] task"),
+                                  ("* [] a", "* [] a"), ("*[X] b", "* [x] b"), ("> -[] q", "> - [ ] q"), ("  -[] n", "  - [ ] n"),
+                                  ("9 -[] b", "9 -[] b")] {
+            let b = TextBox(""); let tv = makeEditor(b)
+            typeEach(typed, into: tv)
+            log("task-box-as-typed \(typed.debugDescription)", typed, b.text, expect: expected)
+        }
+        do { let md = "```\n\n```"; let b = TextBox(md); let tv = makeEditor(b)
+             tv.setSelectedRange(NSRange(location: 4, length: 0)); pump()
+             typeEach("-[] code", into: tv)
+             log("task-box-not-in-code", md, b.text, expect: "```\n-[] code\n```") }
+        do { let md = "### Surfaces\n\n- [ ]\nnext"
+             let b = TextBox(md); let tv = makeEditor(b); pump()
+             let lineStart = (md as NSString).range(of: "- [ ]").location
+             let newline = lineStart + 5
+             let newlineHidden = (tv.textStorage?.attribute(.font, at: newline, effectiveRange: nil) as? NSFont).map { $0.pointSize < 1 } ?? true
+             tv.setSelectedRange(NSRange(location: lineStart, length: 0)); pump()
+             let snapped = tv.selectedRange().location
+             // A click to the right of the empty task's checkbox lands on its line, not the next one
+             tv.setSelectedRange(NSRange(location: 0, length: 0)); pump()
+             var clicked = -1
+             if let lm = tv.layoutManager, let tc = tv.textContainer {
+                 lm.ensureLayout(for: tc)
+                 let rect = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: newline), effectiveRange: nil)
+                 let p = NSPoint(x: 300 + tv.textContainerOrigin.x, y: rect.midY + tv.textContainerOrigin.y)
+                 func event(_ type: NSEvent.EventType) -> NSEvent {
+                     NSEvent.mouseEvent(with: type, location: tv.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                        windowNumber: tv.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
+                 }
+                 NSApp.postEvent(event(.leftMouseUp), atStart: false)
+                 tv.mouseDown(with: event(.leftMouseDown)); pump()
+                 clicked = tv.selectedRange().location
+             }
+             typeEach("item", into: tv)
+             log("caret-rests-on-empty-task", md, "newlineHidden=\(newlineHidden) snapped=\(snapped) clicked=\(clicked) | " + b.text,
+                 expect: "newlineHidden=false snapped=\(newline) clicked=\(newline) | ### Surfaces\n\n- [ ] item\nnext") }
+        for (typed, expected, caretLine) in [("```", "```\n\n```", 1), ("> ```", "> ```\n> \n> ```", 1), ("- ```", "- ```\n  \n  ```", 1),
+                                             ("1. ```", "1. ```\n   \n   ```", 1), ("9 ```", "9 ```", 0)] {
+            let b = TextBox(""); let tv = makeEditor(b)
+            typeEach(typed, into: tv)
+            let raw = b.text as NSString
+            typeEach("x", into: tv)
+            // The caret is on the empty middle line: what's typed next goes there
+            let lines = b.text.components(separatedBy: "\n")
+            log("fence-closes-as-typed \(typed.debugDescription)", typed, (raw as String) + " | x on line \(lines.firstIndex(where: { $0.hasSuffix("x") }) ?? -1)",
+                expect: expected + " | x on line \(caretLine)")
+        }
+        do { let md = "```\ncode\n"; let b = TextBox(md); let tv = makeEditor(b)
+             tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0)); pump()
+             typeEach("```", into: tv)
+             log("fence-inside-code-closes-it", md, b.text, expect: "```\ncode\n```") }
+        do { let md = "\nafter"; let b = TextBox(md); let tv = makeEditor(b)
+             tv.setSelectedRange(NSRange(location: 0, length: 0)); pump()
+             typeEach("```", into: tv)
+             log("fence-before-text-closes", md, b.text, expect: "```\n\n```\nafter") }
+        do { let b = TextBox(""); let tv = makeEditor(b, styled: false)
+             typeEach("```", into: tv); typeEach("-[] a", into: tv)
+             log("shortcuts-off-in-source-mode", "", b.text, expect: "```-[] a") }
 
         try? out.write(toFile: CommandLine.arguments[1], atomically: true, encoding: .utf8)
         print(out)

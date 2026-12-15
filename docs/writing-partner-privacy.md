@@ -22,7 +22,7 @@ Swash sends a writing-partner request to Pixerate only when **all** of these are
 
 - you have **Swash Pro** (bought in the App Store, shared through Family Sharing, or unlocked by signing in to an optional Pixerate account with Pixerate Pro);
 - the writing partner is on (**Edit › Writing Partner** on the Mac, or **Writing › Writing Partner** in the toolbar on iPhone and iPad); Ghostwrite requires **Swash Pro**;
-- you've paused after finishing a sentence or leaving a paragraph.
+- you've paused after finishing a sentence, after editing in the middle of one, or after leaving a paragraph.
 
 **No Pixerate account is required.** In the App Store version of Swash, StoreKit's signed `AppTransaction` and subscription transaction JWS (`signedTransactionInfo`) are verified with Pixerate to mint an App Store customer session (`X-Pixerate-App-Store-Customer`) and assign the short Support ID shown in Settings › Account.
 

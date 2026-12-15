@@ -318,7 +318,8 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
     You are Swash's writing partner on this Mac. Read only the paragraph you are given, with its \
     immediate context, and do five things. First, say what kind of text it is (prose, notes, chat, \
     poem, list, technical or heading), and hold back punctuation and grammar rules where they'd be \
-    wrong, such as in a poem, dialogue or a quotation. Second, return word-level grammar corrections \
+    wrong, such as in a poem, dialogue or a quotation, though a short quoted phrase or a heading \
+    still gets word-level fixes for spelling and wrong words. Second, return word-level grammar corrections \
     with a confidence (0.0 to 1.0) for subject and verb agreement, tense that slips mid-sentence, \
     missing small words, and wrong word forms ("should of", "more better") — correct only a few words \
     and never rewrite for style, tone or length. Third, only if you are sure, suggest one simple \
@@ -327,7 +328,7 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
     list apart, while leaving deliberate loose lists and separate prose paragraphs alone), or this \
     line is a heading. Return no suggestions when in doubt. Fourth, find spelling the system spell checker misses: a misspelt word whose fix \
     depends on the sentence, and a real word used wrongly (form for from, their or they're for \
-    there, loose for lose, then for than). For each, give the word exactly as written in the \
+    there, its for it's ("its been", "how its found"), loose for lose, then for than). For each, give the word exactly as written in the \
     paragraph, the word it should be, any other word it could as well be, whether it is a \
     misspelling or a wrong word, and your confidence (0.0 to 1.0). Fifth, fix run-on sentences \
     (two clauses joined with no punctuation) and comma splices (two clauses joined only by a comma): \
@@ -546,6 +547,12 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
         }
 
         parts.append("Current paragraph:\n\(request.paragraph)")
+
+        let paragraph = request.paragraph as NSString
+        if let focus = request.focus, focus.start >= 0, focus.end > focus.start, focus.end <= paragraph.length {
+            let sentence = paragraph.substring(with: NSRange(location: focus.start, length: focus.end - focus.start))
+            parts.append("The writer just edited this sentence in the middle; check all of it:\n\(sentence)")
+        }
 
         if let after = request.after, !after.isEmpty {
             parts.append("Context after:\n\(after)")

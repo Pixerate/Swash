@@ -194,7 +194,11 @@ final class WritingPartnerSession {
     private weak var currentHost: (any WritingPartnerHost)?
     /// Read by the nonisolated deinit (GOTCHAS #103); set and cleared on the main thread only.
     nonisolated(unsafe) private var undoObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var redoObserver: NSObjectProtocol?
     private weak var observedUndoManager: UndoManager?
+    /// Undos and redos of the partner's steps: the pause reminder waits for several in a short
+    /// time, not the first (#112). Tests set a lower threshold.
+    var undoChurn = PartnerUndoChurn()
     private let defaults: UserDefaults
 
     /// The director playing fixes in `target`, made for the text view it's in.
@@ -279,6 +283,10 @@ final class WritingPartnerSession {
     private var pendingFeedbackCount = 0
     private(set) var activeSuggestion: (suggestion: JazzTextSuggestion, paragraph: String, paragraphRange: NSRange)?
     private var lastKnownParagraphRange: NSRange?
+    /// The word the caret was in or touching at the last selection change, to check once it leaves.
+    private var caretWord: NSRange?
+    /// The text changed since the last selection change: the caret moved by typing, not on its own.
+    private var textChangedSinceSelection = false
     private var lastKnownParagraphText: String?
 
     private var hasPauseProvider: Bool {
@@ -291,8 +299,13 @@ final class WritingPartnerSession {
         let hasPro = (testingBandleader != nil && testingBandleaderHasPro)
             || MainActor.assumeIsolated { WritingBandleaderFactory.overrideBandleader != nil }
             || WritingBandleaderFactory.isPixerateAvailable()
-        return WritingPartnerDefaults.effectiveMode(defaults, hasPro: hasPro)
+        let stored = MainActor.assumeIsolated { document?()?.storedPartnerMode } ?? WritingPartnerDefaults.storedMode(defaults)
+        return stored.effective(isSubscribed: hasPro, canCopyedit: WritingBandleaderFactory.isCopyeditAvailable())
     }
+
+    /// The open document this session's editor shows, whose own mode it follows (GOTCHAS #208).
+    /// Set by the editor's coordinator; nil (tests, previews) follows the app-wide default.
+    var document: (@MainActor () -> DocumentActivityModel?)?
 
     private struct Step {
         var voice: WritingPartnerVoice
@@ -322,6 +335,7 @@ final class WritingPartnerSession {
     var partner: any WritingPartner
     private nonisolated(unsafe) var defaultsObserver: NSObjectProtocol?
     private nonisolated(unsafe) var availabilityObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var documentModeObserver: NSObjectProtocol?
     private var lastEffectiveMode: WritingPartnerMode
     /// Where a mark was just accepted: its paragraph is reviewed again once the fix has played.
     private var reviewAfterFix: Int?
@@ -349,13 +363,23 @@ final class WritingPartnerSession {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.handleDefaultsDidChange() }
         }
+        // A mode chosen in a document: its own sessions catch up, other documents' see no change
+        self.documentModeObserver = NotificationCenter.default.addObserver(
+            forName: WritingPartnerDocumentModes.didChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.handleDefaultsDidChange() }
+        }
     }
 
     /// Nonisolated: an isolated deinit crashes on the iOS Simulator (GOTCHAS #103).
     nonisolated deinit {
         if let undoObserver { NotificationCenter.default.removeObserver(undoObserver) }
+        if let redoObserver { NotificationCenter.default.removeObserver(redoObserver) }
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         if let availabilityObserver { NotificationCenter.default.removeObserver(availabilityObserver) }
+        if let documentModeObserver { NotificationCenter.default.removeObserver(documentModeObserver) }
     }
 
     private func handleDefaultsDidChange() {
@@ -433,7 +457,12 @@ final class WritingPartnerSession {
             return
         }
         WritingPartnerDefaults.setIntroShown(true, defaults)
+        // First-run setup: the choice is the default for every document (GOTCHAS #208), and this
+        // document's too if it had one of its own
         defaults.set(chosenMode.rawValue, forKey: WritingPartnerDefaults.mode)
+        MainActor.assumeIsolated {
+            if let document = document?(), document.chosenPartnerMode != nil { document.choosePartnerMode(chosenMode) }
+        }
         hideIntroduction(in: host)
         if chosenMode != .off {
             prewarmBandleaderIfNeeded(in: host)
@@ -451,12 +480,18 @@ final class WritingPartnerSession {
         }
     }
 
-    /// Dismisses the first-run introduction ("Not now" / Escape), remembering `.off` in `UserDefaults`.
+    /// Dismisses the first-run introduction ("Not now" / Escape), turning the partner off in this
+    /// document only (GOTCHAS #208); without a document (tests), off becomes the default.
     @discardableResult
     func dismissIntroduction(in host: (any WritingPartnerHost)? = nil) -> Bool {
         guard hasActiveIntroduction else { return false }
         WritingPartnerDefaults.setIntroShown(true, defaults)
-        defaults.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
+        let document = MainActor.assumeIsolated { document?() }
+        if let document {
+            MainActor.assumeIsolated { document.choosePartnerMode(.off) }
+        } else {
+            defaults.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
+        }
         pendingBoundaries = []
         pendingPasteRanges = []
         cancelFix()
@@ -566,6 +601,7 @@ final class WritingPartnerSession {
     /// typing: not for Swash's edits, restyling, SwiftUI updates or Writing Tools.
     func willType(_ string: String?, inRaw raw: NSRange, host: any WritingPartnerHost) {
         currentHost = host
+        textChangedSinceSelection = true
         // The person's typing (and undo) moves the partner's layers; what it rewrites becomes theirs (#229)
         if !layers.isEmpty {
             layers.move(through: raw, replacement: string ?? "")
@@ -851,7 +887,7 @@ final class WritingPartnerSession {
             return WritingPartnerDefaults.isRuleEnabled(rule, self.defaults) && stats.isActive(rule)
         }
         let spellingCorrection: (String, NSRange, String) -> String? = { [weak self, weak host] word, range, text in
-            if self?.sessionMemory.isKnownWord(word) == true { return nil }
+            if self?.sessionMemory.isKnownWord(word) == true || self?.sessionMemory.isAutoFixDeclined(word) == true { return nil }
             return host?.partnerSpellingCorrection(forWordRange: range, in: text)
         }
         let overlay = host.partnerCanvas
@@ -929,6 +965,7 @@ final class WritingPartnerSession {
         guard host.partnerIsWriting else { return }
         // A caret in one of the partner's marks shows its candidate (#128)
         caretMovedForMarks(in: host)
+        checkWordLeft(in: host)
         if !shortSentenceDirty.isEmpty {
             DispatchQueue.main.async { [weak self, weak host] in
                 guard let self, let host else { return }
@@ -937,6 +974,31 @@ final class WritingPartnerSession {
         }
         guard !formattingDirty.isEmpty else { return }
         scheduleTidy(in: host)
+    }
+
+    /// The caret moved on its own (a click, an arrow key) out of the word it was in: that word is
+    /// checked now. Typing moves the caret too, but the word it finishes is checked as it's typed.
+    private func checkWordLeft(in host: any WritingPartnerHost) {
+        let ns = host.partnerRawText as NSString
+        let selection = host.partnerRawSelection
+        var current: NSRange?
+        if selection.length == 0, selection.location <= ns.length {
+            let word = PunctuateVoice.word(around: NSRange(location: selection.location, length: 0), in: ns)
+            current = word.length > 0 ? word : nil
+        }
+        let left = caretWord
+        let movedByTyping = textChangedSinceSelection
+        caretWord = current
+        textChangedSinceSelection = false
+        guard !movedByTyping, fixInFlight == nil, !isMovingCaretToMark, let left,
+              NSMaxRange(left) <= ns.length, current.map({ !NSEqualRanges($0, left) }) ?? true else { return }
+        // Still that word: nothing has moved the text since
+        let word = PunctuateVoice.word(around: NSRange(location: left.location, length: 0), in: ns)
+        guard word.length > 1, NSEqualRanges(word, left) else { return }
+        DispatchQueue.main.async { [weak self, weak host] in
+            guard let self, let host else { return }
+            self.markUnknownWords(in: word, host: host)
+        }
     }
 
     /// Tidies on the next turn of the run loop, after punctuation has had its turn.
@@ -1221,11 +1283,104 @@ final class WritingPartnerSession {
         }
     }
 
+    // MARK: Choices (a click or tap on a mark)
+
+    /// The choices a click or tap opened, while they're shown.
+    private(set) var shownChoices: PartnerChoices?
+    /// Set by the editor while a click is placing the caret, so arriving in a mark that way doesn't
+    /// show its candidate in place before the choices open.
+    var isPlacingCaretByPointer = false
+
+    /// Opens the choices for the mark or offered fix under `point` (canvas coordinates), showing
+    /// its candidate in place. Called once a click or tap has placed the caret; nothing changes
+    /// until a choice is made, or Tab, ⌥⏎ or Esc is pressed. False if there's nothing there.
+    @discardableResult
+    func showChoices(at point: CGPoint, in host: any WritingPartnerHost) -> Bool {
+        guard host.partnerIsWriting, fixInFlight == nil, host.partnerRawSelection.length == 0 else { return false }
+        if let mark = mark(at: point, in: host), let index = marks.firstIndex(where: { $0.id == mark.id }) {
+            let candidate = activeMarkID == mark.id ? activeCandidate : 0
+            showMark(at: index, candidate: candidate, moveCaret: false, in: host)
+            presentChoices(.forMark(marks[index], shown: activeCandidate), in: host)
+            return true
+        }
+        if let offer = suggestion(at: point, in: host), offer.markID == nil {
+            presentChoices(.forOffer(offer.edit, range: offer.highlightRange ?? offer.edit.range), in: host)
+            return true
+        }
+        return false
+    }
+
+    private func presentChoices(_ choices: PartnerChoices, in host: any WritingPartnerHost) {
+        shownChoices = choices
+        guard placeChoices(choices, in: host) else { return }
+        announce("\(choices.label). " + choices.items.map(\.title).joined(separator: ", "), in: host)
+    }
+
+    /// Puts the open choices back beside their word once the text has moved under them (the
+    /// iPhone Duo folding or unfolding, a rotation, a window resize).
+    func relayoutChoices(in host: any WritingPartnerHost) {
+        guard let choices = shownChoices else { return }
+        placeChoices(choices, in: host)
+    }
+
+    @discardableResult
+    private func placeChoices(_ choices: PartnerChoices, in host: any WritingPartnerHost) -> Bool {
+        let rects = host.partnerRects(forRaw: choices.range)
+        guard let anchor = rects.first ?? host.partnerCaretRect(atRaw: choices.range.location) else { return false }
+        host.partnerCanvas?.showChoices(choices, at: anchor) { [weak self, weak host] action in
+            guard let self, let host else { return }
+            self.choose(action, in: host)
+        }
+        return true
+    }
+
+    /// Closes the choices, leaving the mark (or offer) as it was.
+    func hideChoices(in host: (any WritingPartnerHost)?) {
+        guard shownChoices != nil else { return }
+        shownChoices = nil
+        (host ?? currentHost)?.partnerCanvas?.hideChoices()
+    }
+
+    /// Does what the person chose in the open choices.
+    func choose(_ action: PartnerChoices.Action, in host: any WritingPartnerHost) {
+        guard let choices = shownChoices else { return }
+        hideChoices(in: host)
+        if let id = choices.markID {
+            guard let mark = marks.first(where: { $0.id == id }) else { return }
+            switch action {
+            case .use(let candidate): acceptMark(id: id, candidate: candidate, in: host)
+            case .keep: keep(markID: id, in: host)
+            case .learnSpelling:
+                host.partnerLearnSpelling(mark.original)
+                keep(markID: id, in: host)
+            }
+            return
+        }
+        guard let offer = suggestions.first(where: { $0.markID == nil && ($0.highlightRange ?? $0.edit.range) == choices.range }) else { return }
+        switch action {
+        case .use: _ = accept([offer], in: host)
+        case .keep, .learnSpelling:
+            if action == .learnSpelling { host.partnerLearnSpelling(offer.edit.original) }
+            suggestions.removeAll { $0 == offer }
+            penalize(offer.edit, in: host)
+            refreshSuggestions(in: host)
+        }
+    }
+
     /// The caret moved: in a mark, its candidate is shown to settle on its own; out of it, hidden.
     private func caretMovedForMarks(in host: any WritingPartnerHost) {
+        if let choices = shownChoices, !isMovingCaretToMark {
+            let selection = host.partnerRawSelection
+            let onWord = selection.length == 0 && selection.location >= choices.range.location
+                && selection.location <= NSMaxRange(choices.range)
+            if !onWord { hideChoices(in: host) }
+        }
         guard !marks.isEmpty, !isMovingCaretToMark, fixInFlight == nil else { return }
         let selection = host.partnerRawSelection
-        let inside = selection.length == 0 ? PartnerMarks.index(at: selection.location, in: marks) : nil
+        // A click or tap puts the caret in a mark without showing its candidate: the choices open
+        // when the click ends (`showChoices(at:)`). Arrowing in shows it in place, for Tab or Esc.
+        let inside = selection.length == 0 && !isPlacingCaretByPointer
+            ? PartnerMarks.index(at: selection.location, in: marks) : nil
         if let inside {
             if marks[inside].id != activeMarkID { showMark(at: inside, moveCaret: false, in: host) }
         } else if activeMarkID != nil {
@@ -1246,6 +1401,11 @@ final class WritingPartnerSession {
 
     /// Redraws active suggestion underlines on the host's canvas.
     func refreshSuggestions(in host: any WritingPartnerHost) {
+        if let choices = shownChoices {
+            let stillThere = choices.markID.map { $0 == activeMarkID }
+                ?? suggestions.contains { $0.markID == nil && ($0.highlightRange ?? $0.edit.range) == choices.range }
+            if !stillThere { hideChoices(in: host) }
+        }
         let overlay = host.partnerCanvas
         let rects = suggestions.flatMap {
             host.partnerRects(forRaw: $0.highlightRange ?? $0.edit.range)
@@ -1255,6 +1415,7 @@ final class WritingPartnerSession {
 
     /// Removes all active suggestions without counting them against their rules.
     func clearSuggestions(in host: (any WritingPartnerHost)?) {
+        hideChoices(in: host)
         guard !suggestions.isEmpty else { return }
         suggestions = []
         (host ?? currentHost)?.partnerCanvas?.showSuggestions([])
@@ -1289,7 +1450,8 @@ final class WritingPartnerSession {
         return suggestions.filter { caret >= $0.edit.range.location && caret <= $0.triggerEnd }
     }
 
-    /// Accepts the suggestion under `point` (pointer click).
+    /// Accepts the suggestion under `point` at once. A click no longer does this: it opens the
+    /// choices (`showChoices(at:)`); kept for VoiceOver's and the tests' direct accept.
     @discardableResult
     func acceptSuggestion(at point: CGPoint, in host: any WritingPartnerHost) -> Bool {
         guard let chosen = suggestion(at: point, in: host) else { return false }
@@ -1684,7 +1846,10 @@ final class WritingPartnerSession {
             }
             guard let self, let host else { return }
             self.localPauseTask = nil
-            self.evaluateUnmatchedMarks(at: host.partnerRawSelection.location, in: host)
+            let location = host.partnerRawSelection.location
+            self.evaluateUnmatchedMarks(at: location, in: host)
+            // Idle: every word of the paragraph gets checked, not only the ones a space followed
+            self.markUnknownWords(in: PartnerMarks.paragraph(at: location, in: host.partnerRawText as NSString), host: host)
         }
     }
 
@@ -1704,6 +1869,7 @@ final class WritingPartnerSession {
         let flavor = host.partnerFlavor
         let stats = WritingPartnerStats.load(defaults, voice: WritingPartnerVoice(flavor: flavor))
         let isActive = WritingPartnerDefaults.isRuleEnabled(.unmatchedMarks, defaults) && stats.isActive(.unmatchedMarks)
+        let strayIsActive = WritingPartnerDefaults.isRuleEnabled(.strayCharacters, defaults) && stats.isActive(.strayCharacters)
 
         let rawText = host.partnerRawText
         let ns = rawText as NSString
@@ -1719,7 +1885,7 @@ final class WritingPartnerSession {
 
         // Reconcile existing unmatched-mark suggestions in the evaluated paragraphs
         let removedIDs = Set(marks.compactMap { mark -> Int? in
-            guard mark.closingMark != nil,
+            guard mark.closingMark != nil || mark.edit.rules == [.strayCharacters],
                   evaluatedParagraphs.contains(where: { NSIntersectionRange($0, mark.range).length > 0 || NSLocationInRange(mark.range.location, $0) }) else {
                 return nil
             }
@@ -1735,14 +1901,23 @@ final class WritingPartnerSession {
             refreshMarks(in: host)
         }
 
-        guard isActive, WritingPartnerDefaults.suggestions(defaults) else { return }
+        guard isActive || strayIsActive, WritingPartnerDefaults.suggestions(defaults) else { return }
         let document = MarkdownDocument.parse(rawText)
-        let findings = UnmatchedMarks.findings(in: ns, document: document, flavor: flavor, paragraphRanges: evaluatedParagraphs)
-        guard !findings.isEmpty else { return }
-        let newMarks = findings.map { finding -> PartnerUncertainMark in
-            defer { nextMarkID += 1 }
-            return finding.toUncertainMark(id: nextMarkID)
+        var newMarks: [PartnerUncertainMark] = []
+        if isActive {
+            for finding in UnmatchedMarks.findings(in: ns, document: document, flavor: flavor, paragraphRanges: evaluatedParagraphs) {
+                newMarks.append(finding.toUncertainMark(id: nextMarkID))
+                nextMarkID += 1
+            }
         }
+        if strayIsActive {
+            for finding in UnmatchedMarks.strayCharacterFindings(in: ns, document: document, flavor: flavor,
+                                                                 paragraphRanges: evaluatedParagraphs) {
+                newMarks.append(finding.toUncertainMark(id: nextMarkID))
+                nextMarkID += 1
+            }
+        }
+        guard !newMarks.isEmpty else { return }
         addUncertainMarks(newMarks, in: host)
     }
 
@@ -1831,6 +2006,19 @@ final class WritingPartnerSession {
             evaluateShortSentences(in: host)
             return
         }
+        // An edit in the middle of a sentence: look at the whole sentence again, before the caret too
+        var focus: NSRange?
+        if let edited = pause.focus {
+            let selection = host.partnerRawSelection.location
+            let inParagraph = NSRange(location: extracted.range.location, length: extracted.range.length + 1)
+            let at = NSLocationInRange(selection, inParagraph)
+                ? selection : min(max(edited, extracted.range.location), NSMaxRange(extracted.range))
+            let sentence = PunctuateVoice.sentenceRange(around: at, in: rawText as NSString, within: extracted.range)
+            if sentence.length > 0 {
+                focus = sentence
+                reviewParagraph(sentence, in: host, focus: sentence)
+            }
+        }
 
         guard override != nil || provider != .none else {
             applyLocalProperCapitalsPauseEdits(for: extracted.paragraph, paragraphRange: extracted.range, in: host)
@@ -1851,7 +2039,10 @@ final class WritingPartnerSession {
             language: detectedLanguage == .english ? nil : detectedLanguage.rawValue,
             feedback: recentFeedback,
             engagementMode: effectiveMode.engagementMode,
-            acceptsUnchanged: true
+            acceptsUnchanged: true,
+            focus: focus.map {
+                JazzTextRange(start: $0.location - extracted.range.location, end: NSMaxRange($0) - extracted.range.location)
+            }
         )
 
         leadTask?.cancel()
@@ -2106,6 +2297,36 @@ final class WritingPartnerSession {
         if !edits.isEmpty { addMarks(edits, in: host) }
     }
 
+    /// Marks the words in `range` the spell checker doesn't know, besides the one the caret is in
+    /// and words already marked: a word the caret left, and the caret's paragraph on a pause. The
+    /// as-you-type check only sees a word when a space or stop is typed right after it.
+    private func markUnknownWords(in range: NSRange, host: any WritingPartnerHost) {
+        guard effectiveMode != .off, !isPaused, !hasActiveIntroduction, host.partnerCanEdit,
+              host.partnerFlavor != .slack, !host.partnerHasMarkedText,
+              WritingPartnerDefaults.suggestions(defaults), WritingPartnerDefaults.spelling(defaults) else { return }
+        let raw = host.partnerRawText
+        let ns = raw as NSString
+        let range = NSIntersectionRange(range, NSRange(location: 0, length: ns.length))
+        guard range.length > 0 else { return }
+        let selection = host.partnerRawSelection
+        let caretWord = selection.length == 0
+            ? PunctuateVoice.word(around: NSRange(location: selection.location, length: 0), in: ns) : nil
+        let edits = PunctuateVoice.unknownWordEdits(
+            text: raw, range: range, document: host.partnerDocument(for: raw),
+            misspellings: { [weak self, weak host] text, range in
+                (host?.partnerMisspellings(in: text, range: range) ?? []).filter {
+                    self?.sessionMemory.isKnownWord((text as NSString).substring(with: $0.range)) != true
+                }
+            }
+        ).filter { edit in
+            if let caretWord, edit.range.location <= NSMaxRange(caretWord), NSMaxRange(edit.range) >= caretWord.location {
+                return false
+            }
+            return !marks.contains { NSIntersectionRange($0.range, edit.range).length > 0 }
+        }
+        if !edits.isEmpty { addMarks(edits, in: host) }
+    }
+
     /// Reviews the prose paragraphs nearest the caret: when Copyedit is turned on, what was typed
     /// while it was off is marked to accept or dismiss, never changed. At most `limit` paragraphs,
     /// so a long document isn't checked all at once on the main thread.
@@ -2141,7 +2362,8 @@ final class WritingPartnerSession {
     /// doesn't know, with Suggestions on (`PunctuateVoice.reviewEdits`). Ranges in `occupied`
     /// (what the pause tier already made or offered) and words already marked are left alone.
     private func reviewParagraph(_ paragraphRange: NSRange, in host: any WritingPartnerHost,
-                                 voiceSettings: ParagraphVoiceSettings? = nil, excluding occupied: [NSRange] = []) {
+                                 voiceSettings: ParagraphVoiceSettings? = nil, excluding occupied: [NSRange] = [],
+                                 focus: NSRange? = nil) {
         guard effectiveMode != .off, !isPaused, !hasActiveIntroduction, host.partnerCanEdit,
               WritingPartnerDefaults.suggestions(defaults) else { return }
         if let voiceSettings, voiceSettings.isPunctuateDisabled { return }
@@ -2155,7 +2377,7 @@ final class WritingPartnerSession {
             return WritingPartnerDefaults.isRuleEnabled(rule, defaults) && stats.isActive(rule)
         }
         let spellingCorrection: (String, NSRange, String) -> String? = { [weak self, weak host] word, range, text in
-            if self?.sessionMemory.isKnownWord(word) == true { return nil }
+            if self?.sessionMemory.isKnownWord(word) == true || self?.sessionMemory.isAutoFixDeclined(word) == true { return nil }
             return host?.partnerSpellingCorrection(forWordRange: range, in: text)
         }
         let misspellings: (String, NSRange) -> [(range: NSRange, guesses: [String])] = { [weak self, weak host] text, range in
@@ -2168,7 +2390,7 @@ final class WritingPartnerSession {
         let taken = occupied + marks.map(\.range)
         let edits = PunctuateVoice.reviewEdits(
             text: text, range: paragraphRange, document: host.partnerDocument(for: text), flavor: flavor,
-            caret: selection.length == 0 ? selection.location : nil, isActive: isActive,
+            caret: selection.length == 0 ? selection.location : nil, focus: focus, isActive: isActive,
             spellingCorrection: spellingCorrection, misspellings: misspellings
         ).filter { edit in
             taken.allSatisfy { NSIntersectionRange($0, edit.range).length == 0 && !NSEqualRanges($0, edit.range) }
@@ -2345,13 +2567,18 @@ final class WritingPartnerSession {
         let rawRange = NSRange(location: rawStart, length: max(0, rawEnd - rawStart))
         let rawNS = rawText as NSString
         let originalText = NSMaxRange(rawRange) <= rawNS.length ? rawNS.substring(with: rawRange) : nil
+        // The callout points at the lines it would change and stays off the caret's line, where the
+        // person is still typing (it used to sit just under the paragraph's last line, over the caret)
         let rects = host.partnerRects(forRaw: rawRange)
-        let targetRect = rects.last ?? host.partnerCaretRect(atRaw: rawStart) ?? CGRect(x: 20, y: 20, width: 100, height: 20)
+        let targetRect = rects.dropFirst().reduce(rects.first) { $0?.union($1) }
+            ?? host.partnerCaretRect(atRaw: rawStart) ?? CGRect(x: 20, y: 20, width: 100, height: 20)
+        let caretLine = host.partnerCaretRect(atRaw: host.partnerRawSelection.location)
 
         host.partnerCanvas?.showSuggestionPrompt(
             suggestion: suggestion,
             original: originalText,
             at: targetRect,
+            avoiding: caretLine,
             onAccept: { [weak self] in self?.acceptActiveSuggestion() },
             onDismiss: { [weak self] in self?.dismissActiveSuggestion() }
         )
@@ -2414,6 +2641,7 @@ final class WritingPartnerSession {
     /// A different document in this editor: the layers and the bandleader session belong to the old one.
     func documentDidChange() {
         resetBandleaderSession()
+        undoChurn.reset()
         layers.removeAll()
         formattingDirty = []
         shortSentenceDirty = []
@@ -2465,26 +2693,75 @@ final class WritingPartnerSession {
     private func observeUndo(_ undoManager: UndoManager?) {
         guard let undoManager, undoManager !== observedUndoManager else { return }
         if let undoObserver { NotificationCenter.default.removeObserver(undoObserver) }
+        if let redoObserver { NotificationCenter.default.removeObserver(redoObserver) }
+        // Another undo manager is another document: its churn starts again
+        if observedUndoManager != nil { undoChurn.reset() }
         observedUndoManager = undoManager
         undoObserver = NotificationCenter.default.addObserver(
             forName: .NSUndoManagerDidUndoChange, object: undoManager, queue: .main
         ) { [weak self] notification in
             let redoName = (notification.object as? UndoManager)?.redoActionName
-            let isPartnerStep = redoName == WritingPartnerDefaults.actionName || redoName == WritingPartnerDefaults.suggestionActionName
-                || redoName == WritingPartnerDefaults.formattingActionName
-            self?.didUndo(isPartnerStep: isPartnerStep)
+            MainActor.assumeIsolated { self?.didUndo(isPartnerStep: Self.isPartnerStep(redoName)) }
+        }
+        // Redoing a partner step after undoing it is the same back and forth
+        redoObserver = NotificationCenter.default.addObserver(
+            forName: .NSUndoManagerDidRedoChange, object: undoManager, queue: .main
+        ) { [weak self] notification in
+            let undoName = (notification.object as? UndoManager)?.undoActionName
+            MainActor.assumeIsolated {
+                guard let self, Self.isPartnerStep(undoName) else { return }
+                self.noteUndoChurn(caret: self.currentHost?.partnerRawSelection.location ?? 0)
+            }
         }
     }
 
+    private nonisolated static func isPartnerStep(_ name: String?) -> Bool {
+        name == WritingPartnerDefaults.actionName || name == WritingPartnerDefaults.suggestionActionName
+            || name == WritingPartnerDefaults.formattingActionName
+    }
+
+    /// Counts an undo or redo of a partner step, and shows the pause reminder once there have been
+    /// enough in a short time (`undoChurn`), if it has never been shown.
+    private func noteUndoChurn(caret: Int) {
+        guard undoChurn.note(), !hasActiveUndoReminder, !WritingPartnerDefaults.undoReminderShown(defaults),
+              let host = currentHost else { return }
+        WritingPartnerDefaults.setUndoReminderShown(true, defaults)
+        hasActiveUndoReminder = true
+        let announcement = host.partnerUndoReminderText
+        lastAnnouncement = announcement
+        let rawLength = (host.partnerRawText as NSString).length
+        let targetRect = host.partnerCaretRect(atRaw: min(caret, rawLength))
+            ?? CGRect(x: 0, y: 0, width: 2, height: 20)
+        host.partnerCanvas?.showUndoReminder(
+            at: targetRect,
+            text: announcement,
+            onPause: { [weak self, weak host] in
+                guard let self else { return }
+                self.dismissUndoReminder(in: host)
+                self.setPaused(true, in: host)
+            },
+            onDismiss: { [weak self, weak host] in
+                self?.dismissUndoReminder(in: host)
+            }
+        )
+        host.partnerAnnounce(announcement)
+    }
+
     private func didUndo(isPartnerStep: Bool) {
-        guard isPartnerStep, let step = applied.popLast() else { return }
-        // Undoing a spelling fix says the word is right: the spell checker leaves it alone in this
-        // document. Other rules learn to fix less, in the voice that made the fix.
+        guard isPartnerStep else { return }
+        // Undoing a step again after redoing it has no step left to learn from, but still counts
+        guard let step = applied.popLast() else {
+            noteUndoChurn(caret: currentHost?.partnerRawSelection.location ?? 0)
+            return
+        }
+        // Undoing a spelling fix says not to make that fix again in this document. It doesn't make the
+        // word right: it can still be marked, to keep or learn, and the spell checker still knows
+        // it's not a word (Keep and Learn Spelling say it is). Other rules learn to fix less, in the
+        // voice that made the fix.
         var stats = WritingPartnerStats.load(defaults, voice: step.voice)
         for rule in step.rules where rule != .spelling { stats.undone(rule) }
         stats.save(defaults, voice: step.voice)
-        sessionMemory.learnWords(step.spellingWords)
-        currentHost?.partnerIgnoreSpelling(step.spellingWords)
+        sessionMemory.declineAutoFix(step.spellingWords)
         if let suggestionId = step.bandleaderSuggestionId,
            let kind = step.bandleaderSuggestionKind {
             sessionMemory.dismissWord(step.original, replacement: step.replacement, suggestionId: suggestionId)
@@ -2498,32 +2775,9 @@ final class WritingPartnerSession {
                 checkId: step.bandleaderCheckId
             ))
         }
-        // First time a fix is undone (#112): show a quiet reminder explaining how to pause for this
-        // document or turn the partner off in Settings › Writing.
-        if !WritingPartnerDefaults.undoReminderShown(defaults) {
-            WritingPartnerDefaults.setUndoReminderShown(true, defaults)
-            hasActiveUndoReminder = true
-            if let host = currentHost {
-                let announcement = host.partnerUndoReminderText
-                lastAnnouncement = announcement
-                let rawLength = (host.partnerRawText as NSString).length
-                let targetRect = host.partnerCaretRect(atRaw: min(step.caretBefore, rawLength))
-                    ?? CGRect(x: 0, y: 0, width: 2, height: 20)
-                host.partnerCanvas?.showUndoReminder(
-                    at: targetRect,
-                    text: announcement,
-                    onPause: { [weak self, weak host] in
-                        guard let self else { return }
-                        self.dismissUndoReminder(in: host)
-                        self.setPaused(true, in: host)
-                    },
-                    onDismiss: { [weak self, weak host] in
-                        self?.dismissUndoReminder(in: host)
-                    }
-                )
-                host.partnerAnnounce(announcement)
-            }
-        }
+        // Several fixes undone in a short time (#112): a quiet reminder of how to pause for this
+        // document or turn the partner off. A single undo is just a word put back.
+        noteUndoChurn(caret: step.caretBefore)
         // Undo selects the restored word; put the caret back where the person was typing, after
         // the editor has restyled the change
         let caret = step.caretBefore

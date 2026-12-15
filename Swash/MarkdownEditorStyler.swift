@@ -90,6 +90,75 @@ extension NSAttributedString.Key {
     /// Marks the last character of a display-math or Mermaid block; the layout manager draws the
     /// rendered formula or diagram in the paragraph spacing reserved below that line.
     static let richPreview = NSAttributedString.Key("SwashRichPreviewKey")
+    /// On a hidden marker: the font it had before it was collapsed, so text typed beside the marker
+    /// takes the styling of the text it belongs to (a heading's size) rather than the plain body font.
+    static let hiddenMarkerFont = NSAttributedString.Key("SwashHiddenMarkerFontKey")
+    /// On a hidden marker: the colour it had before it was made clear.
+    static let hiddenMarkerColor = NSAttributedString.Key("SwashHiddenMarkerColorKey")
+}
+
+/// Typing attributes in Edit Text. The editor restyles after each keystroke, on the next run-loop
+/// turn, so a typed character first appears in the typing attributes and only then takes its styled
+/// font; when those disagree, text visibly changes size as it's typed.
+enum EditorTypingAttributes {
+    /// `base` with `alpha`, following the appearance at draw time, unlike `withAlphaComponent` on an AppKit
+    /// system colour, which resolves it once against `NSAppearance.current` (GOTCHAS #61).
+    static func dynamic(_ base: PlatformColor, alpha: CGFloat) -> PlatformColor {
+        #if os(macOS)
+        return NSColor(name: nil) { appearance in
+            var resolved = base
+            appearance.performAsCurrentDrawingAppearance { resolved = base.usingColorSpace(.sRGB) ?? base }
+            return resolved.withAlphaComponent(alpha)
+        }
+        #else
+        return UIColor { traits in
+            base.resolvedColor(with: traits).withAlphaComponent(alpha)
+        }
+        #endif
+    }
+
+    /// Code block text, a slightly softened label colour in both appearances.
+    static let codeText = dynamic(.primaryTextColor, alpha: 0.85)
+    /// Code block box fill and border.
+    static let codeFill = dynamic(.textColor, alpha: 0.04)
+    static let codeBorder = dynamic(.textColor, alpha: 0.12)
+    /// Inline code background.
+    static let inlineCodeBackground = dynamic(.textColor, alpha: 0.08)
+
+    /// Replaces a hidden marker's collapsed font and clear colour with the ones it had before it was
+    /// hidden (`fallbackFont`/`fallbackColor` when it has none, or when the attributes have none), and drops
+    /// the marker keys.
+    static func sanitized(_ attributes: [NSAttributedString.Key: Any], fallbackFont: PlatformFont, fallbackColor: PlatformColor) -> [NSAttributedString.Key: Any] {
+        var attributes = attributes
+        if let font = attributes[.font] as? PlatformFont, font.pointSize < 1 {
+            attributes[.font] = (attributes[.hiddenMarkerFont] as? PlatformFont) ?? fallbackFont
+        }
+        if let color = attributes[.foregroundColor] as? PlatformColor, color == .clear {
+            attributes[.foregroundColor] = (attributes[.hiddenMarkerColor] as? PlatformColor) ?? fallbackColor
+        }
+        // Without a colour, text draws black in either appearance
+        if attributes[.foregroundColor] == nil { attributes[.foregroundColor] = fallbackColor }
+        if attributes[.font] == nil { attributes[.font] = fallbackFont }
+        attributes[.hiddenMarkerFont] = nil
+        attributes[.hiddenMarkerColor] = nil
+        return attributes
+    }
+
+    /// The font and colour text typed at an empty selection at `location` gets, read from the styled
+    /// storage as the text system does: the character before the caret, or at the start of a
+    /// paragraph its first character. Nil when there is no character to read.
+    static func typingStyle(at location: Int, in storage: NSAttributedString, fallbackFont: PlatformFont, fallbackColor: PlatformColor) -> (font: PlatformFont, color: PlatformColor)? {
+        let string = storage.string as NSString
+        guard storage.length > 0, location >= 0, location <= storage.length else { return nil }
+        var index = location - 1
+        let atParagraphStart = location == 0 || string.character(at: location - 1) == 0x0A
+        if atParagraphStart, location < storage.length, string.character(at: location) != 0x0A {
+            index = location
+        }
+        guard index >= 0, storage.attribute(.attachment, at: index, effectiveRange: nil) == nil else { return nil }
+        let attributes = sanitized(storage.attributes(at: index, effectiveRange: nil), fallbackFont: fallbackFont, fallbackColor: fallbackColor)
+        return ((attributes[.font] as? PlatformFont) ?? fallbackFont, (attributes[.foregroundColor] as? PlatformColor) ?? fallbackColor)
+    }
 }
 
 /// A rendered formula or diagram shown under its source in Edit Text.
@@ -362,6 +431,8 @@ final class MarkdownEditorStyler {
             let lineText = text.substring(with: lineRange)
             let s = MarkdownFormatting.structure(of: lineText)
             guard s.content.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+            // A bullet or number with no space after it is still being typed: it stays text
+            if s.format != .taskList, let last = s.marker.unicodeScalars.last, last != " ", last != "\t" { continue }
             let glyph: String
             var color: PlatformColor? = nil
             switch s.format {
@@ -497,6 +568,13 @@ final class MarkdownEditorStyler {
     private func hide(_ range: NSRange) {
         let r = valid(range)
         guard r.length > 0 else { return }
+        // Remember what the marker looked like, for typing beside it (EditorTypingAttributes)
+        storage.enumerateAttribute(.font, in: r) { value, run, _ in
+            if let font = value as? PlatformFont, font.pointSize >= 1 { storage.addAttribute(.hiddenMarkerFont, value: font, range: run) }
+        }
+        storage.enumerateAttribute(.foregroundColor, in: r) { value, run, _ in
+            if let color = value as? PlatformColor, color != .clear { storage.addAttribute(.hiddenMarkerColor, value: color, range: run) }
+        }
         storage.addAttribute(.font, value: PlatformFont.systemFont(ofSize: 0.01), range: r)
         storage.addAttribute(.foregroundColor, value: PlatformColor.clear, range: r)
     }
@@ -561,7 +639,7 @@ final class MarkdownEditorStyler {
             storage.addAttribute(.backgroundColor, value: PlatformColor.systemYellow.withAlphaComponent(0.35), range: r)
         }
         if style.keyboard {
-            storage.addAttribute(.backgroundColor, value: PlatformColor.textColor.withAlphaComponent(0.08), range: r)
+            storage.addAttribute(.backgroundColor, value: EditorTypingAttributes.inlineCodeBackground, range: r)
         }
     }
 
@@ -723,6 +801,35 @@ final class MarkdownEditorStyler {
 
     // MARK: - Blocks
 
+    private func styleParagraph(_ node: MarkdownNode, _ context: BlockContext) {
+        let inList = context.listDepth > 0
+        let paragraphSpacing: CGFloat = inList ? (context.isTightList ? 6 : 4) : 4
+        setParagraphStyle(context, lineSpacing: 5, paragraphSpacing: paragraphSpacing, over: node.range)
+        apply(context.inline, to: node.range)
+        hideContinuationIndent(in: node.range, maxColumns: nil)
+        styleInlines(node, context.inline)
+    }
+
+    /// Whether `markers` is one block marker with no space or tab after it and nothing else after it on
+    /// its line, such as a `#`, `>`, `-` or `1.` just typed. CommonMark makes each an empty block, but
+    /// hiding it would hide the character as it's typed; it's styled as text until a space follows.
+    /// Caret-independent, so moving the caret never restyles it.
+    private func isBareMarker(_ markers: [NSRange]) -> Bool {
+        guard markers.count == 1, let marker = markers.first, marker.length > 0 else { return false }
+        let end = NSMaxRange(marker)
+        guard end <= text.length else { return false }
+        let last = text.character(at: end - 1)
+        guard ![0x20, 0x09, 0x0A, 0x0D].contains(last) else { return false }
+        return end == text.length || [0x0A, 0x0D].contains(text.character(at: end))
+    }
+
+    /// Whether a setext heading's underline is a single `-` or `=` (trailing spaces aside): typed under
+    /// a line, it's far more often the start of a list item or a rule than a heading.
+    private func isOneCharacterUnderline(_ node: MarkdownNode) -> Bool {
+        guard let underline = node.markers.last else { return false }
+        return source(underline).trimmingCharacters(in: .whitespacesAndNewlines).count == 1
+    }
+
     private func styleBlock(_ node: MarkdownNode, _ context: BlockContext) {
         switch node.kind {
         case .document:
@@ -737,13 +844,15 @@ final class MarkdownEditorStyler {
             codeRanges.append(node.range)
 
         case .paragraph:
-            let inList = context.listDepth > 0
-            let lineSpacing: CGFloat = 5
-            let paragraphSpacing: CGFloat = inList ? (context.isTightList ? 6 : 4) : 4
-            setParagraphStyle(context, lineSpacing: lineSpacing, paragraphSpacing: paragraphSpacing, over: node.range)
-            apply(context.inline, to: node.range)
-            hideContinuationIndent(in: node.range, maxColumns: nil)
-            styleInlines(node, context.inline)
+            styleParagraph(node, context)
+
+        case .heading(_, true) where isOneCharacterUnderline(node),
+             .heading(_, false) where node.children.isEmpty && isBareMarker(node.markers),
+             .blockQuote where node.children.isEmpty && isBareMarker(node.markers),
+             .listItem(nil) where node.children.isEmpty && isBareMarker(node.markers):
+            // A block marker typed alone (`#`, `>`, `-`, `1.`, or a one-character setext underline
+            // under a line) stays the character that was typed until a space follows it
+            styleParagraph(node, context)
 
         case .heading(let level, let setext):
             var inline = context.inline
@@ -822,7 +931,12 @@ final class MarkdownEditorStyler {
             inner.indent = context.indent + 24
             let markers = node.markers
             if let bullet = markers.first {
-                let markerRange = markers.count > 1 ? NSUnionRange(bullet, markers[1]) : bullet
+                var markerRange = markers.count > 1 ? NSUnionRange(bullet, markers[1]) : bullet
+                // An empty task's `[ ]` marker runs to its line break (the engine accepts a newline
+                // after `]`). Hiding the break would leave the line with nothing the caret can rest
+                // on, so a click there landed on the next line.
+                while markerRange.length > 0, NSMaxRange(markerRange) <= text.length,
+                      [0x0A, 0x0D].contains(text.character(at: NSMaxRange(markerRange) - 1)) { markerRange.length -= 1 }
                 let glyph: String
                 var color: PlatformColor? = nil
                 if let task = task {
@@ -896,10 +1010,10 @@ final class MarkdownEditorStyler {
                 return
             }
             var inner = context
-            pushBox(&inner, over: node.range, fill: PlatformColor.textColor.withAlphaComponent(0.04), borderColor: PlatformColor.textColor.withAlphaComponent(0.12),
+            pushBox(&inner, over: node.range, fill: EditorTypingAttributes.codeFill, borderColor: EditorTypingAttributes.codeBorder,
                     borderWidth: 0.5, leftBorderWidth: 3, padding: 8, leftPadding: 12)
             setParagraphStyle(inner, lineSpacing: 4, paragraphSpacing: 6, paragraphSpacingBefore: 4, over: node.range)
-            apply(InlineStyle(size: typography.scaled(14), mono: true, color: PlatformColor.primaryTextColor.withAlphaComponent(0.85)), to: node.range)
+            apply(InlineStyle(size: typography.scaled(14), mono: true, color: EditorTypingAttributes.codeText), to: node.range)
             if fenced {
                 for marker in node.markers { hideMarker(marker, collapseLine: true) }
                 // Language badge, drawn at the top-right of the first visible line of the block
@@ -1030,7 +1144,8 @@ final class MarkdownEditorStyler {
             s.mono = true
             if s.link == nil { s.color = typography.accentColor }
             apply(s, to: node.range)
-            for marker in node.markers { hideMarker(marker) }
+            // The hidden backticks keep the surrounding style, which text typed beside them takes
+            for marker in node.markers { apply(style, to: marker); hideMarker(marker) }
             codeRanges.append(node.range)
         case .emphasis:
             var s = style
