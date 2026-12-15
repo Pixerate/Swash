@@ -77,7 +77,7 @@ final class DocumentActivityModel {
     }
     /// The writing partner mode chosen in this document, or nil while it follows the app-wide
     /// default (`WritingPartnerDefaults.mode`, Settings). Changed only by `choosePartnerMode(_:)`,
-    /// so other open documents keep theirs (GOTCHAS #206).
+    /// so other open documents keep theirs (GOTCHAS #208).
     #if !SWASH_WITHOUT_WRITING_PARTNER
     private(set) var chosenPartnerMode: WritingPartnerMode?
     #endif
@@ -224,7 +224,7 @@ final class DocumentActivityModel {
         for model in openDocuments { model.applyStartingAids() }
     }
 
-    // MARK: Writing partner mode (GOTCHAS #206)
+    // MARK: Writing partner mode (GOTCHAS #208)
 
     // Left out of the command-line runners that test opening and Shortcuts without the partner
     // engine (`-DSWASH_WITHOUT_WRITING_PARTNER`, GOTCHAS #14).
@@ -284,7 +284,7 @@ final class DocumentActivityModel {
 #if !SWASH_WITHOUT_WRITING_PARTNER
 extension WritingPartnerProBridge {
     /// Attempts to select `newMode` for `document` alone, or as the default in `defaults` when
-    /// there's no document (GOTCHAS #206). If `newMode` needs Swash Pro here, changes nothing,
+    /// there's no document (GOTCHAS #208). If `newMode` needs Swash Pro here, changes nothing,
     /// invokes `onPaywall()`, and returns `false`. Here rather than in WritingPartner.swift, which
     /// the command-line partner runners compile without the document model.
     @discardableResult

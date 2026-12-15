@@ -161,6 +161,10 @@ final class IOSWritingPartnerHost: WritingPartnerHost {
         for word in words { checker.ignoreWord(word) }
     }
 
+    func partnerLearnSpelling(_ word: String) {
+        UITextChecker.learnWord(word)
+    }
+
     func partnerAnnounce(_ text: String) {
         UIAccessibility.post(notification: .announcement,
                              argument: NSAttributedString(string: text, attributes: [.accessibilitySpeechQueueAnnouncement: true]))
@@ -283,6 +287,8 @@ final class IOSWritingPartnerOverlay: UIView, WritingPartnerCanvas {
     private var introduction: UIView?
     private var undoReminder: UIView?
     private var suggestionPrompt: UIView?
+    /// The choices a tap on a mark opened.
+    private(set) var choicesView: UIView?
 
     /// What the last frame drew of the partner's cursor and the word it is typing.
     private var drawnCaret = false
@@ -294,6 +300,8 @@ final class IOSWritingPartnerOverlay: UIView, WritingPartnerCanvas {
     var isShowingGhost: Bool { drawnGhost != nil }
     var ghostText: String? { drawnGhost }
     var activeNoteView: UIView? { suggestionPrompt ?? undoReminder ?? introduction }
+    /// The callout's frame, for tests: the structural prompt's or the choices'.
+    var suggestionPromptFrame: CGRect? { suggestionPrompt?.frame }
     /// The Flair treatment drawn now (its id), for tests.
     var treatmentID: String? { look?.id }
     /// Whether any treatment layers are on screen, for tests.
@@ -375,7 +383,7 @@ final class IOSWritingPartnerOverlay: UIView, WritingPartnerCanvas {
 
     /// Only the notes take touches; the text under the overlay gets the rest.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        for note in [introduction, undoReminder, suggestionPrompt].compactMap({ $0 }) {
+        for note in [introduction, undoReminder, suggestionPrompt, choicesView].compactMap({ $0 }) {
             let local = convert(point, to: note)
             if note.point(inside: local, with: event) { return note.hitTest(local, with: event) }
         }
@@ -679,12 +687,25 @@ final class IOSWritingPartnerOverlay: UIView, WritingPartnerCanvas {
         undoReminder = nil
     }
 
-    func showSuggestionPrompt(suggestion: JazzTextSuggestion, original: String? = nil, at rect: CGRect,
+    func showSuggestionPrompt(suggestion: JazzTextSuggestion, original: String? = nil, at rect: CGRect, avoiding caretLine: CGRect? = nil,
                               onAccept: @escaping () -> Void, onDismiss: @escaping () -> Void) {
         hideSuggestionPrompt()
+        // A callout about the lines it would change, kept off the line being typed on
         suggestionPrompt = place(PartnerSuggestionCard(title: suggestion.promptTitle(replacing: original), why: suggestion.why,
                                                        symbol: suggestion.kind.symbolName,
-                                                       onAccept: onAccept, onDismiss: onDismiss), near: rect)
+                                                       onAccept: onAccept, onDismiss: onDismiss),
+                                 near: rect, avoiding: caretLine, order: [.above, .below, .trailing])
+    }
+
+    func showChoices(_ choices: PartnerChoices, at rect: CGRect, onChoose: @escaping (PartnerChoices.Action) -> Void) {
+        hideChoices()
+        choicesView = place(PartnerChoicesCard(choices: choices, onChoose: onChoose), near: rect, maxWidth: 280,
+                            avoiding: nil, order: [.below, .above])
+    }
+
+    func hideChoices() {
+        choicesView?.removeFromSuperview()
+        choicesView = nil
     }
 
     func hideSuggestionPrompt() {
@@ -692,25 +713,26 @@ final class IOSWritingPartnerOverlay: UIView, WritingPartnerCanvas {
         suggestionPrompt = nil
     }
 
-    /// Adds a note below `rect` (above it when there's no room), inside the visible width.
-    private func place<Content: View>(_ content: Content, near rect: CGRect) -> UIView {
+    /// Adds a note beside `rect` (below it, else above, or in `order`) inside the visible text, and
+    /// off `avoiding` (the caret's line).
+    private func place<Content: View>(_ content: Content, near rect: CGRect, maxWidth: CGFloat = 420, avoiding: CGRect? = nil,
+                                      order: [PartnerCallout.Edge] = [.below, .above]) -> UIView {
         fit()
         let hosting = UIHostingController(rootView: content)
         hosting.view.backgroundColor = .clear
         let margin: CGFloat = 12
-        let width = min(420, bounds.width - margin * 2)
+        let width = min(maxWidth, bounds.width - margin * 2)
         let size = hosting.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
-        let x = max(margin, min(rect.minX, bounds.width - size.width - margin))
-        var y = rect.maxY + 8
+        var visible = bounds
         if let textView = superview as? UITextView {
             let insets = textView.adjustedContentInset
-            let visibleBottom = textView.contentOffset.y + textView.bounds.height - insets.bottom - margin
-            let visibleTop = max(margin, textView.contentOffset.y + insets.top + margin)
-            if y + size.height > visibleBottom {
-                y = max(visibleTop, rect.minY - size.height - 8)
-            }
+            let top = textView.contentOffset.y + insets.top
+            visible = CGRect(x: 0, y: top, width: bounds.width,
+                             height: max(size.height + margin * 2, textView.bounds.height - insets.top - insets.bottom))
         }
-        hosting.view.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
+        let placed = PartnerCallout.place(size: size, anchor: rect, avoiding: avoiding, visible: visible,
+                                          order: order, gap: 8, margin: margin)
+        hosting.view.frame = placed.frame
         addSubview(hosting.view)
         UIAccessibility.post(notification: .layoutChanged, argument: hosting.view)
         return hosting.view
@@ -812,6 +834,47 @@ struct PartnerUndoReminderCard: View {
     }
 }
 
+/// The choices a tap on a mark opens: each candidate, Keep as Written and Learn Spelling, as a small
+/// list tied to the word. Nothing changes until one is chosen.
+struct PartnerChoicesCard: View {
+    var choices: PartnerChoices
+    var onChoose: (PartnerChoices.Action) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(choices.label)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 8)
+                .padding(.bottom, 4)
+            ForEach(Array(choices.items.enumerated()), id: \.offset) { _, item in
+                Button {
+                    onChoose(item.action)
+                } label: {
+                    HStack {
+                        Text(item.title)
+                            .fontWeight(item.shortcut == PartnerChoices.acceptKey ? .semibold : .regular)
+                        Spacer(minLength: 12)
+                        if let key = item.shortcut {
+                            Text(key).foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(8)
+        .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Writing partner: \(choices.label)")
+    }
+}
+
 /// A block suggestion from the pause tier (a list, a heading, a callout…), with why it's offered.
 struct PartnerSuggestionCard: View {
     var title: String
@@ -890,6 +953,31 @@ struct PartnerSuggestionCard: View {
                             onPause: {}, onDismiss: {})
         .padding()
         .frame(width: 420)
+}
+
+#Preview("Choices for a mark", traits: .sizeThatFitsLayout) {
+    PartnerChoicesCard(
+        choices: .forMark(PartnerUncertainMark(
+            id: 1,
+            edit: PartnerEdit(range: NSRange(location: 7, length: 4), original: "form", replacement: "from",
+                              rules: [.spelling], spellingWords: ["form"], actionName: WritingPartnerDefaults.suggestionActionName),
+            candidates: ["from", "for"])),
+        onChoose: { _ in })
+        .padding()
+        .frame(width: 300)
+}
+
+#Preview("Choices for an unknown word", traits: .sizeThatFitsLayout) {
+    PartnerChoicesCard(
+        choices: .forMark(PartnerUncertainMark(
+            id: 2,
+            edit: PartnerEdit(range: NSRange(location: 0, length: 5), original: "qwzxv", replacement: "qwzxv",
+                              rules: [.spelling], spellingWords: ["qwzxv"], actionName: WritingPartnerDefaults.suggestionActionName),
+            candidates: [])),
+        onChoose: { _ in })
+        .padding()
+        .frame(width: 300)
+        .preferredColorScheme(.dark)
 }
 
 #Preview("Suggestion", traits: .sizeThatFitsLayout) {

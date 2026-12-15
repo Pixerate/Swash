@@ -133,7 +133,7 @@ struct IOSContentView: View {
         }
         .onChange(of: fileURL) { _, newURL in
             renamedFileURL = nil
-            // Saved for the first time, renamed or moved: the writing partner mode goes with it (GOTCHAS #206)
+            // Saved for the first time, renamed or moved: the writing partner mode goes with it (GOTCHAS #208)
             if let newURL { activity.fileURL = newURL }
         }
         .alert("Couldn’t Resolve Conflict", isPresented: Binding(
@@ -194,7 +194,7 @@ struct IOSContentView: View {
                                                                    select: sceneActions.selectViewMode))
         .focusedSceneValue(\.documentActivity, activity.activity)
         .focusedSceneValue(\.writingAids, WritingAidsControl(activity))
-        // Edit › Writing Partner and its shortcuts change this document's mode (GOTCHAS #206)
+        // Edit › Writing Partner and its shortcuts change this document's mode (GOTCHAS #208)
         .focusedSceneValue(\.writingPartnerMode, WritingPartnerModeControl(activity))
         .focusedSceneValue(\.showProPaywall, sceneActions.showProPaywall)
         .onChange(of: partnerPaused) { _, paused in
@@ -569,7 +569,7 @@ struct IOSContentView: View {
         }
         if let movedTo {
             renamedFileURL = movedTo
-            // The document's writing partner mode goes with it (GOTCHAS #206)
+            // The document's writing partner mode goes with it (GOTCHAS #208)
             activity.fileURL = movedTo
         } else if let error = moveError ?? coordinatorError {
             renameError = "“\(sourceURL.lastPathComponent)” couldn’t be renamed. \(error.localizedDescription)"

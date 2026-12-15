@@ -14,7 +14,7 @@ import SwiftUI
 struct IOSWritingPartnerModePicker: View {
     var proBridge: WritingPartnerProBridge = .shared
     var previewMode: WritingPartnerMode? = nil
-    /// The document the picker chooses for (GOTCHAS #206): the choice changes it alone.
+    /// The document the picker chooses for (GOTCHAS #208): the choice changes it alone.
     var document: DocumentActivityModel? = nil
     var isPaused: Binding<Bool>
     /// The default, for a document that hasn't chosen a mode of its own.

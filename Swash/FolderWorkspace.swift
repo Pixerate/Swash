@@ -244,7 +244,7 @@ final class FolderWorkspace: ObservableObject {
             errorMessage = "“\(url.lastPathComponent)” couldn’t be renamed. \(error.localizedDescription)"
             return nil
         }
-        // Writing partner modes chosen in the file, or in files in the folder, go with them (GOTCHAS #206)
+        // Writing partner modes chosen in the file, or in files in the folder, go with them (GOTCHAS #208)
         if isFolder {
             WritingPartnerDocumentModes.moveFolder(from: url, to: destination)
         } else {

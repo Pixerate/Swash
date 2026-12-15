@@ -15,7 +15,7 @@
 //  keep them. An untitled document keeps its choice in memory until it's first saved. A rename or
 //  move while the document is open (Rename to…, Move To…, a folder window's rename) carries the
 //  choice to the new path; one made in the Finder or Files while it's closed loses it, and the
-//  document follows the default again. GOTCHAS #206.
+//  document follows the default again. GOTCHAS #208.
 //
 //  Foundation only, like `WritingAids`: compiled into every target that compiles `Swash/`.
 //

@@ -168,7 +168,7 @@ struct DocumentMenuCommands: Commands {
     #endif
     @AppStorage("statusStatistic") private var statistic: StatusStatistic = .words
     @FocusedValue(\.isDocumentWriting) private var isDocumentWriting
-    /// The app-wide default; the focused document's own mode (`partnerMode`) wins (GOTCHAS #206).
+    /// The app-wide default; the focused document's own mode (`partnerMode`) wins (GOTCHAS #208).
     @AppStorage(WritingPartnerDefaults.mode) private var defaultPartnerMode: WritingPartnerMode = .copyedit
     @FocusedValue(\.writingPartnerMode) private var partnerMode
 

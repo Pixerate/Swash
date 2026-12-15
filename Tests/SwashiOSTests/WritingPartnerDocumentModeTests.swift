@@ -2,7 +2,7 @@
 //  WritingPartnerDocumentModeTests.swift
 //  SwashiOSTests
 //
-//  The writing partner's mode belongs to each document (GOTCHAS #206): the app-wide mode is only the
+//  The writing partner's mode belongs to each document (GOTCHAS #208): the app-wide mode is only the
 //  default for documents that haven't chosen one, choosing one in a document leaves other open
 //  documents and the default alone, and the choice comes back when the file is opened again,
 //  including after a rename or move and after an untitled document is first saved.

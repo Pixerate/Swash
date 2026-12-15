@@ -183,7 +183,7 @@ struct StyledTextView: UIViewRepresentable {
         init(_ parent: StyledTextView) {
             self.parent = parent
             super.init()
-            // The partner follows this document's own mode (GOTCHAS #206)
+            // The partner follows this document's own mode (GOTCHAS #208)
             writingPartner.document = { [weak self] in self?.parent.controller.activity }
         }
 

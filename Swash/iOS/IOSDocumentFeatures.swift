@@ -1156,7 +1156,7 @@ struct IOSDocumentToolbar: ToolbarContent {
     let model: IOSDocumentFeaturesModel
     let text: String
     let editor: IOSEditorController
-    /// The document, for the partner switch's mode (GOTCHAS #206).
+    /// The document, for the partner switch's mode (GOTCHAS #208).
     let document: DocumentActivityModel
     let regularWidth: Bool
     /// Whether the document is being written. Writing-only controls (the partner switch, undo,
@@ -1359,7 +1359,7 @@ extension View {
     }
 }
 
-/// The toolbar's writing partner switch (#269, #377, #379): the document's mode (GOTCHAS #206), or
+/// The toolbar's writing partner switch (#269, #377, #379): the document's mode (GOTCHAS #208), or
 /// paused, and a tap opens the mode picker with each mode's sample. Shown only while the document is
 /// being written.
 struct IOSWritingPartnerToolbarButton: View {
@@ -1368,7 +1368,7 @@ struct IOSWritingPartnerToolbarButton: View {
     /// The default, for a document that hasn't chosen a mode of its own.
     @AppStorage(WritingPartnerDefaults.mode) private var defaultMode: WritingPartnerMode = .copyedit
     /// The document it shows the mode of. Passed in, not through the environment, which left the
-    /// document screen blank in a loop (GOTCHAS #206, #116).
+    /// document screen blank in a loop (GOTCHAS #208, #116).
     var document: DocumentActivityModel? = nil
     private var storedMode: WritingPartnerMode { document?.storedPartnerMode(default: defaultMode) ?? defaultMode }
     var isPaused: Bool
@@ -1456,10 +1456,10 @@ struct IOSDocumentFeatures: ViewModifier {
     let text: String
     let editor: IOSEditorController
     var partnerPaused: Binding<Bool>
-    /// The document, whose mode the picker shows and changes (GOTCHAS #206).
+    /// The document, whose mode the picker shows and changes (GOTCHAS #208).
     let document: DocumentActivityModel
     @AppStorage(WritingPartnerDefaults.mode) private var defaultPartnerMode: WritingPartnerMode = .copyedit
-    /// This document's mode (GOTCHAS #206): its own choice, or the default.
+    /// This document's mode (GOTCHAS #208): its own choice, or the default.
     private var storedPartnerMode: WritingPartnerMode {
         document.storedPartnerMode(default: defaultPartnerMode)
     }

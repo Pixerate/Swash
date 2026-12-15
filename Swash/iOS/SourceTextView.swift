@@ -134,7 +134,7 @@ struct SourceTextView: UIViewRepresentable {
         init(parent: SourceTextView) {
             self.parent = parent
             super.init()
-            // The partner follows this document's own mode (GOTCHAS #206)
+            // The partner follows this document's own mode (GOTCHAS #208)
             writingPartner.document = { [weak self] in self?.parent.controller.activity }
         }
 

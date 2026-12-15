@@ -194,7 +194,7 @@ struct ContentView: View {
     private func updateDraftName() {
         guard effectiveBaseURL == nil, let window = window,
               let doc = NSDocumentController.shared.document(for: window) else { return }
-        doc.swashSuggestedDraftName = MarkdownTitleSuggestion.suggest(from: document.text)
+        doc.swashSuggestedDraftName = MarkdownTitleSuggestion.draftName(for: document.text)
     }
 
     /// Folder whose images can't be read, refreshed off the keystroke path (see `refreshFolderBanner`).
@@ -469,7 +469,7 @@ struct ContentView: View {
     private var withLifecycle: some View {
         withFocusedValues
         // A document window's file saved for the first time, renamed or moved: the writing partner
-        // mode goes with it (GOTCHAS #206). Folder windows switch documents through `documentID`.
+        // mode goes with it (GOTCHAS #208). Folder windows switch documents through `documentID`.
         .onChange(of: fileURL ?? windowDocumentURL) { _, newURL in
             if documentID == nil, let newURL { activity.fileURL = newURL }
         }
@@ -2278,7 +2278,7 @@ private struct ExportAndWritingCommandsModifier: ViewModifier {
     }
 }
 
-/// Toolbar menu button for switching the document's writing partner mode (#269, GOTCHAS #206) and
+/// Toolbar menu button for switching the document's writing partner mode (#269, GOTCHAS #208) and
 /// pausing or reviewing edits for it.
 struct WritingPartnerToolbarMenu: View {
     var proBridge: WritingPartnerProBridge = .shared
@@ -2286,7 +2286,7 @@ struct WritingPartnerToolbarMenu: View {
     /// The default, for a document that hasn't chosen a mode of its own.
     @AppStorage(WritingPartnerDefaults.mode) private var defaultMode: WritingPartnerMode = .copyedit
     /// The document whose mode it shows and changes; nil in previews, where it shows the default.
-    /// Passed in rather than through the environment (GOTCHAS #206).
+    /// Passed in rather than through the environment (GOTCHAS #208).
     var document: DocumentActivityModel? = nil
     private var storedMode: WritingPartnerMode { document?.storedPartnerMode(default: defaultMode) ?? defaultMode }
     @Binding var isPaused: Bool
@@ -2372,7 +2372,7 @@ struct WritingPartnerToolbarMenu: View {
 /// Introduces a writing partner mode the first time it's chosen, from the toolbar's switch or
 /// Edit › Writing Partner (#314): a popover from the top of the document, under the toolbar, so it
 /// appears whether or not the switch is in the toolbar (it isn't by default). Shown by the key
-/// window, for its document's mode (GOTCHAS #206).
+/// window, for its document's mode (GOTCHAS #208).
 private struct WritingPartnerModeIntroductionModifier: ViewModifier {
     var proBridge: WritingPartnerProBridge = .shared
     let document: DocumentActivityModel

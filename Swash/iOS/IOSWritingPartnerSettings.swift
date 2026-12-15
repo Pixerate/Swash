@@ -5,7 +5,7 @@
 //  The writing partner's preferences in Settings › Writing on iPhone and iPad (#109, #229, #384):
 //  the Mac's Settings › Writing sections, worded for touch (undo instead of ⌘Z, the edit menu
 //  instead of Tab). Each document's mode is chosen from the Writing menu in the toolbar (#379); the
-//  switch here is only the mode new documents start with (GOTCHAS #206). While that's off, only the
+//  switch here is only the mode new documents start with (GOTCHAS #208). While that's off, only the
 //  style is shown.
 //
 

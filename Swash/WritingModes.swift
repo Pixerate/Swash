@@ -33,7 +33,7 @@ struct WritingPartnerModeMenuLabel: View {
     .padding()
 }
 
-/// Settings › Writing's choice of the mode new documents start with (GOTCHAS #206). Each document
+/// Settings › Writing's choice of the mode new documents start with (GOTCHAS #208). Each document
 /// then has its own: choosing one in a document (the toolbar switch, Edit › Writing Partner)
 /// changes that document only, and this default doesn't change with it.
 struct WritingPartnerDefaultModePicker: View {
@@ -83,7 +83,7 @@ struct IOSWritingPartnerCommands: Commands {
     @AppStorage(WritingPartnerDefaults.mode) private var storedPartnerMode: WritingPartnerMode = .copyedit
     @FocusedValue(\.documentActivity) private var activity
     @FocusedValue(\.showProPaywall) private var showProPaywall
-    /// The focused document's own mode: the commands change that document only (GOTCHAS #206)
+    /// The focused document's own mode: the commands change that document only (GOTCHAS #208)
     @FocusedValue(\.writingPartnerMode) private var partnerMode
 
     private var proBridge: WritingPartnerProBridge { .shared }
@@ -214,7 +214,7 @@ extension FocusedValues {
 }
 
 /// The focused document's writing partner mode, for Edit › Writing Partner and ⌃⌥⌘0/1/2 (GOTCHAS
-/// #206). Like `WritingAidsControl` it carries the model, not a closure, so it changes only with
+/// #208). Like `WritingAidsControl` it carries the model, not a closure, so it changes only with
 /// the mode or the document (GOTCHAS #116, #142).
 struct WritingPartnerModeControl {
     /// The mode chosen in the document, or nil while it follows the default.

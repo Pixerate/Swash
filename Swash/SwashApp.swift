@@ -36,7 +36,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         WritingPartnerProBridge.shared.makePaywallSheet = { AnyView(SwashProPaywallSheet()) }
         PixerateAccess.startAtLaunch()
         PixerateAccess.shared.isFeatureEnabled = {
-            // A document can have the partner on while the default is off (GOTCHAS #206)
+            // A document can have the partner on while the default is off (GOTCHAS #208)
             WritingPartnerDefaults.mode() != .off || WritingPartnerDocumentModes.anyOpenDocumentOn
                 || WritingPartnerDefaults.quickNoteTidy()
         }
@@ -93,24 +93,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if url.host == "new" {
             let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
             let text = components?.queryItems?.first(where: { $0.name == "text" })?.value ?? ""
-            let givenTitle = components?.queryItems?.first(where: { $0.name == "title" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let title: String
-            if let givenTitle, !givenTitle.isEmpty, givenTitle != "Untitled", givenTitle != "Shared Note" {
-                title = givenTitle
-            } else {
-                title = MarkdownTitleSuggestion.suggest(from: text) ?? "Untitled"
-            }
-            
-            let tempDir = FileManager.default.temporaryDirectory
-            let fileName = "\(MarkdownTitleSuggestion.cleanFileName(title)).md"
-            let fileURL = tempDir.appendingPathComponent(fileName)
-            
-            do {
-                try text.write(to: fileURL, atomically: true, encoding: .utf8)
-                NSDocumentController.shared.openDocument(withContentsOf: fileURL, display: true) { _, _, _ in }
-            } catch {
-                print("Failed to handle swash://new: \(error)")
-            }
+            // An untitled document, so Save asks where it goes and offers the title the text
+            // suggests. It used to be a file in the temporary folder, which Save wrote to without
+            // asking (GOTCHAS #30). A `title` with no matching heading in the text isn't kept.
+            NewDocumentSeed.createDocument(with: text)
         } else if url.host == "open" {
             let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
             if let path = components?.queryItems?.first(where: { $0.name == "path" })?.value {
