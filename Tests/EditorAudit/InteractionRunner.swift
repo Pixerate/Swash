@@ -2346,6 +2346,99 @@ struct InteractionRunner {
                 expect: "extraFooter=false")
         }
 
+        // Typing shortcuts and bare block markers (Formatted)
+        func typeEach(_ s: String, into tv: NSTextView) {
+            for ch in s { tv.insertText(String(ch), replacementRange: tv.selectedRange()); pump(0.05) }
+            pump()
+        }
+        /// Characters drawn tiny (hidden), and characters carrying a drawn list marker
+        func hiddenAndMarked(_ tv: NSTextView) -> String {
+            guard let storage = tv.textStorage else { return "" }
+            var hidden = 0, marked = 0
+            for i in 0..<storage.length {
+                if let font = storage.attribute(.font, at: i, effectiveRange: nil) as? NSFont, font.pointSize < 1 { hidden += 1 }
+                if storage.attribute(.listMarker, at: i, effectiveRange: nil) != nil { marked += 1 }
+            }
+            return "hidden=\(hidden) marked=\(marked)"
+        }
+        let bodySize: CGFloat = {
+            let tv = makeEditor(TextBox("plain")); pump()
+            return (tv.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize ?? 0
+        }()
+        for typed in ["#", "##", ">", "-", "*", "+", "1.", "Foo\n-", "Foo\n=", "> -", "#item"] {
+            let b = TextBox(""); let tv = makeEditor(b)
+            typeEach(typed, into: tv)
+            let size = (tv.textStorage?.attribute(.font, at: (tv.string as NSString).length - 1, effectiveRange: nil) as? NSFont)?.pointSize ?? 0
+            let state = hiddenAndMarked(tv) + (size == bodySize ? "" : " size=\(size)")
+            // `> -`: the quote's `> ` is hidden (it has its space), the `-` is not
+            log("bare-marker-stays-literal \(typed.debugDescription)", typed, b.text + " | " + state,
+                expect: typed + " | " + (typed == "> -" ? "hidden=2 marked=0" : "hidden=0 marked=0"))
+        }
+        for typed in ["# ", "- ", "> "] {
+            let b = TextBox(""); let tv = makeEditor(b)
+            typeEach(typed + "x", into: tv)
+            log("marker-with-space-hides \(typed.debugDescription)", typed, hiddenAndMarked(tv),
+                expect: typed == "- " ? "hidden=2 marked=2" : "hidden=2 marked=0")
+        }
+        for (typed, expected) in [("-[] task", "- [ ] task"), ("-[x] done", "- [x] done"), ("[] task", "- [ ] task"),
+                                  ("* [] a", "* [] a"), ("*[X] b", "* [x] b"), ("> -[] q", "> - [ ] q"), ("  -[] n", "  - [ ] n"),
+                                  ("9 -[] b", "9 -[] b")] {
+            let b = TextBox(""); let tv = makeEditor(b)
+            typeEach(typed, into: tv)
+            log("task-box-as-typed \(typed.debugDescription)", typed, b.text, expect: expected)
+        }
+        do { let md = "```\n\n```"; let b = TextBox(md); let tv = makeEditor(b)
+             tv.setSelectedRange(NSRange(location: 4, length: 0)); pump()
+             typeEach("-[] code", into: tv)
+             log("task-box-not-in-code", md, b.text, expect: "```\n-[] code\n```") }
+        do { let md = "### Surfaces\n\n- [ ]\nnext"
+             let b = TextBox(md); let tv = makeEditor(b); pump()
+             let lineStart = (md as NSString).range(of: "- [ ]").location
+             let newline = lineStart + 5
+             let newlineHidden = (tv.textStorage?.attribute(.font, at: newline, effectiveRange: nil) as? NSFont).map { $0.pointSize < 1 } ?? true
+             tv.setSelectedRange(NSRange(location: lineStart, length: 0)); pump()
+             let snapped = tv.selectedRange().location
+             // A click to the right of the empty task's checkbox lands on its line, not the next one
+             tv.setSelectedRange(NSRange(location: 0, length: 0)); pump()
+             var clicked = -1
+             if let lm = tv.layoutManager, let tc = tv.textContainer {
+                 lm.ensureLayout(for: tc)
+                 let rect = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: newline), effectiveRange: nil)
+                 let p = NSPoint(x: 300 + tv.textContainerOrigin.x, y: rect.midY + tv.textContainerOrigin.y)
+                 func event(_ type: NSEvent.EventType) -> NSEvent {
+                     NSEvent.mouseEvent(with: type, location: tv.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                        windowNumber: tv.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
+                 }
+                 NSApp.postEvent(event(.leftMouseUp), atStart: false)
+                 tv.mouseDown(with: event(.leftMouseDown)); pump()
+                 clicked = tv.selectedRange().location
+             }
+             typeEach("item", into: tv)
+             log("caret-rests-on-empty-task", md, "newlineHidden=\(newlineHidden) snapped=\(snapped) clicked=\(clicked) | " + b.text,
+                 expect: "newlineHidden=false snapped=\(newline) clicked=\(newline) | ### Surfaces\n\n- [ ] item\nnext") }
+        for (typed, expected, caretLine) in [("```", "```\n\n```", 1), ("> ```", "> ```\n> \n> ```", 1), ("- ```", "- ```\n  \n  ```", 1),
+                                             ("1. ```", "1. ```\n   \n   ```", 1), ("9 ```", "9 ```", 0)] {
+            let b = TextBox(""); let tv = makeEditor(b)
+            typeEach(typed, into: tv)
+            let raw = b.text as NSString
+            typeEach("x", into: tv)
+            // The caret is on the empty middle line: what's typed next goes there
+            let lines = b.text.components(separatedBy: "\n")
+            log("fence-closes-as-typed \(typed.debugDescription)", typed, (raw as String) + " | x on line \(lines.firstIndex(where: { $0.hasSuffix("x") }) ?? -1)",
+                expect: expected + " | x on line \(caretLine)")
+        }
+        do { let md = "```\ncode\n"; let b = TextBox(md); let tv = makeEditor(b)
+             tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0)); pump()
+             typeEach("```", into: tv)
+             log("fence-inside-code-closes-it", md, b.text, expect: "```\ncode\n```") }
+        do { let md = "\nafter"; let b = TextBox(md); let tv = makeEditor(b)
+             tv.setSelectedRange(NSRange(location: 0, length: 0)); pump()
+             typeEach("```", into: tv)
+             log("fence-before-text-closes", md, b.text, expect: "```\n\n```\nafter") }
+        do { let b = TextBox(""); let tv = makeEditor(b, styled: false)
+             typeEach("```", into: tv); typeEach("-[] a", into: tv)
+             log("shortcuts-off-in-source-mode", "", b.text, expect: "```-[] a") }
+
         try? out.write(toFile: CommandLine.arguments[1], atomically: true, encoding: .utf8)
         print(out)
         print(failures.isEmpty ? "INTERACTION: all expectations passed" : "INTERACTION FAILURES:\n" + failures.joined(separator: "\n"))

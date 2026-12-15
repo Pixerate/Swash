@@ -2614,6 +2614,21 @@ struct SwashTextView: NSViewRepresentable {
                     return false
                 }
             }
+            if parent.isStyled, let typed = replacementString, affectedCharRange.length == 0,
+               !isApplyingEdit, !isHighlighting, !isUpdatingFromSwiftUI, !isFindReplacement, !textView.hasMarkedText(),
+               let storage = textView.textStorage,
+               TypingShortcuts.mayApply(typing: typed, before: affectedCharRange.location, in: storage.string as NSString) {
+                // `-[]` + space → `- [ ] `, text after a bare `- [ ]`, and ``` → a closed code block (TypingShortcuts)
+                let raw = buildRawMarkdown(from: storage)
+                let selection = rawRange(forStorage: affectedCharRange, in: textView)
+                if let edit = TypingShortcuts.edit(typing: typed, text: raw, selection: selection) {
+                    DispatchQueue.main.async { [weak self, weak textView] in
+                        guard let self = self, let textView = textView else { return }
+                        self.applyEdit(in: textView, newRawText: edit.text, rawSelection: edit.selection, actionName: "Typing")
+                    }
+                    return false
+                }
+            }
             guard parent.isStyled, replacementString == "/", affectedCharRange.length == 0, !isHighlighting,
                   let storage = textView.textStorage else { return true }
             let raw = buildRawMarkdown(from: storage)
