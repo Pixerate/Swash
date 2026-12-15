@@ -32,7 +32,7 @@ Apple macOS and iOS app icon design for a modern Markdown writing app. Full-blee
 
 ## 4. Generating the iOS & macOS Asset Set
 
-Xcode no longer uses these PNGs for the app icon: `Swash/AppIcon.icon` (§6) takes over, on every OS version (GOTCHAS #207). They stay for the README header and as flat artwork.
+Xcode no longer uses these PNGs for the app icon: `Swash/AppIcon.icon` (§6) takes over, on every OS version (GOTCHAS #209). They stay for the README header and as flat artwork.
 
 
 - **iOS (`icon_ios_1024.png`)**: Uses the 1024×1024 full-bleed opaque RGB PNG (`hasAlpha: no`).
@@ -190,10 +190,10 @@ try! pngData.write(to: URL(fileURLWithPath: outPath))
 
 ## 6. Layered Icon Composer Icon (`Swash/AppIcon.icon`)
 
-The app icon on macOS and iOS is an Icon Composer document, so macOS 26+ and iOS 26+ draw it with the system's edge highlight and shadow and in the Default, Dark, Clear and Tinted styles. Xcode also renders the flat images older macOS versions use from it (GOTCHAS #207).
+The app icon on macOS and iOS is an Icon Composer document, so macOS 26+ and iOS 26+ draw it with the system's edge highlight and shadow and in the Default, Dark, Clear and Tinted styles. Xcode also renders the flat images older macOS versions use from it (GOTCHAS #209).
 
 - **Source**: `brand/swash-avatar-layered.psd` (1024 × 1024, 8-bit RGB). Its groups: `Background`; `Glows` (five `Glow — …` layers in Linear Dodge); `Monogram` (`S`, `Flourish`); `Cubes left`, `Cubes upper right`, `Cubes lower right` (`Cube N` layers). `Original (reference, hidden)` is the flattened artwork, for comparison only.
 - **Export**: `swift scripts/app-icon-layers.swift` writes `Background.png`, `Glows.png`, `Flourish.png`, `S.png` and `Cubes.png` into `Swash/AppIcon.icon/Assets`. Composited back together they match the hidden reference layer exactly, apart from rounding.
 - **`icon.json`** (top group first): `Monogram` (`S`, `Flourish`) and `Cubes`, each with a 50% `layer-color` shadow; `Glows` with `"blend-mode" : "plus-lighter"` (Linear Dodge); `Background`. Every layer is `"glass" : false` (the artwork has its own highlights) and scaled 1.35 about the centre, because the canvas is the whole squircle: at 1.0 the S looks smaller than in the old flat icon. The `fill` is the background's edge colour.
-- **Checking a change**: render every style with Icon Composer's `ictool`, and compare the compiled icon with system apps through `NSWorkspace` (commands in GOTCHAS #207). Open the document in Icon Composer (`Xcode.app/Contents/Applications/Icon Composer.app`) to adjust it by hand.
+- **Checking a change**: render every style with Icon Composer's `ictool`, and compare the compiled icon with system apps through `NSWorkspace` (commands in GOTCHAS #209). Open the document in Icon Composer (`Xcode.app/Contents/Applications/Icon Composer.app`) to adjust it by hand.
 
