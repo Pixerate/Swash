@@ -1,5 +1,11 @@
 # swash
 
+## 1.76.5
+
+### Patch Changes
+
+- 39afbd7: Agent rules: reuse one build folder per session, delete it (after unregistering its apps) when the work is done, and shut down booted simulators, to stop parallel sessions filling the disk.
+
 ## 1.76.4
 
 ### Patch Changes

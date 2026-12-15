@@ -252,6 +252,16 @@ public enum MarkdownTitleSuggestion {
     }
 }
 
+// MARK: - Draft Name
+
+extension MarkdownTitleSuggestion {
+    /// The name an untitled document goes by for `text`: its suggested title as a file name, or nil
+    /// when the text suggests none.
+    public static func draftName(for text: String) -> String? {
+        suggest(from: text).map(cleanFileName)
+    }
+}
+
 // MARK: - macOS Draft Name Hook
 
 #if os(macOS)
@@ -260,7 +270,8 @@ extension MarkdownTitleSuggestion {
     fileprivate static var draftNameKey: UInt8 = 0
 
     /// Installs swizzling on `NSDocument.defaultDraftName` and `NSDocument.prepareSavePanel` so untitled
-    /// documents prefill the suggested title in the Save panel.
+    /// documents prefill the suggested title in the Save panel. SwiftUI's document class
+    /// (`FileWrapperPlatformDocument`) overrides neither, so swizzling `NSDocument` reaches it.
     public static func installMacDraftNameHook() {
         guard !swizzled else { return }
         swizzled = true
@@ -275,12 +286,34 @@ extension MarkdownTitleSuggestion {
             method_exchangeImplementations(original, replacement)
         }
     }
+
+    /// `name` with `currentName`'s extension, when it has one (the Save panel shows "Untitled.md").
+    static func saveName(_ name: String, keepingExtensionOf currentName: String) -> String {
+        let ext = (currentName as NSString).pathExtension
+        return ext.isEmpty ? name : "\(name).\(ext)"
+    }
 }
 
 extension NSDocument {
+    /// The draft name `ContentView` last worked out from the text. A fallback only: the Save panel
+    /// reads the document's current text (`swashCurrentDraftName`), because the editor's window
+    /// isn't always matched to its document when the text changes, which left the Save panel
+    /// offering "Untitled".
     var swashSuggestedDraftName: String? {
         get { objc_getAssociatedObject(self, &MarkdownTitleSuggestion.draftNameKey) as? String }
         set { objc_setAssociatedObject(self, &MarkdownTitleSuggestion.draftNameKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+    }
+
+    /// The suggested name for this untitled document's current text, read from what it would
+    /// save; nil for a saved document or text with no title.
+    var swashCurrentDraftName: String? {
+        guard fileURL == nil else { return nil }
+        if let type = fileType ?? NSDocumentController.shared.defaultType,
+           let data = (try? fileWrapper(ofType: type))?.regularFileContents ?? (try? self.data(ofType: type)),
+           let text = String(data: data, encoding: .utf8) {
+            return MarkdownTitleSuggestion.draftName(for: text)
+        }
+        return swashSuggestedDraftName.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     @objc func swash_defaultDraftName() -> String {
@@ -292,8 +325,8 @@ extension NSDocument {
 
     @objc func swash_prepareSavePanel(_ savePanel: NSSavePanel) -> Bool {
         let result = self.swash_prepareSavePanel(savePanel)
-        if self.fileURL == nil, let suggested = self.swashSuggestedDraftName, !suggested.isEmpty {
-            savePanel.nameFieldStringValue = suggested
+        if let name = swashCurrentDraftName {
+            savePanel.nameFieldStringValue = MarkdownTitleSuggestion.saveName(name, keepingExtensionOf: savePanel.nameFieldStringValue)
         }
         return result
     }
