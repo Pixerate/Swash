@@ -990,7 +990,7 @@ class SwashNSTextView: NSTextView {
             if menu.contains(point) { return .arrow }
         }
         if let overlay = WritingPartnerOverlay.existing(in: self) {
-            let notes: [NSView?] = [overlay.introductionView, overlay.undoReminderView, overlay.suggestionPrompt]
+            let notes: [NSView?] = [overlay.introductionView, overlay.undoReminderView, overlay.suggestionPrompt, overlay.choicesView]
             for case let note? in notes where !note.isHidden {
                 if overlay.convert(note.frame, to: self).contains(point) { return .arrow }
             }
@@ -1065,10 +1065,21 @@ class SwashNSTextView: NSTextView {
             coordinator.followFootnote(link, in: self)
             return
         }
-        if event.clickCount == 1, !event.modifierFlags.contains(.shift),
-           let coordinator = delegate as? SwashTextView.Coordinator,
-           coordinator.writingPartner.acceptSuggestion(at: point, in: self, coordinator: coordinator) {
-            return
+        // A click on a mark or an offered fix places the caret as any click does, then opens its
+        // choices once the click ends; it never changes the text by itself (Tab, ⌥⏎ or a choice do)
+        let partnerCoordinator = delegate as? SwashTextView.Coordinator
+        let opensPartnerChoices = event.clickCount == 1
+            && event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty
+            && partnerCoordinator.map {
+                $0.writingPartner.mark(at: point, in: self, coordinator: $0) != nil
+                    || $0.writingPartner.suggestion(at: point, in: self, coordinator: $0) != nil
+            } == true
+        if opensPartnerChoices { partnerCoordinator?.writingPartner.isPlacingCaretByPointer = true }
+        defer {
+            if opensPartnerChoices, let partnerCoordinator {
+                partnerCoordinator.writingPartner.isPlacingCaretByPointer = false
+                partnerCoordinator.writingPartner.showChoices(at: point, in: self, coordinator: partnerCoordinator)
+            }
         }
         let imageLocation = event.clickCount == 1 ? imageAttachmentLocation(at: point) : nil
         // While reading, a plain click that ends without a drag places a caret, so it enters
@@ -3210,6 +3221,8 @@ struct SwashTextView: NSViewRepresentable {
                 didAutoSelect = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self, weak textView] in
                     guard let self = self, let textView = textView else { return }
+                    // Existing documents open for reading, which shows no bubble menu
+                    (textView as? SwashNSTextView)?.enterWriting(.command, placingCaret: false)
                     textView.window?.makeKeyAndOrderFront(nil)
                     textView.window?.makeFirstResponder(textView)
                     let str = textView.string

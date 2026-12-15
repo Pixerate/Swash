@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import CoreGraphics
 import PixerateMarkdown
 
 /// One place the partner would change, if the person agrees.
@@ -1118,5 +1119,149 @@ extension UnmatchedMarks {
         var start = location
         while start > minimum, ns.character(at: start - 1) != 0x0A { start -= 1 }
         return start
+    }
+}
+
+// MARK: - Choices for a clicked mark
+
+/// What a click or tap on a mark (or an offered fix) shows beside the word: each candidate (the
+/// one shown is what Tab accepts), keeping the text as written, and teaching the dictionary the
+/// word. A click only places the caret and opens these; the text changes only when one is chosen,
+/// or with Tab or ⌥⏎ (GOTCHAS #99).
+nonisolated struct PartnerChoices: Equatable, Sendable {
+    enum Action: Equatable, Sendable {
+        /// Use candidate `n` (an offered fix has only `use(0)`).
+        case use(Int)
+        /// Keep the text as written (a mark), or dismiss the offer.
+        case keep
+        /// Add the word to the person's dictionary, then keep it.
+        case learnSpelling
+    }
+
+    struct Item: Equatable, Sendable {
+        var title: String
+        var action: Action
+        /// The key that does the same from the text, shown beside the item: ⇥ for the candidate
+        /// shown in place, ⎋ for keeping.
+        var shortcut: String?
+    }
+
+    /// What the partner noticed, read first by VoiceOver.
+    var label: String
+    var items: [Item]
+    /// The mark these settle; nil for an offered fix.
+    var markID: Int?
+    /// The raw range of the word they're about, which the callout points at.
+    var range: NSRange
+
+    static let acceptKey = "⇥"
+    static let keepKey = "⎋"
+
+    /// The choices for `mark`, with candidate `shown` the one Tab accepts.
+    static func forMark(_ mark: PartnerUncertainMark, shown: Int = 0) -> PartnerChoices {
+        var items = mark.candidates.enumerated().map { index, candidate in
+            Item(title: "Use “\(candidate)”", action: .use(index), shortcut: index == shown ? acceptKey : nil)
+        }
+        items.append(Item(title: mark.markRange != nil ? "Keep as Written" : "Keep “\(mark.original)”",
+                          action: .keep, shortcut: keepKey))
+        if isLearnable(rules: mark.edit.rules, original: mark.original), mark.markRange == nil {
+            items.append(Item(title: "Learn Spelling", action: .learnSpelling, shortcut: nil))
+        }
+        return PartnerChoices(label: mark.label, items: items, markID: mark.id, range: mark.range)
+    }
+
+    /// The choices for a fix offered as an underline: accept it, dismiss it, or learn the word.
+    static func forOffer(_ edit: PartnerEdit, range: NSRange) -> PartnerChoices {
+        var items: [Item] = []
+        if edit.replacement != edit.original {
+            items.append(Item(title: "Accept “\(edit.replacement)”", action: .use(0), shortcut: acceptKey))
+        }
+        items.append(Item(title: "Dismiss", action: .keep, shortcut: keepKey))
+        if isLearnable(rules: edit.rules, original: edit.original) {
+            items.append(Item(title: "Learn Spelling", action: .learnSpelling, shortcut: nil))
+        }
+        return PartnerChoices(label: "“\(edit.original)” could be “\(edit.replacement)”", items: items, markID: nil, range: range)
+    }
+
+    /// Learn Spelling is offered for a single misspelt word, as in the context menu.
+    private static func isLearnable(rules: [PunctuationRule], original: String) -> Bool {
+        rules.contains(.spelling) && !original.contains(" ") && !original.isEmpty
+    }
+}
+
+// MARK: - Undo churn
+
+/// Counts the partner's steps the person undoes (or redoes back and forth). One undo is a word put
+/// back, not a sign the partner is in the way: only several in a short time are, and then the
+/// reminder offers to pause it (#112).
+nonisolated struct PartnerUndoChurn: Sendable {
+    /// Undos (and redos) of the partner's steps within `window` that bring the reminder.
+    var threshold: Int
+    var window: TimeInterval
+    private(set) var times: [Date] = []
+
+    static let defaultThreshold = 3
+    static let defaultWindow: TimeInterval = 120
+
+    init(threshold: Int = defaultThreshold, window: TimeInterval = defaultWindow) {
+        self.threshold = threshold
+        self.window = window
+    }
+
+    /// Notes one undo or redo of a partner step at `now`; true once there have been `threshold`
+    /// of them within `window`.
+    mutating func note(at now: Date = Date()) -> Bool {
+        times.removeAll { now.timeIntervalSince($0) > window }
+        times.append(now)
+        return times.count >= max(1, threshold)
+    }
+
+    mutating func reset() { times = [] }
+}
+
+// MARK: - Callout placement
+
+/// Where the partner's notes go: next to what they're about, inside the visible text, and never over
+/// the line the caret is on, so the person can keep typing and see what they type (y grows down).
+nonisolated enum PartnerCallout {
+    enum Edge: Equatable, Sendable { case above, below, trailing }
+
+    /// The frame for a note of `size` about `anchor`, trying `order` in turn: the first that fits in
+    /// `visible` and stays clear of `avoiding` (the caret's line, widened to the visible width).
+    /// With none clear, the first edge that fits, else the one that spills out of `visible` least.
+    static func place(size: CGSize, anchor: CGRect, avoiding: CGRect?, visible: CGRect,
+                      order: [Edge] = [.below, .above, .trailing], gap: CGFloat = 8,
+                      margin: CGFloat = 8) -> (frame: CGRect, edge: Edge) {
+        let minX = visible.minX + margin
+        let maxX = max(minX, visible.maxX - size.width - margin)
+        let x = min(max(anchor.minX, minX), maxX)
+        let blocked = avoiding.map { CGRect(x: visible.minX, y: $0.minY, width: visible.width, height: $0.height) }
+        func frame(_ edge: Edge) -> CGRect {
+            switch edge {
+            case .below: return CGRect(x: x, y: anchor.maxY + gap, width: size.width, height: size.height)
+            case .above: return CGRect(x: x, y: anchor.minY - gap - size.height, width: size.width, height: size.height)
+            case .trailing:
+                return CGRect(x: anchor.maxX + gap, y: anchor.midY - size.height / 2, width: size.width, height: size.height)
+            }
+        }
+        func fits(_ rect: CGRect) -> Bool {
+            rect.minY >= visible.minY + margin - 0.5 && rect.maxY <= visible.maxY - margin + 0.5
+                && rect.minX >= visible.minX + margin - 0.5 && rect.maxX <= visible.maxX - margin + 0.5
+        }
+        let edges = order.isEmpty ? [Edge.below] : order
+        func isClear(_ edge: Edge) -> Bool {
+            guard let blocked else { return true }
+            return !frame(edge).intersects(blocked)
+        }
+        if let clear = edges.first(where: { fits(frame($0)) && isClear($0) }) {
+            return (frame(clear), clear)
+        }
+        if let fitting = edges.first(where: { fits(frame($0)) }) { return (frame(fitting), fitting) }
+        // Nothing fits (a keyboard covers most of the text): the edge that spills out least
+        func overflow(_ rect: CGRect) -> CGFloat {
+            max(0, visible.minY + margin - rect.minY) + max(0, rect.maxY - (visible.maxY - margin))
+        }
+        let least = edges.min { overflow(frame($0)) < overflow(frame($1)) } ?? edges[0]
+        return (frame(least), least)
     }
 }

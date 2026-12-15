@@ -167,6 +167,10 @@ final class MacWritingPartnerHost: WritingPartnerHost {
         for word in words { NSSpellChecker.shared.ignoreWord(word, inSpellDocumentWithTag: tag) }
     }
 
+    func partnerLearnSpelling(_ word: String) {
+        NSSpellChecker.shared.learnWord(word)
+    }
+
     func partnerAnnounce(_ text: String) {
         guard let textView else { return }
         NSAccessibility.post(element: textView, notification: .announcementRequested,
@@ -314,6 +318,16 @@ extension WritingPartnerSession {
 
     func keep(markID id: Int, alreadyPenalized: Bool = false, in textView: NSTextView, coordinator: SwashTextView.Coordinator) {
         if let host = host(textView, coordinator) { keep(markID: id, alreadyPenalized: alreadyPenalized, in: host) }
+    }
+
+    @discardableResult
+    func showChoices(at point: NSPoint, in textView: NSTextView, coordinator: SwashTextView.Coordinator) -> Bool {
+        guard let host = host(textView, coordinator) else { return false }
+        return showChoices(at: point, in: host)
+    }
+
+    func hideChoices(in textView: NSTextView, coordinator: SwashTextView.Coordinator) {
+        hideChoices(in: host(textView, coordinator))
     }
 
     func mark(at point: NSPoint, in textView: NSTextView, coordinator: SwashTextView.Coordinator) -> PartnerUncertainMark? {

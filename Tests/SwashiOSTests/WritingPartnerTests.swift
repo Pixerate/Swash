@@ -849,6 +849,56 @@ final class WritingPartnerTests: XCTestCase {
         XCTAssertTrue(partner.marks.isEmpty)
     }
 
+    func testTappingAMarkOpensItsChoicesWithoutChangingTheText() throws {
+        let initial = "He said \"I'll be there."
+        let harness = try editor(initial)
+        let host = try XCTUnwrap(harness.coordinator.partnerHost)
+        let partner = harness.coordinator.writingPartner
+        partner.setBandleaderForTesting(nil)
+        harness.caret(after: initial)
+        partner.triggerPauseCheckForTesting(in: host)
+        waitForPartner(harness)
+        let mark = try XCTUnwrap(partner.marks.first)
+
+        // A tap on the mark: the caret goes there (as UIKit's tap would put it) and the choices open
+        let rect = try XCTUnwrap(host.partnerRects(forRaw: mark.range).first)
+        harness.textView.selectedRange = NSRange(location: mark.range.location, length: 0)
+        XCTAssertTrue(harness.textView.showPartnerChoices(at: CGPoint(x: rect.midX, y: rect.midY)))
+        harness.pump(0.1)
+        XCTAssertEqual(harness.text, initial, "A tap never applies the fix")
+        let choices = try XCTUnwrap(partner.shownChoices)
+        XCTAssertEqual(choices.items.map(\.action), [.use(0), .keep])
+        let overlay = try XCTUnwrap(host.existingOverlay)
+        let callout = try XCTUnwrap(overlay.choicesView)
+        XCTAssertFalse(callout.frame.intersects(rect), "The choices sit beside the mark, not on it")
+
+        // Choosing applies it, and the choices close
+        partner.choose(.use(0), in: host)
+        waitForPartner(harness)
+        XCTAssertEqual(harness.text, "He said \"I'll be there.\"")
+        XCTAssertNil(overlay.choicesView)
+        XCTAssertTrue(partner.marks.isEmpty)
+    }
+
+    func testThePauseReminderWaitsForRepeatedUndos() throws {
+        WritingPartnerDefaults.setUndoReminderShown(false, .standard)
+        let harness = try editor()
+        harness.textView.becomeFirstResponder()
+        let partner = harness.coordinator.writingPartner
+        type("so i ", in: harness)
+        waitForPartner(harness)
+        harness.textView.undoManager?.undo()
+        harness.pump(0.15)
+        XCTAssertFalse(partner.hasActiveUndoReminder, "One undo is a word put back, not churn")
+        XCTAssertFalse(WritingPartnerDefaults.undoReminderShown(.standard), "Not marked shown until it shows")
+        harness.textView.undoManager?.redo()
+        harness.pump(0.15)
+        harness.textView.undoManager?.undo()
+        harness.pump(0.15)
+        XCTAssertTrue(partner.hasActiveUndoReminder, "Back and forth three times within two minutes brings it")
+        XCTAssertTrue(WritingPartnerDefaults.undoReminderShown(.standard))
+    }
+
     func testMultiParagraphQuotationClearsPriorParagraphMark() throws {
         let initial = "\"Para 1.\n\n\"Para 2."
         let harness = try editor(initial)
