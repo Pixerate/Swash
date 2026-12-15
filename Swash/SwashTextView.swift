@@ -2809,14 +2809,24 @@ struct SwashTextView: NSViewRepresentable {
         
         // Intercept typing attributes inheritance so typing next to or inside hidden tags resets to normal size/color
         func textView(_ textView: NSTextView, shouldChangeTypingAttributes oldTypingAttributes: [String : Any] = [:], toAttributes newTypingAttributes: [NSAttributedString.Key : Any] = [:]) -> [NSAttributedString.Key : Any] {
-            var attrs = newTypingAttributes
-            if let font = attrs[.font] as? NSFont, font.pointSize < 1.0 {
-                attrs[.font] = parent.typography.bodyFont
+            EditorTypingAttributes.sanitized(newTypingAttributes, fallbackFont: parent.typography.bodyFont, fallbackColor: NSColor.textColor)
+        }
+        
+        /// After a styling pass, text typed at an empty selection takes the restyled font and colour
+        /// at the caret. Typing keeps the attributes it started with, so without this each character
+        /// went in at the old size and grew on the next pass (a heading typed after its hidden `## `).
+        func refreshTypingAttributes(in textView: NSTextView) {
+            let selection = textView.selectedRange()
+            guard selection.length == 0, !textView.hasMarkedText(), let storage = textView.textStorage else { return }
+            let font = parent.typography.bodyFont
+            var attributes = EditorTypingAttributes.sanitized(textView.typingAttributes, fallbackFont: font, fallbackColor: NSColor.textColor)
+            if let style = EditorTypingAttributes.typingStyle(at: selection.location, in: storage, fallbackFont: font, fallbackColor: NSColor.textColor) {
+                attributes[.font] = style.font
+                attributes[.foregroundColor] = style.color
             }
-            if let color = attrs[.foregroundColor] as? NSColor, color == .clear {
-                attrs[.foregroundColor] = NSColor.textColor
+            if !NSDictionary(dictionary: attributes).isEqual(to: textView.typingAttributes) {
+                textView.typingAttributes = attributes
             }
-            return attrs
         }
         
         // Key commands: writing-partner suggestions, table-cell navigation, then Notion-style structural editing
@@ -3178,6 +3188,7 @@ struct SwashTextView: NSViewRepresentable {
             if textView.selectedRange() != restoredSelection {
                 textView.setSelectedRange(restoredSelection)
             }
+            refreshTypingAttributes(in: textView)
             
             applyFocus(in: textView)
             if !writingPartner.suggestions.isEmpty {
