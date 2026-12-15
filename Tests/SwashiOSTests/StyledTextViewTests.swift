@@ -2808,4 +2808,57 @@ final class StyledTextViewTests: XCTestCase {
         XCTAssertEqual(EditorFind.matches(of: "cat", in: text, wordMatch: .startsWith).count, 3)
         XCTAssertEqual(EditorFind.matches(of: "aa", in: "aaaa").count, 2, "matches don't overlap")
     }
+
+    // MARK: - Typing attributes
+
+    /// Each typed character goes in at its styled size: typing attributes follow each styling pass,
+    /// and a hidden marker gives the font it had (the heading's), not the body font, so heading text
+    /// doesn't grow on the pass after each keystroke.
+    func testTypedTextKeepsItsStyledSize() throws {
+        for (markdown, bold) in [("## ", true), ("# Title", true), ("Some text", false), ("Plain **bold**", false), ("Plain `code`", false)] {
+            let e = try editor(markdown)
+            e.select(raw: NSRange(location: (markdown as NSString).length, length: 0))
+            e.pump()
+            for character in "abc" {
+                e.textView.insertText(String(character))
+                let index = e.textView.selectedRange.location - 1
+                let typed = try XCTUnwrap(e.storage.attribute(.font, at: index, effectiveRange: nil) as? UIFont)
+                e.pumpUntilStyled()
+                let styled = try XCTUnwrap(e.storage.attribute(.font, at: index, effectiveRange: nil) as? UIFont)
+                XCTAssertEqual(typed.pointSize, styled.pointSize, "\(markdown.debugDescription): \(character) typed at \(typed.pointSize) pt, styled at \(styled.pointSize) pt")
+                XCTAssertEqual(styled.fontDescriptor.symbolicTraits.contains(.traitBold), bold, markdown.debugDescription)
+                XCTAssertFalse(styled.fontDescriptor.symbolicTraits.contains(.traitMonoSpace), markdown.debugDescription)
+            }
+        }
+    }
+
+    /// Return at the end of a heading: the new line is body text from its first character.
+    func testTypingAfterReturnAtTheEndOfAHeadingIsBodyText() throws {
+        let e = try editor("## Heading")
+        e.select(raw: NSRange(location: 10, length: 0))
+        e.pump()
+        e.pressReturn()
+        e.textView.insertText("x")
+        let index = e.textView.selectedRange.location - 1
+        let typed = try XCTUnwrap(e.storage.attribute(.font, at: index, effectiveRange: nil) as? UIFont)
+        e.pumpUntilStyled()
+        let styled = try XCTUnwrap(e.storage.attribute(.font, at: index, effectiveRange: nil) as? UIFont)
+        XCTAssertEqual(typed.pointSize, styled.pointSize)
+        XCTAssertEqual(styled.pointSize, e.coordinator.baseFont.pointSize)
+    }
+
+    /// Code block text, a plain block's included, is readable in both appearances.
+    func testCodeBlockTextFollowsTheAppearance() throws {
+        let e = try editor("Intro\n\n```\nplain text\n```")
+        let index = (e.storage.string as NSString).range(of: "plain").location
+        let color = try XCTUnwrap(e.storage.attribute(.foregroundColor, at: index, effectiveRange: nil) as? UIColor)
+        func white(_ style: UIUserInterfaceStyle) -> CGFloat {
+            var white: CGFloat = 0, alpha: CGFloat = 0
+            color.resolvedColor(with: UITraitCollection(userInterfaceStyle: style)).getWhite(&white, alpha: &alpha)
+            return white
+        }
+        XCTAssertLessThan(white(.light), 0.5)
+        XCTAssertGreaterThan(white(.dark), 0.5)
+        XCTAssertGreaterThan(CodeBlockView.plainTextColor(dark: true).resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)).cgColor.components?.first ?? 0, 0.5)
+    }
 }
