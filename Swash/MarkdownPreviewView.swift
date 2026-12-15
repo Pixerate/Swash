@@ -1414,7 +1414,9 @@ struct CodeBlockView: View {
         let mutableAttrString = NSMutableAttributedString(string: code)
         let fullRange = NSRange(location: 0, length: mutableAttrString.length)
         
-        let defaultColor = colorScheme == .dark ? PlatformColor(white: 0.9, alpha: 1.0) : PlatformColor.textColor.withAlphaComponent(0.9)
+        // Resolved from the view's colour scheme, not a system colour: `textColor.withAlphaComponent`
+        // freezes to whichever appearance is current when the body runs, which needn't be the view's
+        let defaultColor = Self.plainTextColor(dark: colorScheme == .dark)
         
         // Use monospaced font by default for syntax highlighting
         mutableAttrString.addAttribute(.font, value: PlatformFont.monospacedSystemFont(ofSize: fontSize, weight: .regular), range: fullRange)
@@ -1424,6 +1426,11 @@ struct CodeBlockView: View {
         return AttributedString(mutableAttrString)
     }
     
+    /// Text of a code block with no recognised language (and the base under syntax colours).
+    static func plainTextColor(dark: Bool) -> PlatformColor {
+        dark ? PlatformColor(white: 0.9, alpha: 1.0) : PlatformColor(white: 0, alpha: 0.9)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Optional Language header
