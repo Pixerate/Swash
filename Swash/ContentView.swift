@@ -334,6 +334,7 @@ struct ContentView: View {
             
             ToolbarItem(id: "writingPartner", placement: .primaryAction) {
                 WritingPartnerToolbarMenu(
+                    document: activity,
                     isPaused: $isPartnerPaused,
                     isEnabled: isEditable && activity.isWriting && !distractionFree,
                     onPauseToggle: {
@@ -444,7 +445,7 @@ struct ContentView: View {
         let withCommands = withSelectionTracking
             .focusedSceneValue(\.formatCommandHandler, isEditable ? actions.formatCommand : nil)
             .modifier(exportAndWritingCommands)
-            .modifier(WritingPartnerModeIntroductionModifier())
+            .modifier(WritingPartnerModeIntroductionModifier(document: activity))
             .focusedSceneValue(\.documentCommandHandler, actions.documentCommand)
             .focusedSceneValue(\.insertImageAction, isEditable ? InsertImageAction { handleDocumentCommand(.insertImage) } : nil)
             .focusedSceneValue(\.insertTableAction, isEditable ? InsertTableAction { insertTable() } : nil)
@@ -461,11 +462,17 @@ struct ContentView: View {
             .focusedSceneValue(\.markdownFlavorSelection, isEditable ? MarkdownFlavorSelection(current: document.flavor, select: actions.selectFlavor) : nil)
             .focusedSceneValue(\.documentActivity, activity.activity)
             .focusedSceneValue(\.writingAids, WritingAidsControl(activity))
+            .focusedSceneValue(\.writingPartnerMode, WritingPartnerModeControl(activity))
     }
 
     /// Mode changes, insights, the folder banner and first appearance.
     private var withLifecycle: some View {
         withFocusedValues
+        // A document window's file saved for the first time, renamed or moved: the writing partner
+        // mode goes with it (GOTCHAS #208). Folder windows switch documents through `documentID`.
+        .onChange(of: fileURL ?? windowDocumentURL) { _, newURL in
+            if documentID == nil, let newURL { activity.fileURL = newURL }
+        }
         .onChange(of: documentID) {
             editor.activity = activity
             focusNewDocumentIfNeeded()
@@ -2271,12 +2278,17 @@ private struct ExportAndWritingCommandsModifier: ViewModifier {
     }
 }
 
-/// Toolbar menu button for switching the app-wide writing partner mode (#269) and pausing or
-/// reviewing edits for the current document.
+/// Toolbar menu button for switching the document's writing partner mode (#269, GOTCHAS #208) and
+/// pausing or reviewing edits for it.
 struct WritingPartnerToolbarMenu: View {
     var proBridge: WritingPartnerProBridge = .shared
     var previewMode: WritingPartnerMode? = nil
-    @AppStorage(WritingPartnerDefaults.mode) private var storedMode: WritingPartnerMode = .copyedit
+    /// The default, for a document that hasn't chosen a mode of its own.
+    @AppStorage(WritingPartnerDefaults.mode) private var defaultMode: WritingPartnerMode = .copyedit
+    /// The document whose mode it shows and changes; nil in previews, where it shows the default.
+    /// Passed in rather than through the environment (GOTCHAS #208).
+    var document: DocumentActivityModel? = nil
+    private var storedMode: WritingPartnerMode { document?.storedPartnerMode(default: defaultMode) ?? defaultMode }
     @Binding var isPaused: Bool
     var isEnabled: Bool = true
     var onPauseToggle: () -> Void
@@ -2303,7 +2315,7 @@ struct WritingPartnerToolbarMenu: View {
                     get: { effectiveMode == mode },
                     set: { isOn in
                         guard isOn else { return }
-                        proBridge.selectMode(mode, onPaywall: onShowPaywall)
+                        proBridge.selectMode(mode, for: document, onPaywall: onShowPaywall)
                     }
                 )) {
                     WritingPartnerModeMenuLabel(mode: mode, needsPro: proBridge.needsPro(mode))
@@ -2359,11 +2371,13 @@ struct WritingPartnerToolbarMenu: View {
 
 /// Introduces a writing partner mode the first time it's chosen, from the toolbar's switch or
 /// Edit › Writing Partner (#314): a popover from the top of the document, under the toolbar, so it
-/// appears whether or not the switch is in the toolbar (it isn't by default). Every window sees the
-/// change; only the key one shows it.
+/// appears whether or not the switch is in the toolbar (it isn't by default). Shown by the key
+/// window, for its document's mode (GOTCHAS #208).
 private struct WritingPartnerModeIntroductionModifier: ViewModifier {
     var proBridge: WritingPartnerProBridge = .shared
-    @AppStorage(WritingPartnerDefaults.mode) private var storedMode: WritingPartnerMode = .copyedit
+    let document: DocumentActivityModel
+    @AppStorage(WritingPartnerDefaults.mode) private var defaultMode: WritingPartnerMode = .copyedit
+    private var storedMode: WritingPartnerMode { document.storedPartnerMode(default: defaultMode) }
     @State private var introducing: WritingPartnerMode?
     @Environment(\.controlActiveState) private var controlActiveState
 
