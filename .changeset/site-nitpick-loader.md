@@ -2,4 +2,4 @@
 "swash": patch
 ---
 
-Add a lightweight Nitpick hotkey loader to the marketing site (`swash.pixerate.com`) that loads the overlay on demand from a local `uchiage-runners` daemon.
+Add Nitpick to the marketing site (`swash.pixerate.com`): Option+Shift+N opens the feedback overlay for anyone running a local `uchiage-runners` daemon that accepts the page. The overlay ships in the site's bundle (`@pixerate/nitpick`) and loads only then.
