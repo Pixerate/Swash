@@ -291,7 +291,7 @@ final class WritingPartnerSession {
         let hasPro = (testingBandleader != nil && testingBandleaderHasPro)
             || MainActor.assumeIsolated { WritingBandleaderFactory.overrideBandleader != nil }
             || WritingBandleaderFactory.isPixerateAvailable()
-        let stored = document?()?.storedPartnerMode ?? WritingPartnerDefaults.storedMode(defaults)
+        let stored = MainActor.assumeIsolated { document?()?.storedPartnerMode } ?? WritingPartnerDefaults.storedMode(defaults)
         return stored.effective(isSubscribed: hasPro, canCopyedit: WritingBandleaderFactory.isCopyeditAvailable())
     }
 
@@ -451,7 +451,9 @@ final class WritingPartnerSession {
         // First-run setup: the choice is the default for every document (GOTCHAS #206), and this
         // document's too if it had one of its own
         defaults.set(chosenMode.rawValue, forKey: WritingPartnerDefaults.mode)
-        if let document = document?(), document.chosenPartnerMode != nil { document.choosePartnerMode(chosenMode) }
+        MainActor.assumeIsolated {
+            if let document = document?(), document.chosenPartnerMode != nil { document.choosePartnerMode(chosenMode) }
+        }
         hideIntroduction(in: host)
         if chosenMode != .off {
             prewarmBandleaderIfNeeded(in: host)
@@ -475,8 +477,9 @@ final class WritingPartnerSession {
     func dismissIntroduction(in host: (any WritingPartnerHost)? = nil) -> Bool {
         guard hasActiveIntroduction else { return false }
         WritingPartnerDefaults.setIntroShown(true, defaults)
-        if let document = document?() {
-            document.choosePartnerMode(.off)
+        let document = MainActor.assumeIsolated { document?() }
+        if let document {
+            MainActor.assumeIsolated { document.choosePartnerMode(.off) }
         } else {
             defaults.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
         }

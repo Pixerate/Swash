@@ -180,13 +180,11 @@ final class WritingPartnerProBridge {
         }
     }
 
-    /// Attempts to select `newMode` for `document` alone, or as the default in `defaults` when
-    /// there's no document (GOTCHAS #206). If `newMode` needs Swash Pro here, changes nothing,
-    /// invokes `onPaywall()`, and returns `false`.
+    /// Attempts to select `newMode` in `defaults`. If `newMode == .ghostwrite` and `!isSubscribed`,
+    /// leaves `defaults` untouched, invokes `onPaywall()`, and returns `false`.
     @discardableResult
     func selectMode(
         _ newMode: WritingPartnerMode,
-        for document: DocumentActivityModel? = nil,
         defaults: UserDefaults = .standard,
         onPaywall: () -> Void
     ) -> Bool {
@@ -194,11 +192,7 @@ final class WritingPartnerProBridge {
             onPaywall()
             return false
         }
-        if let document {
-            document.choosePartnerMode(newMode)
-        } else {
-            defaults.set(newMode.rawValue, forKey: WritingPartnerDefaults.mode)
-        }
+        defaults.set(newMode.rawValue, forKey: WritingPartnerDefaults.mode)
         return true
     }
 

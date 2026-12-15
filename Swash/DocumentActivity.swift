@@ -78,7 +78,9 @@ final class DocumentActivityModel {
     /// The writing partner mode chosen in this document, or nil while it follows the app-wide
     /// default (`WritingPartnerDefaults.mode`, Settings). Changed only by `choosePartnerMode(_:)`,
     /// so other open documents keep theirs (GOTCHAS #206).
+    #if !SWASH_WITHOUT_WRITING_PARTNER
     private(set) var chosenPartnerMode: WritingPartnerMode?
+    #endif
     /// What a shortcut asked this document's aids to be when it starts writing (`OpenDocumentIntent`).
     @ObservationIgnored private(set) var requestedAids: WritingAidsRequest
 
@@ -224,6 +226,9 @@ final class DocumentActivityModel {
 
     // MARK: Writing partner mode (GOTCHAS #206)
 
+    // Left out of the command-line runners that test opening and Shortcuts without the partner
+    // engine (`-DSWASH_WITHOUT_WRITING_PARTNER`, GOTCHAS #14).
+    #if !SWASH_WITHOUT_WRITING_PARTNER
     /// This document's mode before Swash Pro gating: its own choice, or the default. Views that
     /// show it read the default through `@AppStorage` and pass it in, so they update when it changes.
     func storedPartnerMode(default defaultMode: WritingPartnerMode) -> WritingPartnerMode {
@@ -264,12 +269,41 @@ final class DocumentActivityModel {
             WritingPartnerDocumentModes.setOpenDocument(ObjectIdentifier(self), isOn: remembered.isOn)
         }
     }
+    #else
+    private func fileURLDidChange(from oldURL: URL?) {}
+    #endif
 
     /// Nonisolated: an isolated deinit crashes on the iOS Simulator (GOTCHAS #103).
     nonisolated deinit {
+        #if !SWASH_WITHOUT_WRITING_PARTNER
         WritingPartnerDocumentModes.setOpenDocument(ObjectIdentifier(self), isOn: false)
+        #endif
     }
 }
+
+#if !SWASH_WITHOUT_WRITING_PARTNER
+extension WritingPartnerProBridge {
+    /// Attempts to select `newMode` for `document` alone, or as the default in `defaults` when
+    /// there's no document (GOTCHAS #206). If `newMode` needs Swash Pro here, changes nothing,
+    /// invokes `onPaywall()`, and returns `false`. Here rather than in WritingPartner.swift, which
+    /// the command-line partner runners compile without the document model.
+    @discardableResult
+    func selectMode(
+        _ newMode: WritingPartnerMode,
+        for document: DocumentActivityModel?,
+        defaults: UserDefaults = .standard,
+        onPaywall: () -> Void
+    ) -> Bool {
+        guard let document else { return selectMode(newMode, defaults: defaults, onPaywall: onPaywall) }
+        if needsPro(newMode) {
+            onPaywall()
+            return false
+        }
+        document.choosePartnerMode(newMode)
+        return true
+    }
+}
+#endif
 
 /// One `DocumentActivityModel` per file, for windows that switch files (the Mac's folder windows,
 /// through `documentID`): switching files is opening another document, so it starts afresh. A plain
