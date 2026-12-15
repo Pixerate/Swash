@@ -1,5 +1,18 @@
 # swash
 
+## 1.78.0
+
+### Minor Changes
+
+- e4ea694: The writing partner's mode is now per document: choosing Off, Copyedit or Ghostwrite in one document (toolbar, Edit › Writing Partner, ⌃⌥⌘0/1/2, the iOS picker) no longer changes other open documents, and each document's choice comes back when it's reopened, including after a rename. Settings › Writing › New Documents sets the mode documents start with.
+
+### Patch Changes
+
+- 13cf743: Agent rules: the build-cleanup command now also unregisters apps nested inside other apps (Sparkle's `Updater.app` inside `Swash.app`), which the earlier `-prune` version left registered.
+- ea670f6: Writing partner on iPhone Duo, iPad and rotation: when the screen changes size with a mark's choices open, the mark's highlight stays under its word and the choices move with it, instead of being drawn where the text used to be.
+- eab3fdd: Formatted view typing: a `#`, `>`, `-`, `*`, `+` or `1.` typed at the start of a line stays visible until a space follows it, and a `-` or `=` typed under a line no longer turns that line into a heading. Typing a space after `-[]` makes it a task (`- [ ] `), the caret can now rest on an empty task item saved without a trailing space, and typing ``` at the start of a line opens a code block with its closing fence already in place.
+- 6b6d412: Edit Text: text no longer grows as it's typed. Typing beside a hidden marker (after the `## ` of a heading) took the plain body font, and typing kept whatever font it started with, so each character went in small and grew on the next restyle; typing now takes the styled font and colour at the caret after every pass, on the Mac and on iOS. Code blocks with no language (and Quick Look) no longer show black text in Dark Mode: their text, background and border colours now follow the appearance when drawn instead of being fixed to the one current when they were styled.
+
 ## 1.77.0
 
 ### Minor Changes
