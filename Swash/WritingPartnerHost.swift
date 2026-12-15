@@ -46,6 +46,8 @@ protocol WritingPartnerHost: AnyObject {
     func partnerSpellingCorrection(forWordRange range: NSRange, in text: String) -> String?
     /// Tells the system spell checker to leave `words` alone in this document.
     func partnerIgnoreSpelling(_ words: [String])
+    /// Adds `word` to the person's dictionary, so it is accepted everywhere (Learn Spelling, #317).
+    func partnerLearnSpelling(_ word: String)
     /// The words in `range` of `text` the system spell checker doesn't know, each with its guesses,
     /// most likely first (offered as marks when Copyedit reviews a paragraph).
     func partnerMisspellings(in text: String, range: NSRange) -> [(range: NSRange, guesses: [String])]
@@ -81,9 +83,15 @@ protocol WritingPartnerCanvas: AnyObject {
     func hideIntroduction()
     func showUndoReminder(at rect: CGRect, text: String, onPause: @escaping () -> Void, onDismiss: @escaping () -> Void)
     func hideUndoReminder()
-    func showSuggestionPrompt(suggestion: JazzTextSuggestion, original: String?, at rect: CGRect,
+    /// Shows a block suggestion as a callout pointing at `rect` (the lines it would change), kept off
+    /// `caretLine` so it never covers what the person is typing.
+    func showSuggestionPrompt(suggestion: JazzTextSuggestion, original: String?, at rect: CGRect, avoiding caretLine: CGRect?,
                               onAccept: @escaping () -> Void, onDismiss: @escaping () -> Void)
     func hideSuggestionPrompt()
+    /// Shows `choices` in a small callout pointing at `rect` (the clicked word). It never takes the
+    /// keyboard: Tab and Esc still go to the text.
+    func showChoices(_ choices: PartnerChoices, at rect: CGRect, onChoose: @escaping (PartnerChoices.Action) -> Void)
+    func hideChoices()
 }
 
 /// Words the partner says, shared by the Mac and iOS notes.
