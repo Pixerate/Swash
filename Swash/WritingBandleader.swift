@@ -599,6 +599,11 @@ nonisolated struct JazzTextLeadRequest: Codable, Sendable, Equatable {
     /// editor's pause tier sends it, since it keeps the paragraph's voice settings on such an answer;
     /// absent, the server always answers with a full palette.
     var acceptsUnchanged: Bool?
+    /// The sentence just edited in the middle (UTF-16 offsets into `paragraph`), to read with the
+    /// most care: the as-you-type checks only look behind each word as it's typed. Read by the
+    /// on-device tier only: it isn't encoded (left out of `CodingKeys`), since the published
+    /// text-lead schema (Pixerate/schemas) doesn't have it yet.
+    var focus: JazzTextRange?
 
     init(
         paragraph: String,
@@ -610,7 +615,8 @@ nonisolated struct JazzTextLeadRequest: Codable, Sendable, Equatable {
         language: String? = nil,
         feedback: [JazzTextFeedbackItem]? = nil,
         engagementMode: JazzTextEngagementMode? = nil,
-        acceptsUnchanged: Bool? = nil
+        acceptsUnchanged: Bool? = nil,
+        focus: JazzTextRange? = nil
     ) {
         self.paragraph = paragraph
         self.before = before
@@ -622,6 +628,7 @@ nonisolated struct JazzTextLeadRequest: Codable, Sendable, Equatable {
         self.feedback = feedback
         self.engagementMode = engagementMode
         self.acceptsUnchanged = acceptsUnchanged
+        self.focus = focus
     }
 
     enum CodingKeys: String, CodingKey {
@@ -819,6 +826,21 @@ nonisolated final class BandleaderSessionMemory: @unchecked Sendable {
         for word in words {
             learnWord(word)
         }
+    }
+
+    /// Misspellings whose automatic fix was undone: not fixed again in this session, still marked.
+    private var declinedAutoFixWords: Set<String> = []
+
+    func declineAutoFix(_ words: [String]) {
+        for word in words {
+            let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !trimmed.isEmpty { declinedAutoFixWords.insert(trimmed) }
+        }
+    }
+
+    /// Whether the person undid the partner's fix of `word` in this session.
+    func isAutoFixDeclined(_ word: String) -> Bool {
+        declinedAutoFixWords.contains(word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
     }
 
     func isKnownWord(_ word: String) -> Bool {
@@ -1468,6 +1490,8 @@ nonisolated final class WritingPauseDetector: @unchecked Sendable {
     private var pendingParagraph: String?
     private var pendingRange: NSRange?
     private var pendingCaret: Int = 0
+    /// Where an edit with text after it in the same line was made (a raw offset), until the pause.
+    private var pendingFocus: Int?
 
     init(pauseDelay: TimeInterval = 1.2, clock: @escaping Clock = { Date() }) {
         self.pauseDelay = pauseDelay
@@ -1495,13 +1519,30 @@ nonisolated final class WritingPauseDetector: @unchecked Sendable {
 
         let now = clock()
         let isSentenceEnd = character == 0x2E || character == 0x3F || character == 0x21 || enterEndedSentence
+        // An edit in the middle of a sentence: nothing ends it, so nothing would check it until the
+        // caret leaves the paragraph. Check it on a pause too, with that sentence as the focus.
+        let isMidSentence = Self.hasTextAfter(caret - range.location, inLineOf: paragraph as NSString)
+        if isMidSentence { pendingFocus = caret }
 
-        if isSentenceEnd {
+        if isSentenceEnd || isMidSentence {
             scheduledTime = now.addingTimeInterval(pauseDelay)
         } else if scheduledTime != nil {
             // Backoff while the user keeps editing
             scheduledTime = now.addingTimeInterval(pauseDelay)
         }
+    }
+
+    /// Whether anything but spaces follows `offset` on its line of `paragraph`.
+    static func hasTextAfter(_ offset: Int, inLineOf paragraph: NSString) -> Bool {
+        guard offset >= 0 else { return false }
+        var k = offset
+        while k < paragraph.length {
+            let c = paragraph.character(at: k)
+            if c == 0x0A { return false }
+            if c != 0x20 && c != 0x09 { return true }
+            k += 1
+        }
+        return false
     }
 
     /// Triggered when the caret leaves the current paragraph.
@@ -1530,9 +1571,11 @@ nonisolated final class WritingPauseDetector: @unchecked Sendable {
     }
 
     /// Evaluates if a pause has occurred. Returns the paragraph and range if eligible, or nil.
-    func checkPause() -> (paragraph: String, range: NSRange, caret: Int)? {
+    func checkPause() -> (paragraph: String, range: NSRange, caret: Int, focus: Int?)? {
         guard let targetTime = scheduledTime, clock() >= targetTime else { return nil }
         scheduledTime = nil
+        let focus = pendingFocus
+        pendingFocus = nil
 
         guard let paragraph = pendingParagraph, let range = pendingRange else { return nil }
 
@@ -1545,7 +1588,7 @@ nonisolated final class WritingPauseDetector: @unchecked Sendable {
         }
 
         lastRequestedRevision = paragraph
-        return (paragraph: paragraph, range: range, caret: pendingCaret)
+        return (paragraph: paragraph, range: range, caret: pendingCaret, focus: focus)
     }
 
     /// Cancels any scheduled pause (e.g. on undo, redo or mode change).
@@ -1553,6 +1596,7 @@ nonisolated final class WritingPauseDetector: @unchecked Sendable {
         scheduledTime = nil
         pendingParagraph = nil
         pendingRange = nil
+        pendingFocus = nil
     }
 
     /// Resets revision memory (for tests or document reload).
@@ -1799,6 +1843,24 @@ nonisolated enum ContextSpelling {
     /// whatever the spell checker thinks of it (a name, a term, the person's own spelling).
     static func recurs(_ word: String, in document: NSString) -> Bool {
         wholeWordRanges(of: word, in: document, caseInsensitive: true).count > 1
+    }
+
+    /// Whether a misspelling that recurs is still the person's own word (#98). Not a lowercase
+    /// word that is two neighbouring letters swapped from what the spell checker offers
+    /// (`itslef` → `itself`): that's a typing slip made twice, not a name or a term.
+    static func recursAsOwnWord(_ word: String, correction: String?, in document: NSString) -> Bool {
+        guard recurs(word, in: document) else { return false }
+        return !(correction.map { isSwappedPair(word, $0) } ?? false)
+    }
+
+    /// `word` (lowercase, four letters or more) is `correction` with two neighbouring letters swapped.
+    static func isSwappedPair(_ word: String, _ correction: String) -> Bool {
+        let a = Array(word), b = Array(correction.lowercased())
+        guard word == word.lowercased(), a.count >= 4, a.count == b.count, a != b else { return false }
+        let differing = a.indices.filter { a[$0] != b[$0] }
+        guard differing.count == 2, differing[1] == differing[0] + 1 else { return false }
+        let i = differing[0]
+        return a[i] == b[i + 1] && a[i + 1] == b[i]
     }
 
     static func editDistance(_ a: String, _ b: String) -> Int {

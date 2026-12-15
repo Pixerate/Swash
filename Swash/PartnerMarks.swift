@@ -110,6 +110,11 @@ nonisolated enum PartnerMarks {
                        in text: NSString) -> [PartnerUncertainMark] {
         var result = marks
         for mark in new where !kept.contains(key(for: mark)) && (!mark.candidates.isEmpty || mark.isMisspelling) {
+            // A misspelling's mark isn't replaced by a capital for the same word (`teh` → `Teh`)
+            if !mark.edit.rules.contains(.spelling),
+               result.contains(where: { $0.edit.rules.contains(.spelling) && NSIntersectionRange($0.range, mark.range).length > 0 }) {
+                continue
+            }
             result.removeAll { NSIntersectionRange($0.range, mark.range).length > 0 || NSEqualRanges($0.range, mark.range) }
             result.append(mark)
         }
@@ -997,6 +1002,123 @@ nonisolated enum UnmatchedMarks {
             return c == 0x002E || c == 0x0021 || c == 0x003F
         }
         return true
+    }
+}
+
+// MARK: - Stray characters after a stop
+
+/// One or two characters from a key next to the stop typed after the end of a sentence
+/// (`itself./`, `done.;`, `here..`): a suggestion to remove them, never a change on its own.
+nonisolated struct StrayCharacterFinding: Equatable, Sendable {
+    /// The stop and the stray characters after it.
+    var range: NSRange
+    var original: String
+    /// The stop alone.
+    var replacement: String
+
+    func toUncertainMark(id: Int) -> PartnerUncertainMark {
+        PartnerUncertainMark(
+            id: id,
+            edit: PartnerEdit(range: range, original: original, replacement: replacement,
+                              rules: [.strayCharacters], spellingWords: [],
+                              actionName: WritingPartnerDefaults.suggestionActionName,
+                              confidence: 0.6, layer: .copyedit),
+            candidates: [replacement],
+            keepKey: "stray:" + original
+        )
+    }
+}
+
+extension UnmatchedMarks {
+    /// Characters next to `.`, `?` and `!` on the keyboard that slip in after them.
+    private static let strayKeys: Set<unichar> = [0x2F, 0x5C, 0x3B, 0x27, 0x5D, 0x5B, 0x3D] // / \ ; ' ] [ =
+
+    /// Abbreviations a `;` can follow (`etc.;`).
+    private static let abbreviationsBeforeSemicolon: Set<String> = [
+        "etc", "eg", "ie", "vs", "al", "mr", "mrs", "ms", "dr", "st", "jr", "sr", "inc", "ltd", "co", "no",
+    ]
+
+    /// Stray characters after a stop at the end of a sentence in prose paragraphs: not in code, math,
+    /// links, HTML, paths (`./build`, `C:\`), URLs, email addresses or Markdown syntax; not a
+    /// closing quote or bracket the sentence opened, nor a backslash line break.
+    static func strayCharacterFindings(
+        in text: NSString,
+        document: MarkdownDocument,
+        flavor: MarkdownFlavor = .github,
+        paragraphRanges: [NSRange]? = nil
+    ) -> [StrayCharacterFinding] {
+        guard flavor != .slack, text.length > 0 else { return [] }
+        var entries: [ParagraphEntry] = []
+        collectParagraphs(node: document.root, ancestorMarkers: [], into: &entries)
+        var results: [StrayCharacterFinding] = []
+        for entry in entries {
+            if let paragraphRanges,
+               !paragraphRanges.contains(where: { NSIntersectionRange($0, entry.node.range).length > 0 }) {
+                continue
+            }
+            results.append(contentsOf: strayCharacters(in: entry, ns: text))
+        }
+        return results.sorted { $0.range.location < $1.range.location }
+    }
+
+    private static func strayCharacters(in entry: ParagraphEntry, ns: NSString) -> [StrayCharacterFinding] {
+        let pRange = entry.node.range
+        guard pRange.length > 1, NSMaxRange(pRange) <= ns.length else { return [] }
+        let excluded = excludedRanges(for: entry, in: ns)
+        let isExcluded = { (location: Int) in excluded.contains { NSLocationInRange(location, $0) } }
+        let pEnd = NSMaxRange(pRange)
+        var findings: [StrayCharacterFinding] = []
+        var i = pRange.location + 1
+        while i < pEnd - 1 {
+            defer { i += 1 }
+            let stop = ns.character(at: i)
+            guard stop == 0x2E || stop == 0x3F || stop == 0x21, !isExcluded(i) else { continue }
+            let before = ns.character(at: i - 1)
+            guard isWordScalar(before) || before == 0x22 || before == 0x201D || before == 0x2019 || before == 0x29,
+                  before != 0x2E else { continue }
+            // An ellipsis is a choice, not a slip
+            if stop == 0x2E, i + 2 < pEnd, ns.character(at: i + 1) == 0x2E, ns.character(at: i + 2) == 0x2E {
+                i += 2
+                continue
+            }
+            var j = i + 1
+            if stop == 0x2E, ns.character(at: j) == 0x2E { j += 1 } // `here..`
+            while j < pEnd, j - i <= 2, strayKeys.contains(ns.character(at: j)) { j += 1 }
+            let strayCount = j - i - 1
+            guard strayCount >= 1, strayCount <= 2,
+                  j == pEnd || isWhitespace(ns.character(at: j)),
+                  !(i + 1..<j).contains(where: isExcluded) else { continue }
+            let stray = ns.substring(with: NSRange(location: i + 1, length: strayCount))
+            // A backslash before a line break inside the paragraph is a Markdown hard break
+            if stray.hasSuffix("\\"), j < pEnd, ns.character(at: j) == 0x0A { continue }
+
+            let lineStart = lineStartOffset(before: i, minimum: pRange.location, in: ns)
+            var tokenStart = i
+            while tokenStart > lineStart, !isWhitespace(ns.character(at: tokenStart - 1)) { tokenStart -= 1 }
+            let token = ns.substring(with: NSRange(location: tokenStart, length: i - tokenStart))
+            // Paths, URLs, addresses and file names
+            if token.contains("/") || token.contains("\\") || token.contains("@") || token.contains("://")
+                || token.lowercased().hasPrefix("www.") || token.hasPrefix("~") { continue }
+            let word = token.trimmingCharacters(in: CharacterSet(charactersIn: "\"”’)("))
+            if stray.contains(";"),
+               word.contains(".") || abbreviationsBeforeSemicolon.contains(word.lowercased()) { continue }
+            let lineBefore = ns.substring(with: NSRange(location: lineStart, length: i - lineStart))
+            // Closing a quotation or bracket the line opened: `He said 'done.'`, `[See below.]`
+            if stray.hasPrefix("'"), lineBefore.range(of: #"(^|[\s(\[])'"#, options: .regularExpression) != nil { continue }
+            if stray.hasPrefix("]"), lineBefore.contains("[") { continue }
+
+            let range = NSRange(location: i, length: j - i)
+            findings.append(StrayCharacterFinding(range: range, original: ns.substring(with: range),
+                                                  replacement: ns.substring(with: NSRange(location: i, length: 1))))
+            i = j - 1
+        }
+        return findings
+    }
+
+    private static func lineStartOffset(before location: Int, minimum: Int, in ns: NSString) -> Int {
+        var start = location
+        while start > minimum, ns.character(at: start - 1) != 0x0A { start -= 1 }
+        return start
     }
 }
 
