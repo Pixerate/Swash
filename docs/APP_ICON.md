@@ -1,6 +1,6 @@
 # App Icon Prompt & Generation Guide
 
-This document records the brand palette, prompts, and rendering pipeline used to create the Swash app icon (`Swash/Assets.xcassets/AppIcon.appiconset`) and social media avatar (`brand/swash-avatar-1024.png`), aligned with the Pixerate family visual identity (`JazzPaint/docs/APP_ICON.md`).
+This document records the brand palette, prompts, and rendering pipeline used to create the Swash app icon (`Swash/AppIcon.icon`, built from `brand/swash-avatar-layered.psd`; see §6), the older flat icon set (`Swash/Assets.xcassets/AppIcon.appiconset`) and social media avatar (`brand/swash-avatar-1024.png`), aligned with the Pixerate family visual identity (`JazzPaint/docs/APP_ICON.md`).
 
 ## 1. Pixerate Brand Palette
 
@@ -31,6 +31,9 @@ Apple macOS and iOS app icon design for a modern Markdown writing app. Full-blee
 ```
 
 ## 4. Generating the iOS & macOS Asset Set
+
+Xcode no longer uses these PNGs for the app icon: `Swash/AppIcon.icon` (§6) takes over, on every OS version (GOTCHAS #212). They stay for the README header and as flat artwork.
+
 
 - **iOS (`icon_ios_1024.png`)**: Uses the 1024×1024 full-bleed opaque RGB PNG (`hasAlpha: no`).
 - **macOS (`icon_16x16.png` through `icon_512x512@2x.png`)**: Framed to the Apple HIG macOS squircle grid (`824/1024` body, continuous corner radius `22.37%` of the body, specular inner border, and downward Dock drop shadow `dy = +10`, `radius = 16`, `opacity = 28%`):
@@ -184,3 +187,13 @@ guard let pngData = rep.representation(using: .png, properties: [:]) else {
 try! pngData.write(to: URL(fileURLWithPath: outPath))
 '
 ```
+
+## 6. Layered Icon Composer Icon (`Swash/AppIcon.icon`)
+
+The app icon on macOS and iOS is an Icon Composer document, so macOS 26+ and iOS 26+ draw it with the system's edge highlight and shadow and in the Default, Dark, Clear and Tinted styles. Xcode also renders the flat images older macOS versions use from it (GOTCHAS #212).
+
+- **Source**: `brand/swash-avatar-layered.psd` (1024 × 1024, 8-bit RGB). Its groups: `Background`; `Glows` (five `Glow — …` layers in Linear Dodge); `Monogram` (`S`, `Flourish`); `Cubes left`, `Cubes upper right`, `Cubes lower right` (`Cube N` layers). `Original (reference, hidden)` is the flattened artwork, for comparison only.
+- **Export**: `swift scripts/app-icon-layers.swift` writes `Background.png`, `Glows.png`, `Flourish.png`, `S.png` and `Cubes.png` into `Swash/AppIcon.icon/Assets`. Composited back together they match the hidden reference layer exactly, apart from rounding.
+- **`icon.json`** (top group first): `Monogram` (`S`, `Flourish`) and `Cubes`, each with a 50% `layer-color` shadow; `Glows` with `"blend-mode" : "plus-lighter"` (Linear Dodge); `Background`. Every layer is `"glass" : false` (the artwork has its own highlights) and scaled 1.35 about the centre, because the canvas is the whole squircle: at 1.0 the S looks smaller than in the old flat icon. The `fill` is the background's edge colour.
+- **Checking a change**: render every style with Icon Composer's `ictool`, and compare the compiled icon with system apps through `NSWorkspace` (commands in GOTCHAS #212). Open the document in Icon Composer (`Xcode.app/Contents/Applications/Icon Composer.app`) to adjust it by hand.
+
