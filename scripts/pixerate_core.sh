@@ -17,7 +17,7 @@ fi
 pixerate_core_files=()
 while IFS= read -r file; do pixerate_core_files+=("$file"); done < <(find "$PIXERATE_CORE_SOURCES" -name '*.swift' | sort)
 pixerate_core_hash="$(cat "${pixerate_core_files[@]}" | shasum | cut -c1-12)"
-PIXERATE_CORE_DIR="$PWD/build/pixerate-core/$pixerate_core_hash"
+PIXERATE_CORE_DIR="build/pixerate-core/$pixerate_core_hash"
 if [[ ! -f "$PIXERATE_CORE_DIR/libPixerateCore.a" ]]; then
   echo "Building PixerateCore…" >&2
   mkdir -p "$PIXERATE_CORE_DIR"

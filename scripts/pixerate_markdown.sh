@@ -44,7 +44,7 @@ fi
 
 # One build per source state; -enable-testing lets the shared checks use `@testable import`.
 pixerate_hash="$(cat "$PIXERATE_MARKDOWN_SOURCES"/*.swift | shasum | cut -c1-12)"
-PIXERATE_MARKDOWN_DIR="$PWD/build/pixerate-markdown/$pixerate_hash"
+PIXERATE_MARKDOWN_DIR="build/pixerate-markdown/$pixerate_hash"
 if [[ ! -f "$PIXERATE_MARKDOWN_DIR/libPixerateMarkdown.a" ]]; then
   echo "Building PixerateMarkdown…" >&2
   mkdir -p "$PIXERATE_MARKDOWN_DIR"

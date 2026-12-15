@@ -49,7 +49,7 @@ for file in "${flair_files[@]}" "$FLAIR_EFFECTS_SOURCES/Resources/flair-text-tre
 done
 
 flair_hash="$(cat "${flair_files[@]}" "$FLAIR_EFFECTS_SOURCES/Resources/flair-text-treatments.json" | shasum | cut -c1-12)"
-FLAIR_EFFECTS_DIR="$PWD/build/flair-effects/$flair_hash"
+FLAIR_EFFECTS_DIR="build/flair-effects/$flair_hash"
 if [[ ! -f "$FLAIR_EFFECTS_DIR/libFlairEffects.a" ]]; then
   echo "Building FlairEffects…" >&2
   mkdir -p "$FLAIR_EFFECTS_DIR"
