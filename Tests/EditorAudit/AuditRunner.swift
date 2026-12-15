@@ -233,7 +233,9 @@ struct AuditRunner {
             "link-reference": "full collapsed ref\n\n[ref]: https://ref.com\n[collapsed]: https://c.com",
             "link-autolink-angle": "https://angle.com and me@mail.com",
             "link-image-in-link": "[IMAGE]",
-            "hard-break-spaces": "line one\nline two\nline three",
+            // A backslash break's backslash is hidden; trailing-space breaks keep their spaces, which
+            // draw nothing at a line's end (d9a453c: hiding them made spaces typed there vanish)
+            "hard-break-spaces": "line one  \nline two\nline three",
             "footnote": "Text1 morenote.\n\n[1]: First.\n[note]: Named bold.",
         ]
         for p in probes {
