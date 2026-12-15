@@ -1382,6 +1382,9 @@ class MarkdownEditingTextView: UITextView {
     /// place the caret.
     private(set) var readingTapRecognizer: UITapGestureRecognizer?
     private let writingTriggerFilter = ReadingTapFilter()
+    /// The tap that opens the partner's choices for a mark (`WritingPartnerSession.showChoices(at:)`).
+    private(set) var partnerTapRecognizer: UITapGestureRecognizer?
+    private let partnerTapFilter = PartnerTapFilter()
     /// Whether the touch that the reading tap saw began over a selection, which a tap only clears.
     fileprivate var readingTapBeganWithSelection = false
     private nonisolated(unsafe) var keyboardObserver: NSObjectProtocol?
@@ -1394,6 +1397,14 @@ class MarkdownEditingTextView: UITextView {
         tap.delegate = writingTriggerFilter
         addGestureRecognizer(tap)
         readingTapRecognizer = tap
+        // A tap on one of the partner's marks opens its choices once UIKit has placed the caret
+        let partnerTap = UITapGestureRecognizer(target: self, action: #selector(handlePartnerTap(_:)))
+        partnerTap.cancelsTouchesInView = false
+        partnerTap.delaysTouchesEnded = false
+        partnerTapFilter.textView = self
+        partnerTap.delegate = partnerTapFilter
+        addGestureRecognizer(partnerTap)
+        partnerTapRecognizer = partnerTap
         textDropDelegate = writingTriggerFilter
         // A hardware keyboard connected while reading: take its keys, so typing enters writing
         keyboardObserver = NotificationCenter.default.addObserver(forName: .GCKeyboardDidConnect, object: nil, queue: .main) { [weak self] _ in
@@ -1415,6 +1426,28 @@ class MarkdownEditingTextView: UITextView {
         guard recognizer.state == .ended, !readingTapBeganWithSelection,
               heldFor <= Self.longestReadingTap, selectedRange.length == 0 else { return }
         handleReadingTap(at: recognizer.location(in: self))
+    }
+
+    @objc private func handlePartnerTap(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended else { return }
+        let point = recognizer.location(in: self)
+        // After UIKit's own tap has moved the caret into the word
+        DispatchQueue.main.async { [weak self] in
+            self?.showPartnerChoices(at: point)
+        }
+    }
+
+    /// Opens the partner's choices for the mark at `point` (text view coordinates), if any.
+    @discardableResult
+    func showPartnerChoices(at point: CGPoint) -> Bool {
+        guard let partner = writingPartner, let host = writingPartnerHost else { return false }
+        return partner.showChoices(at: point, in: host)
+    }
+
+    /// Whether `point` is on one of the partner's marks or offered fixes.
+    fileprivate func isOnPartnerMark(_ point: CGPoint) -> Bool {
+        guard !isReading, let partner = writingPartner, let host = writingPartnerHost else { return false }
+        return partner.mark(at: point, in: host) != nil || partner.suggestion(at: point, in: host) != nil
     }
 
     /// A tap while reading: enters writing with the caret at the tap and the keyboard up.
@@ -2729,6 +2762,21 @@ final class IOSImagePickerCoordinator: NSObject, PHPickerViewControllerDelegate,
         return candidate
     }
 }
+/// The partner tap's delegate: only taps on a mark, alongside UIKit's own taps.
+private final class PartnerTapFilter: NSObject, UIGestureRecognizerDelegate {
+    weak var textView: MarkdownEditingTextView?
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let textView, touch.view === textView else { return false }
+        return textView.isOnPartnerMark(touch.location(in: textView))
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
+    }
+}
+
 /// The reading tap's delegate and the editors' drop delegate (a scroll view is already the
 /// delegate of its own gestures, GOTCHAS on `TaskTapFilter`).
 private final class ReadingTapFilter: NSObject, UIGestureRecognizerDelegate, UITextDropDelegate {

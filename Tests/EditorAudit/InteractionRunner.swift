@@ -824,6 +824,27 @@ struct InteractionRunner {
                  log("writing-partner-skips-code-\(mode)", "", "\(code.text.contains("dont i ")) \(code.text.contains("don't") || code.text.contains(" I "))",
                      expect: "true false")
              }
+             // The pause reminder (#112) waits for back and forth: one undo of a fix doesn't bring it;
+             // a redo and a second undo of the same fix (three within two minutes) do
+             do {
+                 defaults.removeObject(forKey: WritingPartnerDefaults.stats)
+                 defaults.set(false, forKey: WritingPartnerDefaults.undoReminderShown)
+                 defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+                 let b = TextBox(""); let tv = makeEditor(b, styled: false)
+                 let coord = tv.delegate as! SwashTextView.Coordinator
+                 typeEach("so it works then i ", into: tv)
+                 tv.undoManager?.undo(); pump(0.3)
+                 let afterOne = coord.writingPartner.hasActiveUndoReminder
+                 let flagAfterOne = WritingPartnerDefaults.undoReminderShown(defaults)
+                 tv.undoManager?.redo(); pump(0.3)
+                 let afterRedo = coord.writingPartner.hasActiveUndoReminder
+                 tv.undoManager?.undo(); pump(0.3)
+                 log("writing-partner-undo-reminder-threshold", "undo, redo, undo a fix",
+                     "one=\(afterOne) flag=\(flagAfterOne) redo=\(afterRedo) three=\(coord.writingPartner.hasActiveUndoReminder) shown=\(WritingPartnerDefaults.undoReminderShown(defaults)) view=\(WritingPartnerOverlay.existing(in: tv)?.hasActiveUndoReminder ?? false)",
+                     expect: "one=false flag=false redo=false three=true shown=true view=true")
+                 _ = coord.writingPartner.dismissUndoReminder(in: tv)
+             }
+
              // Each line is a sentence, at normal speed and typed faster than the run loop turns
              let lines = "It's really interesting becuase I dont know how to do this any more\nwhat could be happenign here\nthis should be capitilised but isnt\n"
              let linesFixed = "It's really interesting becuase I don't know how to do this any more.\nWhat could be happenign here?\nThis should be capitilised but isn't.\n"
@@ -1380,6 +1401,71 @@ struct InteractionRunner {
                  log("writing-partner-marks-edited", "type inside 'their'", "text=\(box2.text) marks=\(coord2.writingPartner.marks.map(\.original).joined(separator: ","))",
                      expect: "text=I came form the shop and theixr it was. marks=form")
 
+                 // A click on a mark places the caret and opens its choices; it never changes the text by
+                 // itself, and the candidate isn't shown in place until the click ends
+                 let boxClick = TextBox(initial); let tvClick = makeEditor(boxClick, styled: true)
+                 let coordClick = tvClick.delegate as! SwashTextView.Coordinator
+                 caretAfter(initial, in: tvClick)
+                 coordClick.writingPartner.setBandleaderForTesting(StubWritingBandleader { unsure($0) })
+                 pause(coordClick, tvClick, initial)
+                 final class Seen { var value = "unset" }
+                 let shownDuringClick = Seen()
+                 func click(_ word: String, in tv: NSTextView, shownDuringClick: Seen) {
+                     let ns = tv.string as NSString
+                     let range = ns.range(of: word)
+                     guard let lm = tv.layoutManager, let tc = tv.textContainer, range.location != NSNotFound else { return }
+                     let glyphs = lm.glyphRange(forCharacterRange: NSRange(location: range.location + 1, length: 1), actualCharacterRange: nil)
+                     let rect = lm.boundingRect(forGlyphRange: glyphs, in: tc)
+                     let p = NSPoint(x: rect.midX + tv.textContainerOrigin.x, y: rect.midY + tv.textContainerOrigin.y)
+                     func event(_ type: NSEvent.EventType) -> NSEvent {
+                         NSEvent.mouseEvent(with: type, location: tv.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: tv.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1,
+                                            pressure: type == .leftMouseUp ? 0 : 1)!
+                     }
+                     NSApp.postEvent(event(.leftMouseUp), atStart: false)
+                     let observer = NotificationCenter.default.addObserver(forName: NSTextView.didChangeSelectionNotification, object: tv, queue: nil) { _ in
+                         MainActor.assumeIsolated { shownDuringClick.value = (tv.delegate as! SwashTextView.Coordinator).writingPartner.suggestions.map(\.edit.original).joined() }
+                     }
+                     tv.mouseDown(with: event(.leftMouseDown))
+                     NotificationCenter.default.removeObserver(observer)
+                     pump(0.1)
+                 }
+                 click("form", in: tvClick, shownDuringClick: shownDuringClick)
+                 let overlayClick = WritingPartnerOverlay.existing(in: tvClick)
+                 let choiceTitles = overlayClick?.choicesView?.rows.map(\.item.title).joined(separator: "|") ?? "none"
+                 log("writing-partner-click-opens-choices", "click on 'form'",
+                     "text=\(boxClick.text) choices=\(choiceTitles) shownDuringClick=\(shownDuringClick.value) shown=\(coordClick.writingPartner.suggestions.map(\.edit.original).joined())",
+                     expect: "text=\(initial) choices=Use “from”|Use “for”|Keep “form” shownDuringClick= shown=form")
+                 // The callout doesn't sit on the word's line
+                 if let choicesFrame = overlayClick?.choicesView?.frame,
+                    let wordRect = MacWritingPartnerHost.host(for: tvClick)?.partnerRects(forRaw: (initial as NSString).range(of: "form")).first {
+                     log("writing-partner-choices-beside-word", "callout frame", "\(choicesFrame.intersects(wordRect))", expect: "false")
+                 }
+                 // A second click on the same mark still doesn't apply it
+                 click("form", in: tvClick, shownDuringClick: shownDuringClick)
+                 log("writing-partner-second-click-keeps-text", "click again", boxClick.text, expect: initial)
+                 // Choosing the other candidate applies it, through the partner's cursor
+                 overlayClick?.choicesView?.choose(titled: "Use “for”")
+                 waitForPartner(tvClick)
+                 log("writing-partner-choice-applies", "choose 'for'",
+                     "text=\(boxClick.text) choicesOpen=\(overlayClick?.choicesView != nil)",
+                     expect: "text=I came for the shop and their it was. choicesOpen=false")
+                 // Clicking the other mark, then moving away, closes its choices and leaves it marked
+                 click("their", in: tvClick, shownDuringClick: shownDuringClick)
+                 let openOnTheir = overlayClick?.choicesView != nil
+                 caretAfter("I came", in: tvClick); pump(0.1)
+                 log("writing-partner-choices-close-on-move", "click 'their', then move the caret",
+                     "opened=\(openOnTheir) open=\(overlayClick?.choicesView != nil) marks=\(coordClick.writingPartner.marks.map(\.original).joined(separator: ","))",
+                     expect: "opened=true open=false marks=their")
+                 // Tab with the choices open accepts the shown candidate
+                 click("their", in: tvClick, shownDuringClick: shownDuringClick)
+                 tvClick.doCommand(by: #selector(NSResponder.insertTab(_:)))
+                 waitForPartner(tvClick)
+                 log("writing-partner-choices-tab", "click 'their', Tab",
+                     "text=\(boxClick.text) open=\(overlayClick?.choicesView != nil)",
+                     expect: "text=I came for the shop and there it was. open=false")
+                 coordClick.writingPartner.setBandleaderForTesting(nil)
+
                  // With Suggestions off (#229), uncertain fixes are left alone: neither marked nor offered
                  defaults.set(false, forKey: WritingPartnerDefaults.suggestions)
                  let box3 = TextBox(initial); let tv3 = makeEditor(box3, styled: false)
@@ -1611,6 +1697,14 @@ struct InteractionRunner {
                  coordCopy.writingPartner.triggerPauseCheckForTesting(in: tvCopy, coordinator: coordCopy)
                  waitForPartner(tvCopy)
                  let promptTitle = WritingPartnerOverlay.existing(in: tvCopy)?.suggestionPrompt?.currentTitle ?? ""
+                 // The prompt is a callout beside the lines, never over the line the caret is on
+                 if let prompt = WritingPartnerOverlay.existing(in: tvCopy)?.suggestionPrompt,
+                    let hostCopy = MacWritingPartnerHost.host(for: tvCopy, coordinator: coordCopy),
+                    let caretLine = hostCopy.partnerCaretRect(atRaw: hostCopy.partnerRawSelection.location) {
+                     let line = NSRect(x: 0, y: caretLine.minY, width: tvCopy.bounds.width, height: caretLine.height)
+                     log("writing-partner-structural-prompt-off-caret-line", "prompt frame vs caret line",
+                         "overlaps=\(prompt.frame.intersects(line))", expect: "overlaps=false")
+                 }
                  tvCopy.doCommand(by: #selector(NSResponder.insertTab(_:)))
                  waitForPartner(tvCopy)
                  let copyLayer = coordCopy.writingPartner.layerEdits(in: tvCopy, coordinator: coordCopy).map(\.layer.rawValue).joined(separator: ",")

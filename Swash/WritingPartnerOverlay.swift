@@ -48,6 +48,13 @@ final class WritingPartnerOverlay: NSView {
     private(set) var introductionView: PartnerIntroductionView?
     private(set) var introductionSheetWindow: NSWindow?
     private(set) var undoReminderView: PartnerUndoReminderView?
+    /// The choices a click on a mark opened.
+    private(set) var choicesView: PartnerChoicesView?
+    /// The small arrows that tie the structural prompt and the choices to their words.
+    private var promptArrow: PartnerCalloutArrowView?
+    private var choicesArrow: PartnerCalloutArrowView?
+
+    var hasActiveChoices: Bool { choicesView != nil }
 
     var hasActiveSuggestion: Bool {
         suggestionPrompt != nil && suggestionPrompt?.isHidden == false
@@ -82,7 +89,58 @@ final class WritingPartnerOverlay: NSView {
                 return prompt.hitTest(localPoint)
             }
         }
+        if let choices = choicesView, choices.frame.contains(localPoint) {
+            return choices.hitTest(localPoint)
+        }
         return nil
+    }
+
+    /// The part of the overlay that's on screen (the text view scrolls under its clip view).
+    private var visibleArea: NSRect {
+        let visible = superview?.visibleRect ?? visibleRect
+        return visible.isEmpty ? bounds : visible
+    }
+
+    /// Puts `arrow` on the edge of `frame` that faces `anchor`, pointing at it.
+    private func placeArrow(_ arrow: inout PartnerCalloutArrowView?, edge: PartnerCallout.Edge, frame: NSRect, anchor: NSRect) {
+        let view = arrow ?? PartnerCalloutArrowView(frame: .zero)
+        if view.superview !== self { addSubview(view) }
+        arrow = view
+        let size = PartnerCalloutArrowView.size
+        view.edge = edge
+        switch edge {
+        case .below, .above:
+            let x = min(max(anchor.minX + min(anchor.width, 40) / 2, frame.minX + 12), frame.maxX - 12)
+            let y = edge == .below ? frame.minY - size.height + 1 : frame.maxY - 1
+            view.frame = NSRect(x: x - size.width / 2, y: y, width: size.width, height: size.height)
+        case .trailing:
+            view.frame = NSRect(x: frame.minX - size.height + 1, y: frame.midY - size.width / 2, width: size.height, height: size.width)
+        }
+        view.needsDisplay = true
+    }
+
+    // MARK: Choices (a click on a mark)
+
+    /// Shows `choices` in a callout under the clicked word (over it when there's no room). It
+    /// takes clicks but never the keyboard, so Tab and Esc still reach the text view.
+    func showChoices(_ choices: PartnerChoices, at rect: CGRect, onChoose: @escaping (PartnerChoices.Action) -> Void) {
+        let view = choicesView ?? PartnerChoicesView(frame: .zero)
+        if view.superview !== self { addSubview(view) }
+        choicesView = view
+        view.configure(with: choices, onChoose: onChoose)
+        let size = view.fittingSize
+        let placed = PartnerCallout.place(size: size, anchor: rect, avoiding: nil, visible: visibleArea,
+                                          order: [.below, .above], gap: 6)
+        view.frame = placed.frame
+        placeArrow(&choicesArrow, edge: placed.edge, frame: placed.frame, anchor: rect)
+        NSAccessibility.post(element: view, notification: .layoutChanged)
+    }
+
+    func hideChoices() {
+        choicesView?.removeFromSuperview()
+        choicesView = nil
+        choicesArrow?.removeFromSuperview()
+        choicesArrow = nil
     }
 
     init(in textView: NSTextView) {
@@ -96,11 +154,14 @@ final class WritingPartnerOverlay: NSView {
 
     // MARK: Structural Suggestion Prompt
 
-    /// Shows an inline prompt for a structural suggestion (`suggestion`) positioned near `rect`.
+    /// Shows a structural suggestion (`suggestion`) as a callout pointing at `rect`, the lines it
+    /// would change: above them, else below, else beside them, and never on `caretLine`, the line
+    /// the person is typing on.
     func showSuggestionPrompt(
         suggestion: JazzTextSuggestion,
         original: String? = nil,
         at rect: NSRect,
+        avoiding caretLine: NSRect? = nil,
         onAccept: @escaping () -> Void,
         onDismiss: @escaping () -> Void
     ) {
@@ -116,15 +177,11 @@ final class WritingPartnerOverlay: NSView {
         prompt.configure(with: suggestion, original: original, onAccept: onAccept, onDismiss: onDismiss)
         let size = SuggestionPromptView.preferredSize(for: suggestion, original: original)
 
-        let margin: CGFloat = 12
-        let originX = max(margin, min(rect.minX, bounds.width - size.width - margin))
-        var originY = rect.maxY + 4
-        if originY + size.height > bounds.height - margin {
-            originY = max(margin, rect.minY - size.height - 4)
-        }
-
-        prompt.frame = NSRect(origin: NSPoint(x: originX, y: originY), size: size)
+        let placed = PartnerCallout.place(size: size, anchor: rect, avoiding: caretLine, visible: visibleArea,
+                                          order: [.above, .below, .trailing], gap: 8)
+        prompt.frame = placed.frame
         prompt.isHidden = false
+        placeArrow(&promptArrow, edge: placed.edge, frame: placed.frame, anchor: rect)
 
         if Self.reduceMotion {
             prompt.alphaValue = 1.0
@@ -139,6 +196,8 @@ final class WritingPartnerOverlay: NSView {
 
     /// Hides and removes the active structural suggestion prompt.
     func hideSuggestionPrompt() {
+        promptArrow?.removeFromSuperview()
+        promptArrow = nil
         guard let prompt = suggestionPrompt, !prompt.isHidden else { return }
         if Self.reduceMotion {
             prompt.isHidden = true
@@ -1506,5 +1565,200 @@ final class PartnerUndoReminderView: NSView {
         let textW = max(80, pauseButton.frame.minX - padX - 8)
         messageLabel.frame = NSRect(x: padX, y: (bounds.height - 28) / 2, width: textW, height: 28)
     }
+}
+
+// MARK: - Choices for a clicked mark
+
+/// The choices a click on a mark opens, like a small menu tied to the word: each candidate (the
+/// one shown in place marked ⇥), Keep as Written (⎋) and, for a misspelt word, Learn Spelling.
+/// A view in the overlay rather than a popover, so the text view keeps the keyboard.
+final class PartnerChoicesView: NSView {
+    private let labelField = NSTextField(wrappingLabelWithString: "")
+    private(set) var rows: [PartnerChoiceRow] = []
+    private let stack = NSStackView()
+    private var onChoose: ((PartnerChoices.Action) -> Void)?
+    private(set) var choices: PartnerChoices?
+
+    static let width: CGFloat = 240
+
+    override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.borderWidth = 1
+        layer?.borderColor = WritingPartnerOverlay.tint.withAlphaComponent(0.4).cgColor
+        layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.97).cgColor
+        shadow = NSShadow()
+        shadow?.shadowColor = NSColor.black.withAlphaComponent(0.18)
+        shadow?.shadowOffset = NSSize(width: 0, height: -2)
+        shadow?.shadowBlurRadius = 8
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityIdentifier("WritingPartnerChoicesView")
+
+        labelField.font = NSFont.systemFont(ofSize: 11)
+        labelField.textColor = .secondaryLabelColor
+        labelField.preferredMaxLayoutWidth = Self.width - 20
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 1
+        stack.edgeInsets = NSEdgeInsets(top: 8, left: 6, bottom: 6, right: 6)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            widthAnchor.constraint(equalToConstant: Self.width),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func configure(with choices: PartnerChoices, onChoose: @escaping (PartnerChoices.Action) -> Void) {
+        self.choices = choices
+        self.onChoose = onChoose
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        labelField.stringValue = choices.label
+        let labelBox = NSView()
+        labelBox.translatesAutoresizingMaskIntoConstraints = false
+        labelField.translatesAutoresizingMaskIntoConstraints = false
+        labelBox.addSubview(labelField)
+        NSLayoutConstraint.activate([
+            labelField.leadingAnchor.constraint(equalTo: labelBox.leadingAnchor, constant: 6),
+            labelField.trailingAnchor.constraint(equalTo: labelBox.trailingAnchor, constant: -6),
+            labelField.topAnchor.constraint(equalTo: labelBox.topAnchor),
+            labelField.bottomAnchor.constraint(equalTo: labelBox.bottomAnchor, constant: -4),
+        ])
+        stack.addArrangedSubview(labelBox)
+        labelBox.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -12).isActive = true
+        rows = choices.items.map { item in
+            let row = PartnerChoiceRow(item: item, isPrimary: item.shortcut == PartnerChoices.acceptKey)
+            row.target = self
+            row.action = #selector(rowClicked(_:))
+            stack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -12).isActive = true
+            return row
+        }
+        setAccessibilityLabel("Writing partner: \(choices.label)")
+        layoutSubtreeIfNeeded()
+    }
+
+    @objc private func rowClicked(_ sender: PartnerChoiceRow) {
+        onChoose?(sender.item.action)
+    }
+
+    /// Chooses the row titled `title` (for tests).
+    func choose(titled title: String) {
+        rows.first { $0.item.title == title }.map { rowClicked($0) }
+    }
+}
+
+/// One choice: its title on the left, its key on the right, highlighted under the pointer.
+final class PartnerChoiceRow: NSButton {
+    let item: PartnerChoices.Item
+    private var isHovered = false { didSet { needsDisplay = true } }
+    private var tracking: NSTrackingArea?
+
+    init(item: PartnerChoices.Item, isPrimary: Bool) {
+        self.item = item
+        super.init(frame: .zero)
+        title = item.title
+        isBordered = false
+        setButtonType(.momentaryChange)
+        font = NSFont.systemFont(ofSize: 13, weight: isPrimary ? .semibold : .regular)
+        setAccessibilityLabel(item.shortcut == PartnerChoices.acceptKey ? "\(item.title), Tab"
+                              : item.shortcut == PartnerChoices.keepKey ? "\(item.title), Escape" : item.title)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 24).isActive = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovered = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if isHovered || isHighlighted {
+            NSColor.selectedContentBackgroundColor.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+        }
+        let color: NSColor = isHovered || isHighlighted ? .alternateSelectedControlTextColor : .labelColor
+        let titleAttributes: [NSAttributedString.Key: Any] = [.font: font ?? NSFont.systemFont(ofSize: 13), .foregroundColor: color]
+        let titleSize = (item.title as NSString).size(withAttributes: titleAttributes)
+        (item.title as NSString).draw(at: NSPoint(x: 8, y: (bounds.height - titleSize.height) / 2), withAttributes: titleAttributes)
+        if let key = item.shortcut {
+            let keyAttributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 12),
+                .foregroundColor: isHovered || isHighlighted ? color : NSColor.secondaryLabelColor,
+            ]
+            let keySize = (key as NSString).size(withAttributes: keyAttributes)
+            (key as NSString).draw(at: NSPoint(x: bounds.width - 8 - keySize.width, y: (bounds.height - keySize.height) / 2),
+                                   withAttributes: keyAttributes)
+        }
+    }
+}
+
+/// The small triangle that points from a callout to its word or lines.
+final class PartnerCalloutArrowView: NSView {
+    static let size = NSSize(width: 14, height: 7)
+    var edge: PartnerCallout.Edge = .below
+
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath()
+        let b = bounds
+        switch edge {
+        case .below: // callout under the anchor: points up
+            path.move(to: NSPoint(x: b.minX, y: b.maxY)); path.line(to: NSPoint(x: b.midX, y: b.minY)); path.line(to: NSPoint(x: b.maxX, y: b.maxY))
+        case .above: // callout over the anchor: points down
+            path.move(to: NSPoint(x: b.minX, y: b.minY)); path.line(to: NSPoint(x: b.midX, y: b.maxY)); path.line(to: NSPoint(x: b.maxX, y: b.minY))
+        case .trailing: // callout to the right: points left
+            path.move(to: NSPoint(x: b.maxX, y: b.minY)); path.line(to: NSPoint(x: b.minX, y: b.midY)); path.line(to: NSPoint(x: b.maxX, y: b.maxY))
+        }
+        NSColor.windowBackgroundColor.withAlphaComponent(0.97).setFill()
+        path.fill()
+        WritingPartnerOverlay.tint.withAlphaComponent(0.4).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+    }
+}
+
+#Preview("Choices for a mark") {
+    let mark = PartnerUncertainMark(
+        id: 1,
+        edit: PartnerEdit(range: NSRange(location: 7, length: 4), original: "form", replacement: "from",
+                          rules: [.spelling], spellingWords: ["form"], actionName: WritingPartnerDefaults.suggestionActionName),
+        candidates: ["from", "for"])
+    let view = PartnerChoicesView(frame: .zero)
+    view.configure(with: .forMark(mark), onChoose: { _ in })
+    return view
+}
+
+#Preview("Choices for an unknown word") {
+    let mark = PartnerUncertainMark(
+        id: 2,
+        edit: PartnerEdit(range: NSRange(location: 0, length: 5), original: "qwzxv", replacement: "qwzxv",
+                          rules: [.spelling], spellingWords: ["qwzxv"], actionName: WritingPartnerDefaults.suggestionActionName),
+        candidates: [])
+    let view = PartnerChoicesView(frame: .zero)
+    view.configure(with: .forMark(mark), onChoose: { _ in })
+    return view
 }
 #endif
