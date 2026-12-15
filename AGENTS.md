@@ -13,7 +13,8 @@
 ## Build Output and Disk Space
 - **One Build Folder per Session**: Pass one `-derivedDataPath` (for example `<scratchpad>/dd`) and reuse it for every build in the session, whatever the configuration or platform. Don't start a new folder per attempt (`dd2`, `dd-rel`, `dd-ios`, `dd-thumb`…): each Swash build is 1.5–4 GB, and parallel sessions have filled the disk this way.
 - **Clean Up When You Finish**: Before ending a task, delete your build folder and any large scratch output you no longer need (frames, archives, screenshot sets). Unregister its apps first, or Finder's Quick Look keeps pointing at the deleted extensions (GOTCHAS #202):
-  `find <build-folder> -name '*.app' -type d -prune -exec /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u {} \;`
+  `find <build-folder> -name '*.app' -type d -exec /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u {} \; 2>/dev/null`
+  Don't add `-prune`: it skips Sparkle's `Updater.app` inside `Swash.app`, which stays registered. `-10814` errors are apps that were never registered. Unregistering `Swash.app` also removes its extensions.
   Keep a build only while the user is running it, and say where it is.
 - **Simulators**: Reuse existing simulator devices rather than creating new ones, and shut down the ones you booted when you finish (`xcrun simctl shutdown <udid>`).
 
