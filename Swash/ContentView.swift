@@ -194,7 +194,7 @@ struct ContentView: View {
     private func updateDraftName() {
         guard effectiveBaseURL == nil, let window = window,
               let doc = NSDocumentController.shared.document(for: window) else { return }
-        doc.swashSuggestedDraftName = MarkdownTitleSuggestion.suggest(from: document.text)
+        doc.swashSuggestedDraftName = MarkdownTitleSuggestion.draftName(for: document.text)
     }
 
     /// Folder whose images can't be read, refreshed off the keystroke path (see `refreshFolderBanner`).

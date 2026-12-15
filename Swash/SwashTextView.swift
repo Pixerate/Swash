@@ -3210,6 +3210,8 @@ struct SwashTextView: NSViewRepresentable {
                 didAutoSelect = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self, weak textView] in
                     guard let self = self, let textView = textView else { return }
+                    // Existing documents open for reading, which shows no bubble menu
+                    (textView as? SwashNSTextView)?.enterWriting(.command, placingCaret: false)
                     textView.window?.makeKeyAndOrderFront(nil)
                     textView.window?.makeFirstResponder(textView)
                     let str = textView.string
