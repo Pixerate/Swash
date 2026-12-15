@@ -2835,6 +2835,7 @@ expect("Bonjour , comment ça va . ", "Bonjour, comment ça va. ")
 
 runFormattingTests()
 runUnmatchedMarksTests()
+runRecheckTests()
 
 do {
     let suiteName = "writing-partner-mode-pro-gating-\(UUID().uuidString)"
