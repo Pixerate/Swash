@@ -6,6 +6,10 @@ func pump(_ s: Double = 0.2) { RunLoop.main.run(until: Date().addingTimeInterval
 func findTextView(in v: NSView) -> NSTextView? { if let tv = v as? NSTextView { return tv }; for s in v.subviews { if let f = findTextView(in: s) { return f } }; return nil }
 @main struct PerfRunner { static func main() {
     _ = NSApplication.shared
+    // Measure typing, not the writing partner's first-run introduction: in an editor that has
+    // never shown it, the first keystroke also opens it as a sheet (~300 ms, once). Set for this
+    // run only, in the argument domain, so nothing is stored.
+    UserDefaults.standard.setVolatileDomain([WritingPartnerDefaults.introShown: true], forName: UserDefaults.argumentDomain)
     // End-to-end keystroke latency (edit → restyle → layout) on a large mixed document
     do {
         let section = "## Section\n\nSome **bold** and *italic* text with a [link](https://x.com) and `code`.\n\n- item one\n- item two\n\n| A | B |\n|---|---|\n| 1 | ![i](x.png) |\n\n```swift\nlet x = 1\n```\n\n"
