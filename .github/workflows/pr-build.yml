@@ -27,8 +27,9 @@ jobs:
     name: Build macOS App
     if: github.event.action != 'closed'
     runs-on: xcode-27
-    # A normal run takes about 40 minutes; see build-ios.
-    timeout-minutes: 75
+    # A normal run took about 40 minutes before the editor audit, which adds 10–16 (most of it
+    # compiling its five runners); see build-ios.
+    timeout-minutes: 90
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -140,6 +141,25 @@ jobs:
 
       - name: Writing partner strip-and-restore eval
         run: scripts/run_writing_partner_eval.sh
+
+      # The editor hosted in-process (docs/WYSIWYG_AUDIT.md): rendering, typing and editing
+      # commands, the bubble menu, the folder window, and keystroke latency budgets. Each runner
+      # exits non-zero on a failed check, and run_audit.sh stops at the first that does.
+      - name: Editor audit (render, interact, bubble, folder, perf)
+        timeout-minutes: 30
+        run: Tests/EditorAudit/run_audit.sh all
+
+      - name: Upload editor audit reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: editor-audit
+          path: |
+            build/editor-audit/render-out
+            build/editor-audit/interaction.md
+            build/editor-audit/bubble-out
+            build/editor-audit/folder-out
+          if-no-files-found: ignore
 
       - name: MacAppKitExtras package tests
         run: swift test --package-path Packages/MacAppKitExtras
