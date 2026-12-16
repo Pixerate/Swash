@@ -118,6 +118,16 @@ struct InteractionRunner {
     static func main() {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
+        // The checks expect only the editor and the writing partner to change what's typed, so
+        // macOS's own autocorrect and capitals stay off whatever this Mac's settings are: a CI
+        // runner's account has them on, and turned "so i dont" into "so I don't" with the partner
+        // off. Set for this run only, in the argument domain, so nothing is stored. The checks
+        // that want the system's autocorrect turn it on for their text view.
+        UserDefaults.standard.setVolatileDomain([
+            "NSAutomaticSpellingCorrectionEnabled": false,
+            "WebAutomaticSpellingCorrectionEnabled": false,
+            "NSAutomaticCapitalizationEnabled": false,
+        ], forName: UserDefaults.argumentDomain)
 
         // 1. Enter at end of bullet item
         do { let b = TextBox("- first item"); let tv = makeEditor(b); caretAfter("first item", in: tv)
