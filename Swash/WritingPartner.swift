@@ -1923,15 +1923,6 @@ nonisolated extension PunctuateVoice {
             guard wordEnd > afterSpace + 1 else { return edit }
             let nextRange = NSRange(location: afterSpace + 1, length: wordEnd - (afterSpace + 1))
             let nextLower = ns.substring(with: nextRange).lowercased()
-            // Before a past participle the next word decides (`its found objects` stays, `its found
-            // in the attic` doesn't): `itsBeforeParticiple` waits for it, so the engine's edit at the
-            // participle itself is held back. `its been` is always `it's been`.
-            if nextLower != "been", wordEnd == ns.length || ns.character(at: wordEnd) != 0x27,
-               irregularParticiplesForIts.contains(nextLower)
-                || (nextLower.count >= 5 && !nonParticipleEdEnWords.contains(nextLower)
-                    && (nextLower.hasSuffix("ed") && !nextLower.hasSuffix("eed"))) {
-                return withoutContraction(edit, raw: raw)
-            }
             guard nextLower.hasSuffix("s"),
                   !nextLower.hasSuffix("ss"),
                   !nextLower.hasSuffix("ous"),
@@ -2009,101 +2000,6 @@ nonisolated extension PunctuateVoice {
         return out
     }
 
-    /// Past participles that never follow a possessive `its` on their own: `its been`, `its found`.
-    private static let irregularParticiplesForIts: Set<String> = [
-        "been", "done", "gone", "found", "seen", "known", "shown", "given", "taken", "written",
-        "broken", "chosen", "made", "built", "sent", "kept", "held", "paid", "sold", "bought",
-        "brought", "caught", "taught", "meant", "become", "begun", "driven", "eaten", "fallen",
-        "forgotten", "frozen", "hidden", "spoken", "stolen", "thrown", "worn", "grown", "drawn",
-        "flown", "blown", "torn", "proven", "shaken", "beaten", "gotten", "got",
-    ]
-
-    /// `-ed` and `-en` words that are nouns, adjectives or base-form verbs, never the participle
-    /// after `it's`: `its speed.`, `its garden.`, `its own.`
-    private static let nonParticipleEdEnWords: Set<String> = [
-        "need", "seed", "speed", "feed", "breed", "greed", "creed", "weed", "bleed", "red", "bed",
-        "shed", "hundred", "sacred", "naked", "wicked", "kindred", "hatred", "rugged", "ragged",
-        "crooked", "beloved", "aged", "wretched", "own", "even", "seven", "often", "open", "oven",
-        "garden", "kitchen", "children", "golden", "wooden", "token", "screen", "green", "queen",
-        "between", "citizen", "linen", "heaven", "omen", "women", "men", "ten", "then", "when",
-        "listen", "happen", "chicken", "warden", "burden", "pollen", "siren", "kitten", "mitten",
-        "eleven", "fifteen", "sixteen", "teen", "keen",
-    ]
-
-    /// Closed-class words that follow a participle in a clause but never a modifier: `its done by
-    /// hand`, `its found in the attic`, `its gone now`. Not `and` (`its painted and tiled walls`).
-    private static let participleFollowersForIts: Set<String> = [
-        "by", "in", "on", "at", "to", "for", "with", "from", "into", "onto", "through", "under",
-        "over", "now", "already", "here", "there", "again", "yet", "too", "well", "before", "after",
-        "since", "until", "so", "as", "because", "if", "when", "while", "anyway", "online", "away",
-        "out", "up", "down", "off", "back", "early", "late", "later", "today", "yesterday",
-    ]
-
-    /// Whether `word` reads as a past participle after `it's`: one of the irregular ones, or a
-    /// regular `-ed`/`-en` form the tagger reads as a verb in `line` at `offset`.
-    private static func isParticipleForIts(_ word: LineWordToken, line: String, offset: Int,
-                                           tagger: TextMechanicsTagger) -> Bool {
-        let lower = word.lower
-        if irregularParticiplesForIts.contains(lower) { return true }
-        guard !nonParticipleEdEnWords.contains(lower), lower.count >= 5,
-              lower.hasSuffix("ed") ? !lower.hasSuffix("eed") : lower.hasSuffix("en") && !lower.hasSuffix("een"),
-              word.text == lower else { return false }
-        // NLTagger returns nothing on the iOS Simulator (GOTCHAS #121): then only the irregular ones
-        let tags = tagger(line)
-        return tagAtOffset(offset, in: tags) == .verb
-    }
-
-    /// `its` before a past participle is `it's` (`it has`/`it is`): `its been a while`, `How its
-    /// found.`, `its done by hand`. Not before a noun the participle modifies (`its found objects`,
-    /// `its painted walls`), and not after a preposition (`with its hidden.`).
-    private static func itsBeforeParticiple(
-        ns: NSString,
-        boundary: Int,
-        wordB: LineWordToken,
-        atClauseStop: Bool,
-        document: MarkdownDocument,
-        priorEdits: [PunctuationEdit],
-        tagger: TextMechanicsTagger
-    ) -> PunctuationEdit? {
-        // `its been`: possessive `its` never comes before `been`, so act at any boundary
-        if wordB.lower == "been",
-           let wordA = previousWordBefore(wordB.range.location, in: ns),
-           let fixed = itsReplacement(for: wordA.text),
-           isValidContractionPair(wordA.range, wordB.range, in: ns, document: document, priorEdits: priorEdits) {
-            return PunctuationEdit(range: wordA.range, replacement: fixed, rules: [.contraction])
-        }
-
-        // `its <participle><stop>`
-        if atClauseStop,
-           let wordA = previousWordBefore(wordB.range.location, in: ns),
-           let fixed = itsReplacement(for: wordA.text),
-           isValidContractionPair(wordA.range, wordB.range, in: ns, document: document, priorEdits: priorEdits),
-           isClauseStartForIts(before: wordA.range.location, ns: ns) {
-            let lineStart = lineStartLocation(before: wordA.range.location, in: ns)
-            let candidate = candidateLine(ns: ns, lineStart: lineStart, lineEnd: NSMaxRange(wordB.range),
-                                          replacing: wordA.range, with: fixed)
-            if isParticipleForIts(wordB, line: candidate.line,
-                                  offset: wordB.range.location - lineStart + candidate.delta, tagger: tagger) {
-                return PunctuationEdit(range: wordA.range, replacement: fixed, rules: [.contraction])
-            }
-        }
-
-        // `its <participle> <by|in|now|…>`
-        guard participleFollowersForIts.contains(wordB.lower),
-              let word1 = previousWordBefore(wordB.range.location, in: ns),
-              let word0 = previousWordBefore(word1.range.location, in: ns),
-              let fixed = itsReplacement(for: word0.text),
-              isValidContractionPair(word0.range, wordB.range, in: ns, document: document, priorEdits: priorEdits),
-              isProseWord(word1.range, in: ns, document: document),
-              isClauseStartForIts(before: word0.range.location, ns: ns) else { return nil }
-        let lineStart = lineStartLocation(before: word0.range.location, in: ns)
-        let candidate = candidateLine(ns: ns, lineStart: lineStart, lineEnd: NSMaxRange(wordB.range),
-                                      replacing: word0.range, with: fixed)
-        guard isParticipleForIts(word1, line: candidate.line,
-                                 offset: word1.range.location - lineStart + candidate.delta, tagger: tagger) else { return nil }
-        return PunctuationEdit(range: word0.range, replacement: fixed, rules: [.contraction])
-    }
-
     /// Restores `its` → `it's` before predicate adjectives not followed by a noun, either at a
     /// clause-ending stop (`its <adj>.` / `,` / `\n`) or one word further (`its <adj> <non-noun>`).
     private static func itsBefore(
@@ -2116,19 +2012,7 @@ nonisolated extension PunctuateVoice {
     ) -> PunctuationEdit? {
         let typed = ns.character(at: boundary)
         let atClauseStop = isClauseStop(typed, boundary: boundary, ns: ns, enterEndedLine: enterEndedLine)
-        // A closing quote or bracket between the word and the stop still ends the clause:
-        // `"How its found".`, `(its done)` followed by Enter
-        var token = wordEnding(at: boundary, in: ns)
-        if atClauseStop, token.map({ $0.text.hasSuffix("'") || $0.text.hasSuffix("’") }) ?? true {
-            token = wordBeforeClosingMarks(at: boundary, in: ns) ?? token
-        }
-        guard let wordB = token else { return nil }
-
-        // 0. `its` before a past participle: `its been`, `how its found.`, `its done by hand`
-        if let edit = itsBeforeParticiple(ns: ns, boundary: boundary, wordB: wordB, atClauseStop: atClauseStop,
-                                          document: document, priorEdits: priorEdits, tagger: tagger) {
-            return edit
-        }
+        guard let wordB = wordEnding(at: boundary, in: ns) else { return nil }
 
         // 1. Clause-stop predicate adjective: `its <adj><stop>`
         if atClauseStop,
@@ -2551,30 +2435,6 @@ nonisolated extension PunctuateVoice {
         let firstNode = GrammarVoice.node(at: first.location, in: document)
         let lastNode = GrammarVoice.node(at: last.location, in: document)
         return firstNode.kind == .text && lastNode.kind == .text && firstNode.range == lastNode.range
-    }
-
-    /// Closing quotes and brackets that can sit between a clause's last word and its stop.
-    private static func isClosingMark(_ c: unichar) -> Bool {
-        c == 0x22 || c == 0x201D || c == 0x29 || c == 0x5D || c == 0x00BB
-    }
-
-    /// The word before one or two closing quotes or brackets that end at `boundary` (`found"` in
-    /// `How its found".`), with a trailing straight or curly single quote (`found'`) left off.
-    private static func wordBeforeClosingMarks(at boundary: Int, in ns: NSString) -> LineWordToken? {
-        var end = boundary
-        var peeled = 0
-        while end > 0, peeled < 2, isClosingMark(ns.character(at: end - 1)) {
-            end -= 1
-            peeled += 1
-        }
-        guard var word = wordEnding(at: end, in: ns) else { return nil }
-        // `'` and `’` are word characters: a closing single quote ends up inside the word
-        while word.range.length > 1, let last = word.text.utf16.last, last == 0x27 || last == 0x2019 {
-            let range = NSRange(location: word.range.location, length: word.range.length - 1)
-            word = LineWordToken(range: range, text: ns.substring(with: range))
-            peeled += 1
-        }
-        return peeled > 0 ? word : nil
     }
 
     private static func isClauseStop(_ c: unichar, boundary: Int, ns: NSString, enterEndedLine: Bool?) -> Bool {
