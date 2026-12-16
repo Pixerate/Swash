@@ -249,6 +249,9 @@ func runFormattingTests() {
     expectTidy("Next steps\n", "Next steps\n", rule: .formatTitleLines)
     expectTidy("Use `code` here\n\n" + body, "Use `code` here\n\n" + body, rule: .formatTitleLines)
     expectTidy("Next steps\n\n" + body, "Next steps\n\n" + body, caret: 3, rule: .formatTitleLines)
+    // The list the caret is still starting isn't yet the text the line introduces
+    expectTidy("Don't\n\n- ", "Don't\n\n- ", caret: 9, rule: .formatTitleLines)
+    expectTidy("Shopping\n\n- milk\n- eggs", "Shopping\n\n- milk\n- eggs", caret: 22, rule: .formatTitleLines)
     // Short sentences between punctuated prose paragraphs are not promoted to headings (#263)
     expectTidy("Intro text that opens the document and runs on.\n\nVery true\n\n" + body,
                "Intro text that opens the document and runs on.\n\nVery true\n\n" + body, rule: .formatTitleLines)
