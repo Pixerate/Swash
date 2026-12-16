@@ -1,5 +1,17 @@
 # swash
 
+## 1.79.0
+
+### Minor Changes
+
+- 5329459: The app icon is now a layered Icon Composer icon (`Swash/AppIcon.icon`), built from `brand/swash-avatar-layered.psd`. On macOS 26 and later and iOS 26 and later it gets the system's edge highlight and shadow, follows the Default, Dark, Clear and Tinted icon styles, and shows the S about a third larger, so it no longer looks smaller than other apps in the Dock. Older macOS versions get flat images Xcode renders from the same icon.
+
+### Patch Changes
+
+- 2e015c7: Writing partner: an edit in the middle of a sentence is now checked again on a pause, words the caret leaves and the whole paragraph on idle are checked for typos (with Suggestions on, the system's underlines are hidden, so these were missed), undoing a spelling fix no longer hides that word from checking, `its` before a past participle (`How its found`, `its been`) becomes `it's`, and stray characters after a full stop (`itself./`) are offered for removal.
+- a2662dc: The command-line test scripts now work from a checkout whose path contains a space. The PixerateMarkdown, PixerateCore, PixerateAccount, FlairEffects and AppKit extras libraries are found through relative `build/` paths, because the swiftc flags that name them are expanded unquoted.
+- 47f9107: Add Nitpick to the marketing site (`swash.pixerate.com`): Option+Shift+N opens the feedback overlay for anyone running a local `uchiage-runners` daemon that accepts the page. The overlay ships in the site's bundle (`@pixerate/nitpick`) and loads only then.
+
 ## 1.78.0
 
 ### Minor Changes
