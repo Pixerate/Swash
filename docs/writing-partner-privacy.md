@@ -32,6 +32,7 @@ Swash sends a writing-partner request to Pixerate only when **all** of these are
 - a little context around it, such as the previous heading and paragraph;
 - the document's Markdown flavour (GitHub, CommonMark or Slack);
 - which of the partner's rules are on, with how often you kept or undid them;
+- after an edit in the middle of a sentence, where that sentence starts and ends in the paragraph (two numbers, no extra text);
 - your App Store customer session header (`X-Pixerate-App-Store-Customer`, when installed from the App Store), and—only if you've optionally signed in to a Pixerate account—your account's bearer key and active `teamId`.
 
 **What's never sent:**

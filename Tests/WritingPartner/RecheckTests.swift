@@ -128,5 +128,10 @@ func runRecheckTests() {
     check(OnDeviceWritingBandleader.instructions.contains("short quoted phrase"), "Quoted short phrases still get word-level fixes")
     let focusRequest = JazzTextLeadRequest(paragraph: paragraph, focus: JazzTextRange(start: 24, end: 44))
     let encoded = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(focusRequest))) as? [String: Any]
-    check(encoded?["focus"] == nil, "The focus hint isn't sent to Pixerate until the schema has it")
+    let sentFocus = encoded?["focus"] as? [String: Any]
+    check(sentFocus?["start"] as? Int == 24 && sentFocus?["end"] as? Int == 44, "The focus hint is sent to Pixerate: \(String(describing: sentFocus))")
+    let decoded = try? JSONDecoder().decode(JazzTextLeadRequest.self, from: JSONEncoder().encode(focusRequest))
+    check(decoded?.focus == JazzTextRange(start: 24, end: 44), "The focus hint survives a round trip")
+    let unfocusedJSON = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(JazzTextLeadRequest(paragraph: paragraph)))) as? [String: Any]
+    check(unfocusedJSON?["focus"] == nil, "A pause at the end of a sentence sends no focus")
 }
