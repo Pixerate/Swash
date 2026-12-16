@@ -11,3 +11,5 @@ It also animates the writing partner's fixes whatever the Mac's Reduce Motion se
 The bubble menu runner now takes each case's window down before the next, so a hidden window's menu can't take the next case's button presses.
 
 On CI the perf checks allow 1.5× their time budgets (`AUDIT_PERF_SCALE`), as the shared runner is slower than a developer Mac.
+
+The interaction runner's context-spelling check waits for earlier editors' writing partners to settle before it starts.

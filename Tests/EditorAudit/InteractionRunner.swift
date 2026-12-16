@@ -23,6 +23,12 @@ func findTextView(in v: NSView) -> NSTextView? {
 }
 
 var windows: [NSWindow] = []
+/// Waits until every earlier editor's partner has nothing pending. An editor left over from an
+/// earlier check can still finish a fix or a pause after it, and record what was kept or undone in
+/// the shared stats, which turn a rule off for the next check (two undos do).
+@MainActor func settleEarlierPartners(limit: Double = 5) {
+    for win in windows { if let view = win.contentView, let tv = findTextView(in: view) { waitForPartner(tv, limit: limit) } }
+}
 func makeEditor(_ box: TextBox, styled: Bool = true, flavor: MarkdownFlavor = .github, writing: WritingOptions = WritingOptions(), baseURL: URL? = nil) -> NSTextView {
     let binding = Binding<String>(get: { box.text }, set: { box.text = $0 })
     let editor = SwashTextView(text: binding, selectedRange: .constant(nil), selectionRect: .constant(nil),
@@ -1298,6 +1304,7 @@ struct InteractionRunner {
              // play through the partner's cursor without moving the caret; low-confidence ones are only
              // offered; a misspelling that recurs in the document is left alone
              do {
+                 settleEarlierPartners()
                  defaults.removeObject(forKey: WritingPartnerDefaults.stats)
                  defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
                  defaults.set(true, forKey: WritingPartnerDefaults.spelling)
@@ -1336,6 +1343,11 @@ struct InteractionRunner {
                  log("writing-partner-context-spelling", initial,
                      "text=\(box.text) offered=\(offered) caretMoved=\(caretAfterFix)",
                      expect: "text=Send it from home so we dont loose the colur, and the colur. offered=dont->don't,loose->lose caretMoved=0")
+                 if !offered.contains("dont->") {
+                     // Failed once on CI only (PR #487): say why the review left `dont` alone
+                     let stats = WritingPartnerStats.load(defaults)
+                     failures.append("writing-partner-context-spelling (why no dont): contraction enabled=\(WritingPartnerDefaults.isRuleEnabled(.contraction, defaults)) weight=\(stats.weight(.contraction)) marks=\(coord.writingPartner.marks.count)")
+                 }
                  tv.undoManager?.undo(); pump(0.3)
                  waitForPartner(tv)
                  log("writing-partner-context-spelling-undo", "⌘Z", box.text, expect: initial)
