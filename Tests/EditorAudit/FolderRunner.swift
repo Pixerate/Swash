@@ -493,8 +493,11 @@ enum FolderRunner {
         if let toolbar = folderWindow.toolbar {
             let allowed = Set((toolbar.delegate?.toolbarAllowedItemIdentifiers?(toolbar) ?? []).map(\.rawValue))
             check("folder toolbar allows statistics and find", allowed.contains("statistics") && allowed.contains("find"))
-            toolbar.insertItem(withItemIdentifier: NSToolbarItem.Identifier("statistics"), at: 0)
-            toolbar.insertItem(withItemIdentifier: NSToolbarItem.Identifier("find"), at: 0)
+            // Customize as a person would: add what isn't shown yet. Find is shown by default, and
+            // AppKit throws on a second item with the same identifier.
+            for id in ["statistics", "find"] where !toolbar.items.contains(where: { $0.itemIdentifier.rawValue == id }) {
+                toolbar.insertItem(withItemIdentifier: NSToolbarItem.Identifier(id), at: 0)
+            }
             pump(0.2)
             // Switch selection in the sidebar to verify documentID change doesn't break customized toolbar
             if let table = folderWindow.contentView.flatMap(findTable(in:)), table.numberOfRows > 1 {
