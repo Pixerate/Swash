@@ -600,9 +600,8 @@ nonisolated struct JazzTextLeadRequest: Codable, Sendable, Equatable {
     /// absent, the server always answers with a full palette.
     var acceptsUnchanged: Bool?
     /// The sentence just edited in the middle (UTF-16 offsets into `paragraph`), to read with the
-    /// most care: the as-you-type checks only look behind each word as it's typed. Read by the
-    /// on-device tier only: it isn't encoded (left out of `CodingKeys`), since the published
-    /// text-lead schema (Pixerate/schemas) doesn't have it yet.
+    /// most care: the as-you-type checks only look behind each word as it's typed. Sent to
+    /// Pixerate as `focus` (Pixerate/schemas#120); a server on an older schema drops it.
     var focus: JazzTextRange?
 
     init(
@@ -642,6 +641,7 @@ nonisolated struct JazzTextLeadRequest: Codable, Sendable, Equatable {
         case feedback
         case engagementMode
         case acceptsUnchanged
+        case focus
     }
 
     init(from decoder: Decoder) throws {
@@ -656,6 +656,7 @@ nonisolated struct JazzTextLeadRequest: Codable, Sendable, Equatable {
         self.feedback = try container.decodeIfPresent([JazzTextFeedbackItem].self, forKey: .feedback)
         self.engagementMode = try container.decodeIfPresent(JazzTextEngagementMode.self, forKey: .engagementMode)
         self.acceptsUnchanged = try container.decodeIfPresent(Bool.self, forKey: .acceptsUnchanged)
+        self.focus = try container.decodeIfPresent(JazzTextRange.self, forKey: .focus)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -670,6 +671,7 @@ nonisolated struct JazzTextLeadRequest: Codable, Sendable, Equatable {
         try container.encodeIfPresent(feedback, forKey: .feedback)
         try container.encodeIfPresent(engagementMode, forKey: .engagementMode)
         try container.encodeIfPresent(acceptsUnchanged, forKey: .acceptsUnchanged)
+        try container.encodeIfPresent(focus, forKey: .focus)
     }
 }
 
