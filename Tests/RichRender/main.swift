@@ -171,12 +171,16 @@ func run() async {
     // A cancelled wait drops its queued render
     let blocker = RichContentRenderer.Request(kind: .mermaid, source: "graph TD\n  P --> Q\n  Q --> R\n  R --> S", dark: false)
     let abandoned = RichContentRenderer.Request(kind: .displayMath, source: "\\frac{abandoned}{1}", dark: false)
-    let blockerTask = Task { await renderer.render(blocker) }
+    // Queue the blocker synchronously, so it is ahead of the formula: two tasks started together
+    // can reach the renderer in either order, and a formula that got there first rendered at once.
+    final class Done { var value = false }
+    let blockerDone = Done()
+    renderer.render(blocker) { _ in blockerDone.value = true }
     let abandonedTask = Task { await renderer.render(abandoned) }
-    for _ in 0..<5 { await Task.yield() }   // both are queued; the blocker is rendering
+    for _ in 0..<5 { await Task.yield() }   // the formula is queued behind the rendering blocker
     abandonedTask.cancel()
-    _ = await blockerTask.value
     _ = await abandonedTask.value
+    for _ in 0..<500 where !blockerDone.value { try? await Task.sleep(for: .milliseconds(20)) }
     try? await Task.sleep(for: .milliseconds(300))
     check("cancelled requests are not rendered", renderer.cached(abandoned) == nil)
 
