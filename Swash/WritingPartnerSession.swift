@@ -752,7 +752,10 @@ final class WritingPartnerSession {
 
         if isOn {
             let replacementLength = (replacement as NSString).length
-            formattingDirty = Self.move(ranges: formattingDirty, through: raw, replacement: replacement)
+            // What's typed is dirty in its own right, so a range it follows doesn't grow over it: typed
+            // on from one block into the next (`dont \n\n- `), the block left behind would wait with the
+            // caret's. Each keystroke usually gets its tidy first, but not while a fix plays word by word.
+            formattingDirty = Self.move(ranges: formattingDirty, through: raw, replacement: replacement, growsAtEnd: false)
             formattingDirty.append(NSRange(location: raw.location, length: replacementLength))
             shortSentenceDirty = Self.move(ranges: shortSentenceDirty, through: raw, replacement: replacement)
             shortSentenceDirty.append(NSRange(location: raw.location, length: replacementLength))
@@ -1761,7 +1764,7 @@ final class WritingPartnerSession {
 
     /// `ranges` after `range` was replaced by `replacement`: later ones move, overlapping ones grow
     /// to cover what replaced them.
-    static func move(ranges: [NSRange], through range: NSRange, replacement: String) -> [NSRange] {
+    static func move(ranges: [NSRange], through range: NSRange, replacement: String, growsAtEnd: Bool = true) -> [NSRange] {
         let length = (replacement as NSString).length
         let delta = length - range.length
         return ranges.map { r in
@@ -1769,6 +1772,8 @@ final class WritingPartnerSession {
                 return NSRange(location: r.location + delta, length: r.length)
             }
             if NSMaxRange(r) < range.location { return r }
+            // An insertion just after the range (with `growsAtEnd` off) leaves it as it was
+            if !growsAtEnd, range.length == 0, r.length > 0, NSMaxRange(r) == range.location { return r }
             let start = min(r.location, range.location)
             let end = max(NSMaxRange(r) >= NSMaxRange(range) ? NSMaxRange(r) + delta : 0, range.location + length)
             return NSRange(location: start, length: max(0, end - start))

@@ -81,7 +81,7 @@ nonisolated enum FormattingVoice {
             if isActive(.formatEmphasis), let emphasisMarker { found += emphasisEdits(block, ns: ns, marker: emphasisMarker) }
             if isActive(.formatTables) { found += tableEdits(block, ns: ns) }
             if isActive(.formatLinks) { found += linkEdits(block, ns: ns, flavor: flavor) }
-            if isActive(.formatTitleLines), let edit = titleLineEdit(blocks, index: index, ns: ns) { found.append(edit) }
+            if isActive(.formatTitleLines), let edit = titleLineEdit(blocks, index: index, caretBlock: caretBlock, ns: ns) { found.append(edit) }
         }
         if isActive(.formatLists) {
             for index in 0..<(blocks.count - 1) {
@@ -269,9 +269,12 @@ nonisolated enum FormattingVoice {
     /// heading before it (a sibling section, or `##` under a `#` title), else `#` at the top of the
     /// document and `##` below.
     /// Greetings and sign-offs ("Hi Sam", "Thanks") are left alone.
-    private static func titleLineEdit(_ blocks: [MarkdownNode], index: Int, ns: NSString) -> PunctuationEdit? {
+    private static func titleLineEdit(_ blocks: [MarkdownNode], index: Int, caretBlock: Int?, ns: NSString) -> PunctuationEdit? {
         let block = blocks[index]
-        guard case .paragraph = block.kind, index + 1 < blocks.count,
+        // The block the caret is in is still being written (`Title\n\n- ` and the caret): it isn't yet
+        // the text the line introduces. Typed a keystroke at a time, the line is tidied before that
+        // block exists; tidied later, once a fix has played word by word, it would be a heading.
+        guard case .paragraph = block.kind, index + 1 < blocks.count, index + 1 != caretBlock,
               block.children.allSatisfy(isPlainText) else { return nil }
         let line = lineSpan(of: block.range, in: ns)
         let source = ns.substring(with: line)

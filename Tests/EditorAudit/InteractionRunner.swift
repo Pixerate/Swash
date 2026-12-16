@@ -1102,18 +1102,25 @@ struct InteractionRunner {
                  waitForPartner(tvRich)
                  log("writing-partner-paste-html-list", "- | + HTML <ul>", bRich.text, expect: "- one\n- two")
 
-                 let bShift = TextBox(""); let tvShift = makeEditor(bShift, styled: true)
-                 let coordShift = tvShift.delegate as! SwashTextView.Coordinator
-                 typeEach("dont \n\n- ", into: tvShift)
-                 pb.clearContents()
-                 pb.setString("**bold** item", forType: NSPasteboard.PasteboardType("com.pixerate.swash.markdown"))
-                 pb.setString("bold item", forType: .string)
-                 tvShift.paste(nil)
-                 waitForPartner(tvShift)
-                 let shiftedLayers = coordShift.writingPartner.layerEdits(in: tvShift, coordinator: coordShift)
-                 log("writing-partner-paste-swash-markdown-shifts-layers", "dont \\n\\n- | + **bold** item",
-                     "text=\(bShift.text) layer0=\(shiftedLayers.first?.original ?? "")->\(shiftedLayers.first?.replacement ?? "")",
-                     expect: "text=Don't \n\n- **bold** item layer0=dont->Don't")
+                 // The paragraph the person left is tidied (its trailing space goes) whether the fix
+                 // played word by word, with no tidy between keystrokes, or landed at once (Reduce Motion)
+                 let animateOverride = WritingPartnerOverlay.reduceMotionOverride
+                 for reduceMotion in [false, true] {
+                     WritingPartnerOverlay.reduceMotionOverride = reduceMotion
+                     let bShift = TextBox(""); let tvShift = makeEditor(bShift, styled: true)
+                     let coordShift = tvShift.delegate as! SwashTextView.Coordinator
+                     typeEach("dont \n\n- ", into: tvShift)
+                     pb.clearContents()
+                     pb.setString("**bold** item", forType: NSPasteboard.PasteboardType("com.pixerate.swash.markdown"))
+                     pb.setString("bold item", forType: .string)
+                     tvShift.paste(nil)
+                     waitForPartner(tvShift)
+                     let shiftedLayers = coordShift.writingPartner.layerEdits(in: tvShift, coordinator: coordShift)
+                     log("writing-partner-paste-swash-markdown-shifts-layers\(reduceMotion ? "-reduce-motion" : "")", "dont \\n\\n- | + **bold** item",
+                         "text=\(bShift.text) layer0=\(shiftedLayers.first?.original ?? "")->\(shiftedLayers.first?.replacement ?? "")",
+                         expect: "text=Don't\n\n- **bold** item layer0=dont->Don't")
+                 }
+                 WritingPartnerOverlay.reduceMotionOverride = animateOverride
 
                  // 4. Off and paused leave paste untouched
                  defaults.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
