@@ -40,7 +40,10 @@ final class WritingPartnerOverlay: NSView {
         }
     }
 
-    static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    static var reduceMotion: Bool { reduceMotionOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    /// For the editor audit, whose timing checks would otherwise follow the Mac's Reduce Motion
+    /// setting (`Tests/EditorAudit/InteractionRunner.swift`). The app never sets it.
+    static var reduceMotionOverride: Bool?
 
     override var isFlipped: Bool { true }
 

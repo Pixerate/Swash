@@ -128,6 +128,9 @@ struct InteractionRunner {
             "WebAutomaticSpellingCorrectionEnabled": false,
             "NSAutomaticCapitalizationEnabled": false,
         ], forName: UserDefaults.argumentDomain)
+        // Likewise the partner animates its fixes whatever the Mac's Reduce Motion setting, since the
+        // cursor and paste checks time the animation; AUDIT_REDUCE_MOTION=1 runs them without it.
+        WritingPartnerOverlay.reduceMotionOverride = ProcessInfo.processInfo.environment["AUDIT_REDUCE_MOTION"] == "1"
 
         // 1. Enter at end of bullet item
         do { let b = TextBox("- first item"); let tv = makeEditor(b); caretAfter("first item", in: tv)
