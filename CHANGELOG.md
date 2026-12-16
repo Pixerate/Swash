@@ -1,5 +1,12 @@
 # swash
 
+## 1.79.3
+
+### Patch Changes
+
+- 9614776: Takes PixerateMarkdown 0.143.1. An empty task item saved without a space after its box (`- [ ]`) no longer has the line break inside its marker, and the writing partner waits for the word after a participle before turning "its" into "it's".
+- 5f2c113: Writing partner: `its` → `it's` before a past participle (`How its found.`, `its been`, `its done by hand`) and before a closing quote or bracket is now decided by the shared PixerateMarkdown engine, which gained these rules upstream. Swash's own copies are removed; behaviour is unchanged.
+
 ## 1.79.2
 
 ### Patch Changes
