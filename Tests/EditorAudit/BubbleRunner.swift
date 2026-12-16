@@ -123,7 +123,7 @@ struct BubbleRunner {
             guard let tv = findTextView(in: host) else { out += "## \(c.id)\nno text view\n\n"; continue }
             win.makeFirstResponder(tv)
             let r = (tv.string as NSString).range(of: c.select)
-            TestHooks.state = "NO MENU"; TestHooks.onAction = nil; tv.setSelectedRange(c.caret ? NSRange(location: r.location, length: 0) : r)
+            TestHooks.state = "NO MENU"; TestHooks.onAction = nil; TestHooks.onCode = nil; TestHooks.onHeading = nil; TestHooks.onLink = nil; tv.setSelectedRange(c.caret ? NSRange(location: r.location, length: 0) : r)
             NotificationCenter.default.post(name: NSTextView.didChangeSelectionNotification, object: tv)
             pump(0.5)
             snapshot(win, outDir.appendingPathComponent("\(c.id)-menu.png"))
@@ -168,7 +168,12 @@ struct BubbleRunner {
                 }
             }
             out += "\n"
+            // Take the window's views down, not just hide it: a hidden window's bubble menu still
+            // redraws, and each redraw registers its buttons in TestHooks, so on CI a press went to the
+            // previous case's document (three of them follow a case with the same text)
             win.orderOut(nil)
+            win.contentView = nil
+            pump(0.05)
         }
         // Toolbar customization and reading-mode Find verification
         do {
