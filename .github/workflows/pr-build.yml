@@ -147,10 +147,10 @@ jobs:
       # exits non-zero on a failed check, and run_audit.sh stops at the first that does.
       - name: Editor audit (render, interact, bubble, folder, perf)
         timeout-minutes: 30
-        # The runner is 1.7–2.4× slower than the developer Macs the perf budgets were set on,
-        # depending on its load (see PerfRunner.swift).
+        # The runner is slower than the developer Macs the perf budgets were set on; 1.5 keeps
+        # PR #241's kind of regression failing here (see PerfRunner.swift).
         env:
-          AUDIT_PERF_SCALE: "2"
+          AUDIT_PERF_SCALE: "1.5"
         run: Tests/EditorAudit/run_audit.sh all
 
       - name: Upload editor audit reports
