@@ -2448,7 +2448,8 @@ final class StyledTextViewTests: XCTestCase {
 
         for command in [FormatCommand.bold, .italic, .link, .quote, .codeBlock] {
             let button = try XCTUnwrap(e.textView.recentButton(for: command))
-            XCTAssertNil(button.menu, "non-variant button for \(command) must not attach a menu")
+            let titles = (button.menu?.children ?? []).flatMap { ($0 as? UIMenu)?.children ?? [$0] }.compactMap { ($0 as? UIAction)?.title }
+            XCTAssertEqual(titles, ["Remove from Bar"], "a non-variant button for \(command) offers only Remove from Bar")
             XCTAssertFalse(button.showsMenuAsPrimaryAction)
         }
     }
@@ -2496,8 +2497,8 @@ final class StyledTextViewTests: XCTestCase {
         e.pumpUntilStyled()
         XCTAssertEqual(e.text, "## Hello world")
         XCTAssertFalse(e.textView.isShowingFormatPanel)
-        XCTAssertEqual(e.textView.recentFormats.commands.first, .heading(2), "chosen variant becomes its own MRU slot")
-        XCTAssertTrue(e.textView.recentFormats.commands.contains(.heading(1)), "existing Heading 1 slot stays in MRU")
+        XCTAssertEqual(e.textView.recentFormats.commands.last, .heading(2), "the chosen variant is added at the end of the bar")
+        XCTAssertTrue(e.textView.recentFormats.commands.contains(.heading(1)), "the Heading 1 slot stays on the bar")
 
         let h2Button = try XCTUnwrap(e.textView.recentButton(for: .heading(2)))
         XCTAssertFalse(h2Button.showsMenuAsPrimaryAction)
@@ -2585,7 +2586,7 @@ final class StyledTextViewTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         XCTAssertEqual(box.text, "## Hello world")
         XCTAssertFalse(textView.isShowingFormatPanel)
-        XCTAssertEqual(textView.recentFormats.commands.first, .heading(2))
+        XCTAssertEqual(textView.recentFormats.commands.last, .heading(2))
 
         let h2Button = try XCTUnwrap(textView.recentButton(for: .heading(2)))
         let h2MenuActions = h2Button.menu?.children.compactMap { $0 as? UIAction } ?? []

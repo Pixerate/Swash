@@ -207,8 +207,9 @@ struct IOSContentView: View {
             editor.onFindHintChange = { hint in
                 withAnimation(SwashMotion.chrome()) { findHint = hint }
             }
+            // The editor's bar and panels record the use themselves (`invokeFormatCommand`)
             editor.onFormatCommand = { handleFormatCommand($0) }
-            sceneActions.onFormatCommand = { handleFormatCommand($0) }
+            sceneActions.onFormatCommand = { handleFormatCommand($0, recordsUse: true) }
             sceneActions.onToggleDistractionFree = {
                 withChromeAnimation { distractionFree.toggle() }
             }
@@ -658,22 +659,22 @@ struct IOSContentView: View {
     ///
     /// Every format and insert command enters writing first, focusing the editor and keeping the
     /// selection (a caret on the first fully visible line when there's none to act on).
-    private func handleFormatCommand(_ command: FormatCommand) {
+    /// `recordsUse` counts the command for the keyboard bar (`RecentFormatCommands`), for the menus
+    /// and keyboard shortcuts; the editor's own bar and panels count it themselves.
+    private func handleFormatCommand(_ command: FormatCommand, recordsUse: Bool = false) {
         guard editor.enterWriting(.command, focus: true) else { return }
+        if recordsUse { RecentFormatCommands.shared.record(command) }
         let selection = editor.isAttached ? editor.selection : NSRange(location: (document.text as NSString).length, length: 0)
         if command == .link {
             let current = FormatCommandEdits.activeLink(text: document.text, selection: selection, flavor: document.flavor)
             let clipboard = PlatformPasteboard.string.flatMap { URL(string: $0)?.scheme != nil ? $0 : nil }
             linkPrompt = LinkPrompt(url: current ?? clipboard ?? "", isEditing: current != nil, selection: selection)
-            RecentFormatCommands.shared.record(command)
             return
         }
         guard let edit = FormatCommandEdits.edit(for: command, text: document.text, selection: selection, flavor: document.flavor) else {
-            RecentFormatCommands.shared.record(command)
             return
         }
         commit(edit, actionName: command.actionName)
-        RecentFormatCommands.shared.record(command)
     }
 
     private func applyLink(_ url: String?, selection: NSRange) {

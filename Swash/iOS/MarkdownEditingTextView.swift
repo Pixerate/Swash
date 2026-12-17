@@ -2060,12 +2060,9 @@ class MarkdownEditingTextView: UITextView {
 
     /// Forwards `command` to the controller and counts it as used (adding it to the bar the first time).
     func invokeFormatCommand(_ command: FormatCommand) {
-        if let handler = controller?.onFormatCommand {
-            // The document screen's handler records the use itself (it also hears menus and shortcuts)
-            handler(command)
-        } else {
-            recentFormats.record(command)
-        }
+        controller?.onFormatCommand?(command)
+        // Only here: the document screen records menu and shortcut uses, not these
+        recentFormats.record(command)
         refreshFormattingBarState()
     }
 
