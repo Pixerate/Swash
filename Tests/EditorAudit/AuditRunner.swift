@@ -174,6 +174,8 @@ let probes: [Probe] = [
     // Tables
     Probe(id: "table-basic", md: "| A | B |\n|:--|--:|\n| **1** | `2` |"),
     Probe(id: "table-no-outer-pipes", md: "A | B\n--|--\n1 | 2"),
+    // Wider than the editor: its widest columns narrow and their cells wrap
+    Probe(id: "table-wide-wraps", md: "| Name | Description | Notes |\n|---|---|---|\n| One | A long cell that keeps going well past the width of the editor so it has to wrap | Short |\n| Two | Another long description that also needs more than one line here | A note that wraps too |"),
     Probe(id: "table-pipe-in-text-false-positive", md: "Use a | b for OR\nand a-b for minus"),
     // Breaks / rules
     Probe(id: "hr-variants", md: "a\n\n***\n\n- - -\n\n___"),
