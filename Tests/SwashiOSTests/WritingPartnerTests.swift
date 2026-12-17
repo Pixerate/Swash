@@ -90,12 +90,12 @@ final class WritingPartnerTests: XCTestCase {
         XCTAssertEqual(harness.text, "so i dont know ")
     }
 
-    func testTakesOverTheKeyboardsAutocorrectWhileOn() throws {
+    func testTurnsOffInlinePredictionsButKeepsQuickTypeWhileOn() throws {
         let harness = try editor()
         type("so ", in: harness)
         waitForPartner(harness)
-        XCTAssertEqual(harness.textView.autocorrectionType, .no)
         XCTAssertEqual(harness.textView.inlinePredictionType, .no)
+        XCTAssertNotEqual(harness.textView.autocorrectionType, .no, "autocorrection off would hide the QuickType suggestions")
     }
 
     // MARK: Undo

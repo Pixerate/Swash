@@ -475,47 +475,86 @@ final class StyledTextViewTests: XCTestCase {
         XCTAssertFalse(e.textView.isShowingFormatPanel, "the keyboard comes back the next time editing starts")
     }
 
-    func testRecentFormatCommandsStoreOrderingCapAndPersistence() throws {
+    func testRecentFormatCommandsStoreIsStableCappedAndPersisted() throws {
         let suiteName = "SwashRecentFormatTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let store = RecentFormatCommands(defaults: defaults)
-        XCTAssertEqual(
-            store.commands,
-            [.bold, .italic, .link, .bulletList, .heading(1)],
-            "seeds with sensible defaults when UserDefaults is empty"
-        )
+        let seed: [FormatCommand] = [.bold, .italic, .link, .bulletList, .heading(1)]
+        XCTAssertEqual(store.commands, seed, "seeds with sensible defaults when UserDefaults is empty")
 
-        // Using an existing command moves it to the front without duplicating
+        // Using a command already on the bar keeps its place
         store.record(.link)
-        XCTAssertEqual(store.commands, [.link, .bold, .italic, .bulletList, .heading(1)])
+        store.record(.link)
+        XCTAssertEqual(store.commands, seed)
+        XCTAssertEqual(store.uses(of: .link), 2)
 
-        // Using a new variant adds it at the front, reaching the cap of 6
+        // A new command is added once, at the end
         store.record(.heading(2))
-        XCTAssertEqual(store.commands, [.heading(2), .link, .bold, .italic, .bulletList, .heading(1)])
+        store.record(.heading(2))
+        XCTAssertEqual(store.commands, seed + [.heading(2)])
+
+        // Fill the bar to the cap
+        for command in [FormatCommand.quote, .taskList, .numberedList, .strikethrough] { store.record(command) }
+        let full = seed + [.heading(2), .quote, .taskList, .numberedList, .strikethrough]
+        XCTAssertEqual(store.commands, full)
         XCTAssertEqual(store.commands.count, RecentFormatCommands.maxCount)
 
-        // Recording beyond the cap drops the oldest command
-        store.record(.quote)
-        XCTAssertEqual(store.commands, [.quote, .heading(2), .link, .bold, .italic, .bulletList])
-        XCTAssertEqual(store.commands.count, RecentFormatCommands.maxCount)
-
+        // Past the cap, the least-used item goes (the newest of those tied); the rest don't move
+        store.record(.bold)
+        store.record(.italic)
+        store.record(.bulletList)
+        store.record(.heading(1))
         store.record(.taskList)
-        XCTAssertEqual(store.commands, [.taskList, .quote, .heading(2), .link, .bold, .italic])
+        store.record(.numberedList)
+        store.record(.quote)
+        store.record(.code)
+        XCTAssertEqual(store.commands, seed + [.heading(2), .quote, .taskList, .numberedList, .code],
+                       "Strikethrough (used once, added last) made way for Code")
+        XCTAssertEqual(store.commands.count, RecentFormatCommands.maxCount)
 
         // Unavailable commands on iOS are ignored
         store.record(.table)
         store.record(.footnote)
-        XCTAssertEqual(store.commands, [.taskList, .quote, .heading(2), .link, .bold, .italic])
+        XCTAssertEqual(store.commands.count, RecentFormatCommands.maxCount)
+        XCTAssertFalse(store.commands.contains(.table))
+
+        // Removing takes an item off without moving the others; using it again appends it
+        store.remove(.link)
+        XCTAssertEqual(store.commands, [.bold, .italic, .bulletList, .heading(1), .heading(2), .quote, .taskList, .numberedList, .code])
+        store.record(.link)
+        XCTAssertEqual(store.commands.last, .link)
+
+        // An emptied bar stays empty
+        for command in store.commands { store.remove(command) }
+        XCTAssertEqual(store.commands, [])
 
         // Persists across store instances (simulating app relaunch)
+        store.record(.quote)
         let relaunched = RecentFormatCommands(defaults: defaults)
-        XCTAssertEqual(relaunched.commands, [.taskList, .quote, .heading(2), .link, .bold, .italic])
+        XCTAssertEqual(relaunched.commands, [.quote])
 
-        // Reset restores the default seed
+        // Reset restores the default seed and forgets the counts
         relaunched.reset()
         XCTAssertEqual(relaunched.commands, RecentFormatCommands.defaultCommands)
+        XCTAssertEqual(relaunched.uses(of: .quote), 0)
+    }
+
+    func testRecentFormatCommandsKeepsAnOldMostRecentlyUsedListAsTheBar() throws {
+        let suiteName = "SwashRecentFormatMigration-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        // What 1.79 saved: most recent first, six at most
+        let saved: [FormatCommand] = [.quote, .heading(2), .link, .bold, .italic, .bulletList]
+        defaults.set(saved.map(\.rawValue), forKey: RecentFormatCommands.defaultsKey)
+        let store = RecentFormatCommands(defaults: defaults)
+        let before = store.commands
+        XCTAssertEqual(before, saved, "the saved list is the bar, in the order it was last shown")
+        store.record(before[3])
+        XCTAssertEqual(store.commands, before, "using an item no longer moves it to the front")
+        store.record(.code)
+        XCTAssertEqual(store.commands, before + [.code], "room for more than six")
     }
 
     func testKeyboardBarShowsRecentFormatsAndSelectedState() throws {
@@ -529,26 +568,37 @@ final class StyledTextViewTests: XCTestCase {
         XCTAssertEqual(
             e.textView.recentFormatButtons.map { $0.accessibilityLabel },
             ["Bold", "Italic", "Link", "Bullet List", "Heading 1"],
-            "initial bar shows the seeded recent commands"
+            "initial bar shows the seeded commands"
         )
 
-        // Using Heading 2 puts that variant at the front of the bar and applies it to "Plain"
+        // Using Heading 2 adds that variant at the end of the bar and applies it to "Plain"
         e.caret(after: "Plain")
         e.textView.invokeFormatCommand(.heading(2))
         e.pump()
         XCTAssertEqual(
             e.textView.recentFormatButtons.map { $0.accessibilityLabel },
-            ["Heading 2", "Bold", "Italic", "Link", "Bullet List", "Heading 1"]
+            ["Bold", "Italic", "Link", "Bullet List", "Heading 1", "Heading 2"]
         )
         XCTAssertEqual(e.textView.recentButton(for: .heading(2))?.isSelected, true, "Heading 2 button shows selected on the heading line")
 
-        // Exceeding 6 recents caps the bar at 6 recent buttons
+        // Another new format goes at the end too; the first items stay put
         e.textView.invokeFormatCommand(.numberedList)
         e.pump()
-        XCTAssertEqual(e.textView.recentFormatButtons.count, RecentFormatCommands.maxCount)
-        XCTAssertEqual(e.textView.recentFormatButtons.first?.accessibilityLabel, "Numbered List")
-        XCTAssertNil(e.textView.recentButton(for: .heading(1)), "oldest recent dropped past cap")
+        XCTAssertEqual(e.textView.recentFormatButtons.first?.accessibilityLabel, "Bold")
+        XCTAssertEqual(e.textView.recentFormatButtons.last?.accessibilityLabel, "Numbered List")
         XCTAssertEqual(e.textView.recentButton(for: .numberedList)?.isSelected, true)
+
+        // Every bar item offers Remove from Bar on a long press
+        let boldButton = try XCTUnwrap(e.textView.recentButton(for: .bold))
+        XCTAssertFalse(boldButton.showsMenuAsPrimaryAction, "a tap still applies the format")
+        let remove = try XCTUnwrap(Self.menuActions(boldButton.menu).first { $0.title == "Remove from Bar" })
+        XCTAssertTrue(remove.attributes.contains(.destructive))
+        let headingButton = try XCTUnwrap(e.textView.recentButton(for: .heading(1)))
+        XCTAssertTrue(Self.menuActions(headingButton.menu).contains { $0.title == "Remove from Bar" }, "alongside the heading levels")
+        XCTAssertTrue(Self.menuActions(headingButton.menu).contains { $0.title == "Heading 3" })
+        e.textView.recentFormats.remove(.italic)
+        e.pump()
+        XCTAssertNil(e.textView.recentButton(for: .italic), "removing takes the button off the bar")
 
         // Caret inside **bold** selects the Bold button and clears Numbered List
         e.caret(after: "**bo")
@@ -562,6 +612,13 @@ final class StyledTextViewTests: XCTestCase {
         e.textView.delegate?.textViewDidChangeSelection?(e.textView)
         XCTAssertEqual(e.textView.recentButton(for: .link)?.isSelected, true)
         XCTAssertEqual(e.textView.recentButton(for: .bold)?.isSelected, false)
+    }
+
+    private static func menuActions(_ menu: UIMenu?) -> [UIAction] {
+        (menu?.children ?? []).flatMap { element -> [UIAction] in
+            if let action = element as? UIAction { return [action] }
+            return menuActions(element as? UIMenu)
+        }
     }
 
     func testFormatPanelOffersEveryAvailableIOSFormatGroupedByManifestGroup() throws {
@@ -2014,6 +2071,16 @@ final class StyledTextViewTests: XCTestCase {
         let imageEdit = MarkdownEditingCommands.insertBlock(.image, text: "", at: 0)
         XCTAssertEqual(imageEdit.text, "![Image]()")
         XCTAssertEqual(imageEdit.selection.location, "![Image](".count)
+
+        // Divider: a rule on its own, never a setext underline for the text above, caret below it
+        let dividerEdit = MarkdownEditingCommands.insertBlock(.divider, text: "", at: 0)
+        XCTAssertEqual(dividerEdit.text, "---\n")
+        XCTAssertEqual(dividerEdit.selection.location, 4)
+        let afterText = MarkdownEditingCommands.insertBlock(.divider, text: "Intro\nOutro", at: 2)
+        XCTAssertEqual(afterText.text, "Intro\n\n---\n\n\nOutro", "the caret line, then a blank line before Outro")
+        XCTAssertEqual(afterText.selection.location, "Intro\n\n---\n".count)
+        let quoted = MarkdownEditingCommands.insertBlock(.divider, text: "> Quote\n> ", at: 10)
+        XCTAssertEqual(quoted.text, "> Quote\n>\n> ---\n> ")
     }
 
     /// The "+" sits after the caret, never over it (#382), and its 44-point hit area stays clear too.
@@ -2381,7 +2448,8 @@ final class StyledTextViewTests: XCTestCase {
 
         for command in [FormatCommand.bold, .italic, .link, .quote, .codeBlock] {
             let button = try XCTUnwrap(e.textView.recentButton(for: command))
-            XCTAssertNil(button.menu, "non-variant button for \(command) must not attach a menu")
+            let titles = (button.menu?.children ?? []).flatMap { ($0 as? UIMenu)?.children ?? [$0] }.compactMap { ($0 as? UIAction)?.title }
+            XCTAssertEqual(titles, ["Remove from Bar"], "a non-variant button for \(command) offers only Remove from Bar")
             XCTAssertFalse(button.showsMenuAsPrimaryAction)
         }
     }
@@ -2429,8 +2497,8 @@ final class StyledTextViewTests: XCTestCase {
         e.pumpUntilStyled()
         XCTAssertEqual(e.text, "## Hello world")
         XCTAssertFalse(e.textView.isShowingFormatPanel)
-        XCTAssertEqual(e.textView.recentFormats.commands.first, .heading(2), "chosen variant becomes its own MRU slot")
-        XCTAssertTrue(e.textView.recentFormats.commands.contains(.heading(1)), "existing Heading 1 slot stays in MRU")
+        XCTAssertEqual(e.textView.recentFormats.commands.last, .heading(2), "the chosen variant is added at the end of the bar")
+        XCTAssertTrue(e.textView.recentFormats.commands.contains(.heading(1)), "the Heading 1 slot stays on the bar")
 
         let h2Button = try XCTUnwrap(e.textView.recentButton(for: .heading(2)))
         XCTAssertFalse(h2Button.showsMenuAsPrimaryAction)
@@ -2518,7 +2586,7 @@ final class StyledTextViewTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         XCTAssertEqual(box.text, "## Hello world")
         XCTAssertFalse(textView.isShowingFormatPanel)
-        XCTAssertEqual(textView.recentFormats.commands.first, .heading(2))
+        XCTAssertEqual(textView.recentFormats.commands.last, .heading(2))
 
         let h2Button = try XCTUnwrap(textView.recentButton(for: .heading(2)))
         let h2MenuActions = h2Button.menu?.children.compactMap { $0 as? UIAction } ?? []
