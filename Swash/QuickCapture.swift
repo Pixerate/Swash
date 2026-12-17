@@ -442,7 +442,7 @@ struct SwashMenuBarMenu: View {
             NSDocumentController.shared.newDocument(nil)
         }
         Button("Open…") {
-            // The same panel as File › Open…, which also takes folders (GOTCHAS #175, #216)
+            // The same panel as File › Open…, which also takes folders (GOTCHAS #175, #217)
             DocumentOpener.shared.runOpenPanel()
         }
         Menu("Open Recent") {

@@ -2216,7 +2216,7 @@ struct ContentView: View {
     /// Only the toolbar button and View › Show Outline turn it on. SwiftUI writes the visibility
     /// back on its own too (after a resize, a display waking, leaving full screen), and taking an
     /// `.all` from there turned the outline on with nobody asking, and `@SceneStorage` kept it; so
-    /// the setter only records a collapse, such as dragging the column shut (GOTCHAS #216).
+    /// the setter only records a collapse, such as dragging the column shut (GOTCHAS #217).
     private var outlineColumnVisibility: Binding<NavigationSplitViewVisibility> {
         Binding(
             get: { showOutline && !distractionFree ? .all : .detailOnly },

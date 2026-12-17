@@ -89,11 +89,28 @@ final class SwashAppDelegate: NSObject, UIApplicationDelegate {
         configuration.delegateClass = SwashSceneDelegate.self
         return configuration
     }
+
+    func application(_ application: UIApplication, didDiscardSceneSessions sceneSessions: Set<UISceneSession>) {
+        // Windows closed in the app switcher don't reopen, so their documents needn't be remembered
+        LastDocumentReopener.store.forgetScenes(Set(sceneSessions.map(\.persistentIdentifier)))
+    }
 }
 
 final class SwashSceneDelegate: NSObject, UIWindowSceneDelegate {
+    /// Whether the window was connected to open something (a file or a link, Handoff, a shortcut),
+    /// which then wins over reopening its last document.
+    private var connectedToOpenSomething = false
+
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        connectedToOpenSomething = !connectionOptions.urlContexts.isEmpty || !connectionOptions.userActivities.isEmpty
+            || connectionOptions.shortcutItem != nil
         handle(connectionOptions.urlContexts)
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        guard let windowScene = scene as? UIWindowScene else { return }
+        // Relaunched: the window opens the document it had open when Swash last ran
+        LastDocumentReopener.windowDidBecomeActive(windowScene, openingSomethingElse: connectedToOpenSomething)
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
