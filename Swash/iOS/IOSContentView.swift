@@ -46,6 +46,8 @@ struct IOSContentView: View {
     /// Where "Rename to …" moved the file, until DocumentGroup reports the new `fileURL` itself.
     @State private var renamedFileURL: URL?
     @State private var renameError: String?
+    /// The window this document was recorded for as its last document (`LastDocumentReopener`).
+    @State private var lastDocumentSceneID: String?
     @State private var linkPrompt: LinkPrompt?
     @State private var dismissedFolderBanner: URL?
     /// How far the bar (and banner) overlap the editor, which extends under them.
@@ -218,6 +220,8 @@ struct IOSContentView: View {
             // The partner's model warms as the document enters writing (`IOSEditorController.activity`),
             // not as it opens to be read
             refreshConflicts()
+            // Relaunching Swash reopens this document until it's closed
+            if let url = currentFileURL { LastDocumentReopener.documentDidOpen(url) { lastDocumentSceneID = $0 } }
         }
         .onChange(of: document.flavor) { _, flavor in
             editor.flavor = flavor
@@ -236,6 +240,17 @@ struct IOSContentView: View {
         }
         .onChange(of: fileURL) { _, _ in
             refreshConflicts()
+        }
+        .onChange(of: currentFileURL) { oldURL, newURL in
+            // Renamed or moved: relaunching reopens it where it is now
+            if let oldURL { LastDocumentReopener.store.forget(oldURL, sceneID: lastDocumentSceneID) }
+            if let newURL {
+                LastDocumentReopener.documentDidOpen(newURL, knownSceneID: lastDocumentSceneID) { lastDocumentSceneID = $0 }
+            }
+        }
+        .onDisappear {
+            // Closed back to the browser: relaunching shows the browser, not this document
+            if let url = currentFileURL { LastDocumentReopener.documentDidClose(url, sceneID: lastDocumentSceneID) }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {

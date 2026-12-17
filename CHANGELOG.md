@@ -1,5 +1,11 @@
 # swash
 
+## 1.79.5
+
+### Patch Changes
+
+- d67c7b2: CI installs Xcode's Metal toolchain when the runner's Xcode (now 27.3 RC on the `xcode-27` image) comes without it. Without it, the PR, App Store and release builds failed at Flair's shaders with "cannot execute tool 'metal'".
+
 ## 1.79.4
 
 ### Patch Changes
