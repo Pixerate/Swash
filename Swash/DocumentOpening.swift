@@ -74,7 +74,8 @@ final class DocumentOpener {
     /// Called directly by the menu items rather than sent up the responder chain, which could find
     /// no taker and do nothing (GOTCHAS #218). A panel that is already up, this one or the one
     /// AppKit shows at launch, is brought to the front instead of opening a second.
-    func runOpenPanel(contentTypes: [UTType] = SwashDocument.readableContentTypes) {
+    func runOpenPanel(contentTypes: [UTType]? = nil) {
+        let contentTypes = contentTypes ?? documentContentTypes
         NSApp.activate()
         if bringOpenPanelForward() { return }
         let panel = NSOpenPanel()
@@ -99,6 +100,11 @@ final class DocumentOpener {
             }
         }
     }
+
+    /// The document types File › Open… takes, besides folders. `SwashApp` sets them to
+    /// `SwashDocument.readableContentTypes` at launch; this file doesn't name `SwashDocument`
+    /// because the new-document seed tests compile it without it.
+    var documentContentTypes: [UTType] = [.plainText]
 
     /// The panel `runOpenPanel` last began, until it closes.
     private var openPanel: NSOpenPanel?
