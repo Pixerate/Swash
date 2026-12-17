@@ -37,6 +37,10 @@ extension PixerateStore {
 final class PixerateAccess {
     nonisolated static let clientId = "swash"
     nonisolated static let callbackScheme = "swash"
+    /// Sent as `X-Pixerate-Client` so pixerate.com's telemetry files Swash's model calls under
+    /// Swash (`ServiceClient.swash` in `@pixerate/schemas`).
+    nonisolated static let client = "swash"
+
     nonisolated static let proProductIds = [
         "com.pixerate.swash.pro.monthly",
         "com.pixerate.swash.pro.yearly"
@@ -136,7 +140,8 @@ final class PixerateAccess {
                 appEntitlement: PixerateEntitlement.swashPro,
                 bundleIdentifier: Bundle.main.bundleIdentifier ?? "com.pixerate.swash",
                 distributionMode: distributionMode,
-                trustLocalTestTransactions: trustLocalTestTransactions
+                trustLocalTestTransactions: trustLocalTestTransactions,
+                client: Self.client
             )
             self.store = PixerateStore(
                 configuration: config,
@@ -175,7 +180,8 @@ final class PixerateAccess {
                 productIds: proProductIds,
                 appEntitlement: PixerateEntitlement.swashPro,
                 bundleIdentifier: mode == .pro ? "com.pixerate.swash.demo-pro" : "com.pixerate.swash.demo",
-                distributionMode: .fixed(.appStore)
+                distributionMode: .fixed(.appStore),
+                client: client
             )
             let demo = PixerateStore.demo(
                 mode,
@@ -383,7 +389,8 @@ final class PixerateAccess {
             productIds: proProductIds,
             appEntitlement: PixerateEntitlement.swashPro,
             bundleIdentifier: "com.pixerate.swash.preview",
-            distributionMode: .fixed(distribution)
+            distributionMode: .fixed(distribution),
+            client: client
         )
         let store = PixerateStore.preview(
             configuration: config,
