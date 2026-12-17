@@ -45,12 +45,16 @@ final class RichContentRenderer: NSObject {
         let source: String
         let dark: Bool
         let fontSize: CGFloat
+        /// How much larger than at `fontSize` a diagram is drawn, laid out the same (the iOS full-screen
+        /// viewer asks for a sharper copy to zoom into). Formulas scale with `fontSize` instead.
+        let zoom: CGFloat
 
-        init(kind: Kind, source: String, dark: Bool, fontSize: CGFloat = 13) {
+        init(kind: Kind, source: String, dark: Bool, fontSize: CGFloat = 13, zoom: CGFloat = 1) {
             self.kind = kind
             self.source = source.trimmingCharacters(in: .whitespacesAndNewlines)
             self.dark = dark
             self.fontSize = fontSize
+            self.zoom = zoom
         }
     }
 
@@ -305,8 +309,9 @@ final class RichContentRenderer: NSObject {
     
     private func render(_ request: Request, in webView: WKWebView, token: Int) {
         webView.callAsyncJavaScript(
-            "return await swashRender(kind, source, dark, fontSize)",
-            arguments: ["kind": request.kind.rawValue, "source": request.source, "dark": request.dark, "fontSize": Double(request.fontSize)],
+            "return await swashRender(kind, source, dark, fontSize, zoom)",
+            arguments: ["kind": request.kind.rawValue, "source": request.source, "dark": request.dark, "fontSize": Double(request.fontSize),
+                        "zoom": Double(request.zoom)],
             in: nil, in: .page
         ) { [weak self] result in
             guard let self = self, self.currentToken == token, self.inFlight.contains(request) else { return }
