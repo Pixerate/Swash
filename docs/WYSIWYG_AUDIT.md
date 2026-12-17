@@ -273,7 +273,7 @@ Replace the four interpretations with **one CommonMark/GFM AST that carries sour
 Nested lists and quotes with correct indentation geometry; multi-paragraph list items; blockquote bar and tint in the editor matching Preview; alert icon and title in the editor; linked images; front matter (collapse into a metadata chip); `<br>`, `<kbd>`, `<sub>`/`<sup>`, `<details>`, and comment hiding; optionally math (KaTeX/MathJax-free native renderer) and Mermaid.
 
 ### Testing
-- Turn `Tests/EditorAudit/AuditRunner.swift` into **asserting** golden tests (visible text + style runs + exact round-trip) and wire them into `run_spec_tests.sh` and CI.
+- Turn `Tests/EditorAudit/AuditRunner.swift` into **asserting** golden tests (visible text + style runs + exact round-trip) and wire them into `run_spec_tests.sh`. (CI runs `run_audit.sh all` on every pull request.)
 - Make the existing GFM runner assert editor output, not just "PNG written".
 - Add the bubble-action and interaction cases as regression tests (inputs and expected outputs are already listed in §3, §5 and §6).
 - Add a performance budget: < 16 ms restyle for a 1,000-line document.

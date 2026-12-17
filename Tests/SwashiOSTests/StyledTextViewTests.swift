@@ -299,8 +299,9 @@ final class StyledTextViewTests: XCTestCase {
 
         // Its rendering, below the document's last line, has room: TextKit drops paragraph spacing there
         e.type("\nA --> B")
+        // Up to 30 s: Mermaid renders in a web view, which a busy CI runner has taken over 10 s to start
         var info: RichPreviewInfo?
-        for _ in 0..<100 where info?.size.height ?? 0 == 0 {
+        for _ in 0..<300 where info?.size.height ?? 0 == 0 {
             e.pump(0.1)
             info = e.storage.attribute(.richPreview, at: e.storage.length - 1, effectiveRange: nil) as? RichPreviewInfo
         }

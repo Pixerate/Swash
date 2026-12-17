@@ -23,6 +23,12 @@ func findTextView(in v: NSView) -> NSTextView? {
 }
 
 var windows: [NSWindow] = []
+/// Waits until every earlier editor's partner has nothing pending. An editor left over from an
+/// earlier check can still finish a fix or a pause after it, and record what was kept or undone in
+/// the shared stats, which turn a rule off for the next check (two undos do).
+@MainActor func settleEarlierPartners(limit: Double = 5) {
+    for win in windows { if let view = win.contentView, let tv = findTextView(in: view) { waitForPartner(tv, limit: limit) } }
+}
 func makeEditor(_ box: TextBox, styled: Bool = true, flavor: MarkdownFlavor = .github, writing: WritingOptions = WritingOptions(), baseURL: URL? = nil) -> NSTextView {
     let binding = Binding<String>(get: { box.text }, set: { box.text = $0 })
     let editor = SwashTextView(text: binding, selectedRange: .constant(nil), selectionRect: .constant(nil),
@@ -118,6 +124,19 @@ struct InteractionRunner {
     static func main() {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
+        // The checks expect only the editor and the writing partner to change what's typed, so
+        // macOS's own autocorrect and capitals stay off whatever this Mac's settings are: a CI
+        // runner's account has them on, and turned "so i dont" into "so I don't" with the partner
+        // off. Set for this run only, in the argument domain, so nothing is stored. The checks
+        // that want the system's autocorrect turn it on for their text view.
+        UserDefaults.standard.setVolatileDomain([
+            "NSAutomaticSpellingCorrectionEnabled": false,
+            "WebAutomaticSpellingCorrectionEnabled": false,
+            "NSAutomaticCapitalizationEnabled": false,
+        ], forName: UserDefaults.argumentDomain)
+        // Likewise the partner animates its fixes whatever the Mac's Reduce Motion setting, since the
+        // cursor and paste checks time the animation; AUDIT_REDUCE_MOTION=1 runs them without it.
+        WritingPartnerOverlay.reduceMotionOverride = ProcessInfo.processInfo.environment["AUDIT_REDUCE_MOTION"] == "1"
 
         // 1. Enter at end of bullet item
         do { let b = TextBox("- first item"); let tv = makeEditor(b); caretAfter("first item", in: tv)
@@ -1089,18 +1108,25 @@ struct InteractionRunner {
                  waitForPartner(tvRich)
                  log("writing-partner-paste-html-list", "- | + HTML <ul>", bRich.text, expect: "- one\n- two")
 
-                 let bShift = TextBox(""); let tvShift = makeEditor(bShift, styled: true)
-                 let coordShift = tvShift.delegate as! SwashTextView.Coordinator
-                 typeEach("dont \n\n- ", into: tvShift)
-                 pb.clearContents()
-                 pb.setString("**bold** item", forType: NSPasteboard.PasteboardType("com.pixerate.swash.markdown"))
-                 pb.setString("bold item", forType: .string)
-                 tvShift.paste(nil)
-                 waitForPartner(tvShift)
-                 let shiftedLayers = coordShift.writingPartner.layerEdits(in: tvShift, coordinator: coordShift)
-                 log("writing-partner-paste-swash-markdown-shifts-layers", "dont \\n\\n- | + **bold** item",
-                     "text=\(bShift.text) layer0=\(shiftedLayers.first?.original ?? "")->\(shiftedLayers.first?.replacement ?? "")",
-                     expect: "text=Don't \n\n- **bold** item layer0=dont->Don't")
+                 // The paragraph the person left is tidied (its trailing space goes) whether the fix
+                 // played word by word, with no tidy between keystrokes, or landed at once (Reduce Motion)
+                 let animateOverride = WritingPartnerOverlay.reduceMotionOverride
+                 for reduceMotion in [false, true] {
+                     WritingPartnerOverlay.reduceMotionOverride = reduceMotion
+                     let bShift = TextBox(""); let tvShift = makeEditor(bShift, styled: true)
+                     let coordShift = tvShift.delegate as! SwashTextView.Coordinator
+                     typeEach("dont \n\n- ", into: tvShift)
+                     pb.clearContents()
+                     pb.setString("**bold** item", forType: NSPasteboard.PasteboardType("com.pixerate.swash.markdown"))
+                     pb.setString("bold item", forType: .string)
+                     tvShift.paste(nil)
+                     waitForPartner(tvShift)
+                     let shiftedLayers = coordShift.writingPartner.layerEdits(in: tvShift, coordinator: coordShift)
+                     log("writing-partner-paste-swash-markdown-shifts-layers\(reduceMotion ? "-reduce-motion" : "")", "dont \\n\\n- | + **bold** item",
+                         "text=\(bShift.text) layer0=\(shiftedLayers.first?.original ?? "")->\(shiftedLayers.first?.replacement ?? "")",
+                         expect: "text=Don't\n\n- **bold** item layer0=dont->Don't")
+                 }
+                 WritingPartnerOverlay.reduceMotionOverride = animateOverride
 
                  // 4. Off and paused leave paste untouched
                  defaults.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
@@ -1278,6 +1304,7 @@ struct InteractionRunner {
              // play through the partner's cursor without moving the caret; low-confidence ones are only
              // offered; a misspelling that recurs in the document is left alone
              do {
+                 settleEarlierPartners()
                  defaults.removeObject(forKey: WritingPartnerDefaults.stats)
                  defaults.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
                  defaults.set(true, forKey: WritingPartnerDefaults.spelling)
@@ -1316,6 +1343,11 @@ struct InteractionRunner {
                  log("writing-partner-context-spelling", initial,
                      "text=\(box.text) offered=\(offered) caretMoved=\(caretAfterFix)",
                      expect: "text=Send it from home so we dont loose the colur, and the colur. offered=dont->don't,loose->lose caretMoved=0")
+                 if !offered.contains("dont->") {
+                     // Failed once on CI only (PR #487): say why the review left `dont` alone
+                     let stats = WritingPartnerStats.load(defaults)
+                     failures.append("writing-partner-context-spelling (why no dont): contraction enabled=\(WritingPartnerDefaults.isRuleEnabled(.contraction, defaults)) weight=\(stats.weight(.contraction)) marks=\(coord.writingPartner.marks.count)")
+                 }
                  tv.undoManager?.undo(); pump(0.3)
                  waitForPartner(tv)
                  log("writing-partner-context-spelling-undo", "⌘Z", box.text, expect: initial)
