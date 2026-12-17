@@ -116,6 +116,18 @@ func run() async {
         }
     }
 
+    // A zoomed diagram (the iOS full-screen viewer's sharper copy) is the same drawing, larger
+    if let plain = await renderer.render(cases[4].1).rendered,
+       let zoomed = await renderer.render(.init(kind: .mermaid, source: cases[4].1.source, dark: false, zoom: 4)).rendered {
+        save(zoomed.image, "mermaid-flow-zoom4")
+        let widthRatio = zoomed.image.size.width / plain.image.size.width
+        let aspect = (zoomed.image.size.width / zoomed.image.size.height) / (plain.image.size.width / plain.image.size.height)
+        check("zoomed diagram is about 4× larger, same shape", widthRatio > 3.5 && widthRatio < 4.5 && abs(aspect - 1) < 0.05,
+              "×\(String(format: "%.2f", widthRatio)), aspect ratio \(String(format: "%.3f", aspect))")
+    } else {
+        check("zoomed diagram is about 4× larger, same shape", false, "didn't render")
+    }
+
     // Inline math baseline sits inside the image, with some descent for the fraction
     if let r = await renderer.render(cases[0].1).rendered {
         check("inline baseline within image", r.baseline > 0 && r.baseline < r.image.size.height, "descent \(r.descent)")
