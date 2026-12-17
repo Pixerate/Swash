@@ -1487,6 +1487,9 @@ struct IOSDocumentFeatures: ViewModifier {
         .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidRedoChange)) { _ in
             model.refreshUndoState(editor: editor)
         }
+        .onReceive(NotificationCenter.default.publisher(for: StyledUITextView.didRestyle)) { _ in
+            model.refreshUndoState(editor: editor)
+        }
         .onChange(of: text) { _, _ in
             model.refreshUndoState(editor: editor)
         }
