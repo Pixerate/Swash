@@ -2058,10 +2058,14 @@ class MarkdownEditingTextView: UITextView {
         reloadInputViews()
     }
 
-    /// Forwards `command` to the controller and records it as the most recently used format.
+    /// Forwards `command` to the controller and counts it as used (adding it to the bar the first time).
     func invokeFormatCommand(_ command: FormatCommand) {
-        controller?.onFormatCommand?(command)
-        recentFormats.record(command)
+        if let handler = controller?.onFormatCommand {
+            // The document screen's handler records the use itself (it also hears menus and shortcuts)
+            handler(command)
+        } else {
+            recentFormats.record(command)
+        }
         refreshFormattingBarState()
     }
 
@@ -2090,18 +2094,29 @@ class MarkdownEditingTextView: UITextView {
     }
 
     /// Long-press menu for a manifest-variant or list button on the keyboard bar, with the active item checked.
-    private func variantMenu(for command: FormatCommand, active: Set<FormatCommand>) -> UIMenu? {
+    /// A bar button's long-press menu: its variants or list types, if it has any, then
+    /// Remove from Bar.
+    private func barItemMenu(for command: FormatCommand, active: Set<FormatCommand>) -> UIMenu {
+        let remove = UIMenu(options: .displayInline, children: [removeFromBarAction(command)])
         let variantEntries = FormatManifestLayout.manifestVariantEntries(for: command)
         if !variantEntries.isEmpty {
             let title = command.definition?.label ?? ""
-            return UIMenu(title: title, children: variantEntries.map { action($0, active: active) })
+            return UIMenu(title: title, children: variantEntries.map { action($0, active: active) } + [remove])
         }
         if command.isListFormat {
             let entries = FormatManifestLayout.formatPanelEntries.filter(\.command.isListFormat)
-            guard !entries.isEmpty else { return nil }
-            return UIMenu(title: "List", children: entries.map { action($0, active: active) })
+            if !entries.isEmpty {
+                return UIMenu(title: "List", children: entries.map { action($0, active: active) } + [remove])
+            }
         }
-        return nil
+        return UIMenu(children: [remove])
+    }
+
+    private func removeFromBarAction(_ command: FormatCommand) -> UIAction {
+        UIAction(title: String(localized: "Remove from Bar"), image: UIImage(systemName: "minus.circle"),
+                 attributes: .destructive) { [weak self] _ in
+            self?.recentFormats.remove(command)
+        }
     }
 
     /// Updates the selected state and active variant/list icon of the recent format buttons and the open format panel.
@@ -2171,16 +2186,15 @@ class MarkdownEditingTextView: UITextView {
             // Rebuild the secondary long-press menu only when the active variant or list type changes
             if manifestID != nil || entry.command.isListFormat {
                 let menuState: FormatCommand? = manifestID != nil ? activeVariant : activeList
-                if variantMenuStateByButton[id] != .some(menuState),
-                   let menu = variantMenu(for: entry.command, active: active) {
-                    button.menu = menu
+                if variantMenuStateByButton[id] != .some(menuState) {
+                    button.menu = barItemMenu(for: entry.command, active: active)
                     button.showsMenuAsPrimaryAction = false
                     variantMenuStateByButton[id] = .some(menuState)
                 }
-            } else {
-                button.menu = nil
+            } else if button.menu == nil {
+                // Every bar item can be removed with a long press
+                button.menu = barItemMenu(for: entry.command, active: active)
                 button.showsMenuAsPrimaryAction = false
-                variantMenuStateByButton.removeValue(forKey: id)
             }
         }
     }
@@ -2337,12 +2351,21 @@ class MarkdownEditingTextView: UITextView {
     }
 }
 
-/// Ordered store of the most recently used `FormatCommand`s on iOS, persisted in `UserDefaults`.
-/// Capped at `maxCount` (6) with no duplicates, most recent first, and seeded with sensible
-/// defaults so the keyboard bar is never empty on first launch.
+/// The format commands on the iOS keyboard bar, persisted in `UserDefaults`. The bar is stable:
+/// a command is added at the end the first time it's used and then keeps its place, so items
+/// don't move or vanish as the person formats. When the bar is full (`maxCount`), adding one
+/// evicts the least-used item (the newest of those tied). Long-pressing an item removes it.
+/// Seeded with `defaultCommands` so the bar isn't empty on first launch.
+///
+/// Until 1.80 this was a most-recently-used list under the same key; that saved list is read as
+/// the bar's order, so an existing bar stays as it was last shown.
 struct RecentFormatCommands {
-    static let maxCount = 6
+    /// Ten icons fit an iPad's bar beside Aa, + and the character buttons; on an iPhone the bar
+    /// scrolls (GOTCHAS #75, #145).
+    static let maxCount = 10
     static let defaultsKey = "swash.recentFormatCommands"
+    /// How often each command was used from any format surface, for choosing what to evict.
+    static let usesKey = "swash.recentFormatCommandUses"
     static let didChangeNotification = Notification.Name("SwashRecentFormatCommandsDidChange")
 
     /// Initial commands shown before the user has applied any formatting.
@@ -2358,7 +2381,8 @@ struct RecentFormatCommands {
         self.defaults = defaults
     }
 
-    /// The recent commands, most recent first, capped at `maxCount` with no duplicates.
+    /// The bar's commands in their order, capped at `maxCount` with no duplicates.
+    /// `defaultCommands` until the bar has been changed; empty if every item was removed.
     var commands: [FormatCommand] {
         let rawValues: [String]?
         if let array = defaults.stringArray(forKey: Self.defaultsKey) {
@@ -2376,28 +2400,56 @@ struct RecentFormatCommands {
             result.append(command)
             if result.count == Self.maxCount { break }
         }
-        return result.isEmpty ? Self.defaultCommands : result
+        // A saved list with nothing usable left (commands dropped from iOS) isn't a choice to empty the bar
+        return result.isEmpty && !rawValues.isEmpty ? Self.defaultCommands : result
     }
 
-    /// Records `command` at the front of the recent commands list, removing any earlier duplicate
-    /// and trimming to `maxCount`.
+    /// How often `command` has been used.
+    func uses(of command: FormatCommand) -> Int {
+        (defaults.dictionary(forKey: Self.usesKey)?[command.rawValue] as? Int) ?? 0
+    }
+
+    /// Counts a use of `command` and, the first time, adds it at the end of the bar, evicting the
+    /// least-used item if the bar is full. Commands already on the bar don't move.
     func record(_ command: FormatCommand) {
         guard command.isAvailableOnIOS else { return }
+        var uses = defaults.dictionary(forKey: Self.usesKey) as? [String: Int] ?? [:]
+        uses[command.rawValue, default: 0] += 1
+        defaults.set(uses, forKey: Self.usesKey)
+
         var updated = commands
-        updated.removeAll { $0 == command }
-        updated.insert(command, at: 0)
-        if updated.count > Self.maxCount {
-            updated = Array(updated.prefix(Self.maxCount))
+        guard !updated.contains(command) else { return }
+        if updated.count >= Self.maxCount {
+            // Least used; among ties, the one added last, so the established items stay put
+            let counts = updated.map { uses[$0.rawValue] ?? 0 }
+            let fewest = counts.min() ?? 0
+            if let index = counts.lastIndex(of: fewest) { updated.remove(at: index) }
         }
+        updated.append(command)
+        save(updated)
+    }
+
+    /// Takes `command` off the bar. Using it again later puts it back at the end.
+    func remove(_ command: FormatCommand) {
+        var updated = commands
+        guard let index = updated.firstIndex(of: command) else { return }
+        updated.remove(at: index)
+        var uses = defaults.dictionary(forKey: Self.usesKey) as? [String: Int] ?? [:]
+        if uses.removeValue(forKey: command.rawValue) != nil { defaults.set(uses, forKey: Self.usesKey) }
+        save(updated)
+    }
+
+    private func save(_ updated: [FormatCommand]) {
         let rawValues = updated.map(\.rawValue)
         guard defaults.stringArray(forKey: Self.defaultsKey) != rawValues else { return }
         defaults.set(rawValues, forKey: Self.defaultsKey)
         NotificationCenter.default.post(name: Self.didChangeNotification, object: defaults)
     }
 
-    /// Clears persisted recents, restoring `defaultCommands`.
+    /// Clears the saved bar and use counts, restoring `defaultCommands`.
     func reset() {
         defaults.removeObject(forKey: Self.defaultsKey)
+        defaults.removeObject(forKey: Self.usesKey)
         NotificationCenter.default.post(name: Self.didChangeNotification, object: defaults)
     }
 }
@@ -2460,7 +2512,7 @@ enum FormatManifestLayout {
         )
     }
 
-    /// The formatting bar's commands from `recents`, in most-recently-used order.
+    /// The formatting bar's commands from `recents`, in their stable bar order.
     static func keyboardBarEntries(from recents: RecentFormatCommands = .shared) -> [FormatMenuEntry] {
         recents.commands.map { entry(for: $0) }
     }

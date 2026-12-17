@@ -149,6 +149,8 @@ struct IOSWritingAidsSettingsSection: View {
     @AppStorage(WritingDefaults.focusMode) private var focusMode = false
     @AppStorage(WritingDefaults.focusUnit) private var focusUnit: FocusUnit = .paragraph
     @AppStorage(WritingDefaults.typewriterScrolling) private var typewriterScrolling = false
+    /// Whether the keyboard bar's items differ from the defaults; Reset shows only then.
+    @State private var keyboardBarChanged = UserDefaults.standard.object(forKey: RecentFormatCommands.defaultsKey) != nil
 
     var body: some View {
         Section {
@@ -162,6 +164,12 @@ struct IOSWritingAidsSettingsSection: View {
                 }
             }
             Toggle("Start with Typewriter Scrolling", isOn: $typewriterScrolling)
+            if keyboardBarChanged {
+                Button("Reset Keyboard Bar") {
+                    RecentFormatCommands.shared.reset()
+                    withAnimation { keyboardBarChanged = false }
+                }
+            }
         } header: {
             Text("Writing")
         } footer: {

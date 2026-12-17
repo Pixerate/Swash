@@ -2,7 +2,7 @@
 //  InsertPanelView.swift
 //  Swash
 //
-//  The Insert panel (tables, callouts, code, math, Mermaid, images) for iOS and iPadOS, and
+//  The Insert panel (tables, callouts, code, math, Mermaid, images, dividers) for iOS and iPadOS, and
 //  the Markdown it inserts.
 //
 
@@ -17,8 +17,10 @@ public enum BlockInsertKind: String, CaseIterable, Identifiable, Sendable {
     case callout
     case codeBlock
     case math
-    case mermaid
+    // Above the fold of an iPhone's panel; Mermaid, used least, takes the row that scrolls
+    case divider
     case image
+    case mermaid
 
     public var id: String { rawValue }
 
@@ -30,6 +32,7 @@ public enum BlockInsertKind: String, CaseIterable, Identifiable, Sendable {
         case .math: return "Math"
         case .mermaid: return "Mermaid"
         case .image: return "Image"
+        case .divider: return "Divider"
         }
     }
 
@@ -41,6 +44,7 @@ public enum BlockInsertKind: String, CaseIterable, Identifiable, Sendable {
         case .math: return "function"
         case .mermaid: return "point.3.connected.trianglepath.dotted"
         case .image: return "photo"
+        case .divider: return "minus"
         }
     }
 
@@ -50,7 +54,7 @@ public enum BlockInsertKind: String, CaseIterable, Identifiable, Sendable {
         case .table: return .table
         case .callout: return .callout
         case .codeBlock: return .codeBlock
-        case .math, .mermaid, .image: return nil
+        case .math, .mermaid, .image, .divider: return nil
         }
     }
 }
@@ -171,6 +175,11 @@ extension MarkdownEditingCommands {
             let markdown = prefix + "![\(alt)](\(imageURL))"
             let caret = imageURL.isEmpty ? length(prefix + "![\(alt)](") : length(markdown)
             return (markdown, caret)
+        case .divider:
+            // A thematic break, with the caret on the line below it so typing goes on under the rule.
+            // The blank line `insertBlock` keeps above it stops `---` turning the text above into a heading.
+            let rule = prefix + "---\n" + prefix
+            return (rule, length(rule))
         }
     }
 

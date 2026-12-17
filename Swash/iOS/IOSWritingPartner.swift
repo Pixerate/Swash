@@ -40,7 +40,7 @@ final class IOSWritingPartnerHost: WritingPartnerHost {
     /// Set while the partner's own edit is applied, so the editor doesn't report it as typing.
     private(set) var isApplyingPartnerEdit = false
 
-    private var savedAssists: (autocorrection: UITextAutocorrectionType, predictions: UITextInlinePredictionType)?
+    private var savedInlinePredictions: UITextInlinePredictionType?
     private let checker = UITextChecker()
     private var overlay: IOSWritingPartnerOverlay?
 
@@ -105,19 +105,19 @@ final class IOSWritingPartnerHost: WritingPartnerHost {
         return (range, replacement)
     }
 
-    /// The keyboard's autocorrect and inline predictions write at the caret too; while the partner
-    /// is on it does the correcting itself (as on the Mac, GOTCHAS #78).
+    /// The keyboard's inline predictions write at the caret too, so they're off while the partner
+    /// is on (as on the Mac, GOTCHAS #78). Autocorrection stays as the person set it: turning it off
+    /// also hides the QuickType suggestions in the keyboard's shortcuts bar, and the keyboard's
+    /// replacement lands with the keystroke, before the partner looks at the word.
     func setSystemTextAssistsSuppressed(_ suppressed: Bool) {
         guard let textView else { return }
-        if suppressed, savedAssists == nil {
-            savedAssists = (textView.autocorrectionType, textView.inlinePredictionType)
-            textView.autocorrectionType = .no
+        if suppressed, savedInlinePredictions == nil {
+            savedInlinePredictions = textView.inlinePredictionType
             textView.inlinePredictionType = .no
             if textView.isFirstResponder { textView.reloadInputViews() }
-        } else if !suppressed, let saved = savedAssists {
-            savedAssists = nil
-            textView.autocorrectionType = saved.autocorrection
-            textView.inlinePredictionType = saved.predictions
+        } else if !suppressed, let saved = savedInlinePredictions {
+            savedInlinePredictions = nil
+            textView.inlinePredictionType = saved
             if textView.isFirstResponder { textView.reloadInputViews() }
         }
         // With Suggestions on, the partner's marks replace the system's red underlines (#315). The
