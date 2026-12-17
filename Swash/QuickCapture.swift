@@ -442,9 +442,8 @@ struct SwashMenuBarMenu: View {
             NSDocumentController.shared.newDocument(nil)
         }
         Button("Open…") {
-            NSApp.activate()
-            // The same panel as File › Open…, which also takes folders (GOTCHAS #175)
-            NSApp.sendAction(#selector(NSDocumentController.openDocument(_:)), to: nil, from: nil)
+            // The same panel as File › Open…, which also takes folders (GOTCHAS #175, #216)
+            DocumentOpener.shared.runOpenPanel()
         }
         Menu("Open Recent") {
             ForEach(NSDocumentController.shared.recentDocumentURLs, id: \.self) { url in

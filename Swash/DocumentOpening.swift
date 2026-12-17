@@ -70,14 +70,23 @@ final class DocumentOpener {
     /// File › Open… (⌘O): one panel for Markdown files and folders, as in Xcode and BBEdit. A folder
     /// opens in a folder window, a file as a document. `AppDelegate.openDocument(_:)` answers the
     /// menu item ahead of SwiftUI's document controller, which can't be subclassed (GOTCHAS #175).
-    func runOpenPanel(contentTypes: [UTType]) {
+    ///
+    /// Called directly by the menu items rather than sent up the responder chain, which could find
+    /// no taker and do nothing (GOTCHAS #216). A panel that is already up, this one or the one
+    /// AppKit shows at launch, is brought to the front instead of opening a second.
+    func runOpenPanel(contentTypes: [UTType] = SwashDocument.readableContentTypes) {
+        NSApp.activate()
+        if bringOpenPanelForward() { return }
         let panel = NSOpenPanel()
+        openPanel = panel
         panel.allowedContentTypes = contentTypes
         panel.allowsMultipleSelection = true
         panel.canChooseFiles = true
         panel.canChooseDirectories = folderHandler != nil
         panel.begin { [weak self] response in
-            guard response == .OK, let self else { return }
+            guard let self else { return }
+            if self.openPanel === panel { self.openPanel = nil }
+            guard response == .OK else { return }
             // The panel's selection carries sandbox access to each item; open them straight away
             for url in panel.urls {
                 if Self.isFolder(url), self.openFolder(url) { continue }
@@ -89,6 +98,25 @@ final class DocumentOpener {
                 }
             }
         }
+    }
+
+    /// The panel `runOpenPanel` last began, until it closes.
+    private var openPanel: NSOpenPanel?
+
+    /// An Open panel already on screen, other than `other`: ours, or the document controller's
+    /// launch panel.
+    private func visibleOpenPanel(other: NSOpenPanel? = nil) -> NSOpenPanel? {
+        if let openPanel, openPanel !== other, openPanel.isVisible { return openPanel }
+        return NSApp.windows.lazy.compactMap { $0 as? NSOpenPanel }.first { $0 !== other && $0.isVisible }
+    }
+
+    /// Brings an Open panel already on screen (other than `other`) to the front. False when there
+    /// is none.
+    func bringOpenPanelForward(other: NSOpenPanel? = nil) -> Bool {
+        guard let existing = visibleOpenPanel(other: other) else { return false }
+        NSApp.activate()
+        existing.makeKeyAndOrderFront(nil)
+        return true
     }
 
     /// Queues `urls` for opening. Requests arriving within a moment of each other (a Finder
@@ -210,6 +238,15 @@ enum FolderAwareDocumentController {
         typealias Super = @convention(c) (AnyObject, Selector, NSOpenPanel, [String]?, @escaping @convention(block) (Int) -> Void) -> Void
         let callSuper = unsafeBitCast(method_getImplementation(method), to: Super.self)
         let block: @convention(block) (AnyObject, NSOpenPanel, [String]?, @escaping @convention(block) (Int) -> Void) -> Void = { controller, panel, types, completion in
+            // A panel is already up (File › Open…, or this one from an earlier Dock click): bring
+            // that forward rather than stacking a second (GOTCHAS #216)
+            let broughtForward = Thread.isMainThread && MainActor.assumeIsolated {
+                DocumentOpener.shared.bringOpenPanelForward(other: panel)
+            }
+            if broughtForward {
+                completion(NSApplication.ModalResponse.cancel.rawValue)
+                return
+            }
             // AppKit sets the panel's types from these, which also decides whether it can choose
             // folders: setting `canChooseDirectories` first is undone. Nil types allow everything.
             var types = types
@@ -447,6 +484,19 @@ final class RecentItems: ObservableObject {
                 MainActor.assumeIsolated { self?.refreshFiles() }
             })
         }
+        // Right after launch AppKit may not have loaded its list yet, and nothing above comes
+        // again while the app sits idle (GOTCHAS #216): look a few more times, and whenever the
+        // menu bar is opened.
+        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: .main) { [weak self] _ in
+            for delay in [0.5, 2, 5] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { self?.refreshFiles() }
+            }
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                if (note.object as? NSMenu) === NSApp.mainMenu { self?.refreshFiles() }
+            }
+        })
     }
 
     private var limit: Int { max(NSDocumentController.shared.maximumRecentDocumentCount, 1) }
@@ -571,8 +621,8 @@ struct FileMenuCommands: Commands {
             Button("New") { NSDocumentController.shared.newDocument(nil) }
                 .keyboardShortcut("n", modifiers: .command)
             Button("Open…") {
-                // To `AppDelegate.openDocument(_:)`, whose panel also takes folders (GOTCHAS #175)
-                NSApp.sendAction(#selector(NSDocumentController.openDocument(_:)), to: nil, from: nil)
+                // Straight to the panel that also takes folders (GOTCHAS #175, #216)
+                DocumentOpener.shared.runOpenPanel()
             }
             .keyboardShortcut("o", modifiers: .command)
             // The lists are read here, not in the view: Commands only update for what their own
