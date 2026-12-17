@@ -79,7 +79,15 @@ jobs:
       # shaders then fail with "cannot execute tool 'metal'". Install it only when it's missing.
       - name: Install Metal toolchain if missing
         if: steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch'
-        run: xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+        # Apple's asset catalog sometimes refuses the request (exit 70), so retry with a growing pause.
+        run: |
+          if xcrun metal --version >/dev/null 2>&1; then echo "Metal toolchain already installed"; exit 0; fi
+          for attempt in 1 2 3 4; do
+            if xcodebuild -downloadComponent MetalToolchain && xcrun metal --version >/dev/null 2>&1; then exit 0; fi
+            if [ "$attempt" -lt 4 ]; then pause=$((attempt * 30)); echo "::warning::Metal toolchain download failed (attempt $attempt of 4); retrying in ${pause}s"; sleep "$pause"; fi
+          done
+          echo "::error::Couldn't install the Metal toolchain after 4 attempts"
+          exit 1
 
       - name: Import Signing Certificate
         if: steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch'

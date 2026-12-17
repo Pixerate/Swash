@@ -42,7 +42,15 @@ jobs:
       # Some Xcode builds on the runner image (27.3 RC) come without the Metal toolchain, and Flair's
       # shaders then fail with "cannot execute tool 'metal'". Install it only when it's missing.
       - name: Install Metal toolchain if missing
-        run: xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+        # Apple's asset catalog sometimes refuses the request (exit 70), so retry with a growing pause.
+        run: |
+          if xcrun metal --version >/dev/null 2>&1; then echo "Metal toolchain already installed"; exit 0; fi
+          for attempt in 1 2 3 4; do
+            if xcodebuild -downloadComponent MetalToolchain && xcrun metal --version >/dev/null 2>&1; then exit 0; fi
+            if [ "$attempt" -lt 4 ]; then pause=$((attempt * 30)); echo "::warning::Metal toolchain download failed (attempt $attempt of 4); retrying in ${pause}s"; sleep "$pause"; fi
+          done
+          echo "::error::Couldn't install the Metal toolchain after 4 attempts"
+          exit 1
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -192,7 +200,15 @@ jobs:
       # Some Xcode builds on the runner image (27.3 RC) come without the Metal toolchain, and Flair's
       # shaders then fail with "cannot execute tool 'metal'". Install it only when it's missing.
       - name: Install Metal toolchain if missing
-        run: xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+        # Apple's asset catalog sometimes refuses the request (exit 70), so retry with a growing pause.
+        run: |
+          if xcrun metal --version >/dev/null 2>&1; then echo "Metal toolchain already installed"; exit 0; fi
+          for attempt in 1 2 3 4; do
+            if xcodebuild -downloadComponent MetalToolchain && xcrun metal --version >/dev/null 2>&1; then exit 0; fi
+            if [ "$attempt" -lt 4 ]; then pause=$((attempt * 30)); echo "::warning::Metal toolchain download failed (attempt $attempt of 4); retrying in ${pause}s"; sleep "$pause"; fi
+          done
+          echo "::error::Couldn't install the Metal toolchain after 4 attempts"
+          exit 1
 
       # Long lines cut, as in the macOS build (GOTCHAS #184)
       - name: Build (Release, iOS Simulator, unsigned)
