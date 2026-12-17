@@ -1,5 +1,22 @@
 # swash
 
+## 1.79.4
+
+### Patch Changes
+
+- 1db49df: CI now runs the editor audit (`Tests/EditorAudit/run_audit.sh all`) on every pull request: rendering, typing and editing commands, the bubble menu, the folder window and the keystroke latency budgets. Its reports are uploaded when it fails.
+  
+  The interaction runner now keeps macOS's own autocorrect and capitals off for its run, so its writing partner checks don't depend on the Mac's settings (a CI runner has them on). The iOS test that waits for a new Mermaid block's rendering allows 30 seconds instead of 10.
+  
+  It also animates the writing partner's fixes whatever the Mac's Reduce Motion setting, since its cursor and paste checks time the animation (GOTCHAS #214).
+  
+  The bubble menu runner now takes each case's window down before the next, so a hidden window's menu can't take the next case's button presses.
+  
+  On CI the perf checks allow 1.5× their time budgets (`AUDIT_PERF_SCALE`), as the shared runner is slower than a developer Mac; the 300-line code block check gets 50 ms more there (200 ms).
+  
+  The interaction runner's context-spelling check waits for earlier editors' writing partners to settle before it starts.
+- af0cbae: The writing partner now tidies a paragraph you've left the same way whether its fixes play word by word or land at once (Reduce Motion). Typing `dont ` and two Enters to start a list removed the trailing space after "Don't" with Reduce Motion on, but without it left the space until the caret left the list too. A short line is no longer made a heading over a list or paragraph you're still starting below it, which typing at normal speed never did either. The editor audit's Swash Markdown paste check now runs with and without Reduce Motion (GOTCHAS #215).
+
 ## 1.79.3
 
 ### Patch Changes
