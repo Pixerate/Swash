@@ -33,6 +33,9 @@ enum DocumentOpener {
     private static var activeBackgroundSaveTask: Task<Void, Never>?
     private static var activeBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     private static var needsFollowUpBackgroundSave = false
+    /// Whether anything asked to open a document in this process (a link, a shared note), so
+    /// relaunching doesn't also reopen the last document over it (`LastDocumentReopener`).
+    private(set) static var hasRequestedOpen = false
 
     static var documentsFolder: URL {
         get throws {
@@ -94,6 +97,13 @@ enum DocumentOpener {
         return file
     }
 
+    /// Whether the share extension left notes that `importInbox()` will open.
+    static var inboxHasNotes: Bool {
+        guard let inbox = inboxFolder,
+              let files = try? FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil) else { return false }
+        return files.contains { $0.pathExtension.lowercased() == "md" }
+    }
+
     /// Moves notes the share extension saved into Documents; returns the newest, if any, registered
     /// with `DocumentCreation` so it opens for writing.
     @discardableResult
@@ -123,6 +133,7 @@ enum DocumentOpener {
     /// Opens `url` in the document browser, retrying briefly while the app finishes launching.
     /// Any open document is saved before the new document is picked, so unsaved edits are never lost.
     static func open(_ url: URL, attempts: Int = 10) {
+        hasRequestedOpen = true
         if let current = openDocuments().first, current.fileURL.standardizedFileURL == url.standardizedFileURL {
             return
         }
@@ -137,6 +148,19 @@ enum DocumentOpener {
             await saveOpenDocuments()
             reveal(url, in: browser)
         }
+    }
+
+    /// Opens `url` in the document browser of `scene` (the last document, reopened at launch).
+    /// Unlike `open(_:)` it doesn't count as a request that stops the last document reopening.
+    static func open(_ url: URL, in scene: UIWindowScene, attempts: Int = 10) {
+        guard openDocuments(in: scene).isEmpty, !hasRequestedOpen else { return }
+        guard let browser = scene.windows.lazy.compactMap({ findBrowser(in: $0.rootViewController) }).first else {
+            if attempts > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { open(url, in: scene, attempts: attempts - 1) }
+            }
+            return
+        }
+        reveal(url, in: browser)
     }
 
     /// Finds all open `UIDocument`s in the given view controller hierarchy.
@@ -154,6 +178,15 @@ enum DocumentOpener {
         if let presented = controller.presentedViewController, presented.presentingViewController === controller {
             findOpenDocuments(in: presented, into: &documents)
         }
+    }
+
+    /// Finds the open `UIDocument`s in one window scene.
+    static func openDocuments(in scene: UIWindowScene) -> [UIDocument] {
+        var documents: [UIDocument] = []
+        for window in scene.windows {
+            findOpenDocuments(in: window.rootViewController, into: &documents)
+        }
+        return documents
     }
 
     /// Finds all open `UIDocument`s across all connected window scenes.
