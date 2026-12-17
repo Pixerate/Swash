@@ -136,7 +136,7 @@ final class EditTextUndoTests: XCTestCase {
     // MARK: Deleting and undoing
 
     /// UIKit selects the text an undo restores. Moving the caret afterwards makes it record a step
-    /// of its own, so the next Undo takes away the restored text again (GOTCHAS #216): leave it.
+    /// of its own, so the next Undo takes away the restored text again (GOTCHAS #217): leave it.
     func testUndoingADeletionRestoresItAndTheStepBefore() throws {
         let harness = try editor("The cat", partner: .off)
         harness.caret(after: "The cat")
