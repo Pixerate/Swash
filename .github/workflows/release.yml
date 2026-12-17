@@ -75,6 +75,12 @@ jobs:
         with:
           xcode-version: '^27.1'
 
+      # Some Xcode builds on the runner image (27.3 RC) come without the Metal toolchain, and Flair's
+      # shaders then fail with "cannot execute tool 'metal'". Install it only when it's missing.
+      - name: Install Metal toolchain if missing
+        if: steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch'
+        run: xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+
       - name: Import Signing Certificate
         if: steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch'
         env:
