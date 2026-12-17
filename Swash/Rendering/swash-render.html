@@ -102,7 +102,8 @@
   }
 
   // kind: "inline" | "display" | "mermaid"
-  async function swashRender(kind, source, dark, fontSize) {
+  // zoom: a diagram drawn that many times larger, laid out as at fontSize (1 when omitted)
+  async function swashRender(kind, source, dark, fontSize, zoom) {
     document.getElementById("batch").innerHTML = "";
     const stage = document.getElementById("stage");
     stage.innerHTML = "";
@@ -115,7 +116,14 @@
         diagramCount += 1;
         const { svg } = await mermaid.render("swash-diagram-" + diagramCount, source);
         stage.innerHTML = svg;
-        swashMermaidFinish(stage.querySelector("svg"));
+        const drawn = stage.querySelector("svg");
+        swashMermaidFinish(drawn);
+        if (drawn && zoom > 1) {
+          const box = drawn.getBoundingClientRect();
+          drawn.setAttribute("width", Math.ceil(box.width * zoom));
+          drawn.setAttribute("height", Math.ceil(box.height * zoom));
+          drawn.style.width = drawn.style.height = "";
+        }
         // Mermaid leaves its measuring element behind when rendering fails part-way
         document.querySelectorAll("body > [id^='dswash-diagram']").forEach(e => e.remove());
       } else {

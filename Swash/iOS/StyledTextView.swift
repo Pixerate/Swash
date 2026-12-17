@@ -592,12 +592,20 @@ struct StyledTextView: UIViewRepresentable {
         }
 
         func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
-            (textView as? MarkdownEditingTextView)?.editMenu(for: range, suggestedActions: suggestedActions)
+            let menu = (textView as? MarkdownEditingTextView)?.editMenu(for: range, suggestedActions: suggestedActions)
+            // A selection holding an image, diagram or formula can open it full screen
+            guard let styled = textView as? StyledUITextView, let attachment = styled.viewableAttachment(in: range) else { return menu }
+            let view = UIAction(title: "View Full Screen", image: UIImage(systemName: "arrow.up.left.and.arrow.down.right")) { [weak styled] _ in
+                styled?.presentViewer(for: attachment)
+            }
+            return UIMenu(children: [UIMenu(options: .displayInline, children: [view])] + (menu?.children ?? suggestedActions))
         }
 
         func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
             // Links are edited here, not followed; the edit menu offers them instead
-            textView.isFirstResponder ? nil : defaultAction
+            // Images and diagrams open in the full-screen viewer, by the editor's own tap
+            if case .textAttachment = textItem.content { return nil }
+            return textView.isFirstResponder ? nil : defaultAction
         }
 
         /// While editing, a tap on a link places the caret like any other text, so the edit menu's
@@ -1282,9 +1290,13 @@ final class StyledUITextView: MarkdownEditingTextView {
     private var placedTables: [ObjectIdentifier: TableTextAttachment] = [:]
     /// The '+' insert affordance overlay button shown on empty line pause.
     private(set) var insertAffordanceButton: InsertAffordanceButton?
-    /// The checkbox (and diagram) tap's delegate. Not the text view itself: a scroll view is already the delegate
-    /// of its own pan and text gestures, and overriding those callbacks would filter them too.
+    /// The checkbox (and diagram and image) tap's delegate. Not the text view itself: a scroll view is already the
+    /// delegate of its own pan and text gestures, and overriding those callbacks would filter them too.
     private let taskTapFilter = TaskTapFilter()
+    /// The checkbox, diagram and image tap.
+    private(set) var taskTapRecognizer: UITapGestureRecognizer!
+    /// While writing, a double tap on a diagram or formula opens it full screen (a single tap opens its source).
+    private(set) var richBlockDoubleTapRecognizer: UITapGestureRecognizer!
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)
@@ -1293,6 +1305,12 @@ final class StyledUITextView: MarkdownEditingTextView {
         taskTapFilter.textView = self
         tap.delegate = taskTapFilter
         addGestureRecognizer(tap)
+        taskTapRecognizer = tap
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleRichBlockDoubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        doubleTap.delegate = taskTapFilter
+        addGestureRecognizer(doubleTap)
+        richBlockDoubleTapRecognizer = doubleTap
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _: UITraitCollection) in
             self.coordinator?.appearanceChanged(in: self)
         }
@@ -1796,20 +1814,77 @@ final class StyledUITextView: MarkdownEditingTextView {
             // A tap on a diagram or formula while writing opens its source, with the caret in it
             if !isFirstResponder { _ = becomeFirstResponder() }
             coordinator?.revealRichBlock(atStorage: location, in: self)
+        } else if taskTapFilter.heldFor <= Self.longestReadingTap {
+            // A long press selects, as it does elsewhere (UIKit's tap still ends after one: GOTCHAS #139)
+            openViewer(at: point)
         }
+    }
+
+    @objc private func handleRichBlockDoubleTap(_ recognizer: UITapGestureRecognizer) {
+        guard let location = richBlockLocation(at: recognizer.location(in: self)),
+              let attachment = textStorage.attribute(.attachment, at: location, effectiveRange: nil) as? ImageTextAttachment else { return }
+        presentViewer(for: attachment)
     }
 
     /// Storage location of the collapsed display-maths or Mermaid block under `point` (view
     /// coordinates) while the text can be edited, if any.
     func richBlockLocation(at point: CGPoint) -> Int? {
-        guard isEditable, layoutManager.numberOfGlyphs > 0 else { return nil }
+        guard isEditable, let (index, attachment) = imageAttachment(at: point),
+              MarkdownEditorStyler.editingCaretOffset(inRichBlock: attachment.rawMarkdown, alt: attachment.alt) != nil else { return nil }
+        return index
+    }
+
+    /// The image, diagram or formula attachment drawn under `point` (view coordinates), and its storage location.
+    func imageAttachment(at point: CGPoint) -> (Int, ImageTextAttachment)? {
+        guard layoutManager.numberOfGlyphs > 0 else { return nil }
         let containerPoint = CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top)
         let glyph = layoutManager.glyphIndex(for: containerPoint, in: textContainer)
         guard layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer).contains(containerPoint) else { return nil }
         let index = layoutManager.characterIndexForGlyph(at: glyph)
-        guard index < textStorage.length, let attachment = textStorage.attribute(.attachment, at: index, effectiveRange: nil) as? ImageTextAttachment,
-              MarkdownEditorStyler.editingCaretOffset(inRichBlock: attachment.rawMarkdown, alt: attachment.alt) != nil else { return nil }
-        return index
+        guard index < textStorage.length, let attachment = textStorage.attribute(.attachment, at: index, effectiveRange: nil) as? ImageTextAttachment else { return nil }
+        return (index, attachment)
+    }
+
+    // MARK: Full-screen viewer
+
+    /// What a single tap at `point` opens full screen: while reading, any image, diagram or formula;
+    /// while writing, an image (a diagram's tap opens its source instead).
+    func viewerTapTarget(at point: CGPoint) -> ImageTextAttachment? {
+        guard let (_, attachment) = imageAttachment(at: point) else { return nil }
+        if isEditable, MarkdownEditorStyler.editingCaretOffset(inRichBlock: attachment.rawMarkdown, alt: attachment.alt) != nil { return nil }
+        return viewerItem(for: attachment) == nil ? nil : attachment
+    }
+
+    /// The first image, diagram or formula in `range` (storage) that the viewer can show.
+    func viewableAttachment(in range: NSRange) -> ImageTextAttachment? {
+        let range = NSIntersectionRange(range, NSRange(location: 0, length: textStorage.length))
+        guard range.length > 0 else { return nil }
+        var found: ImageTextAttachment?
+        textStorage.enumerateAttribute(.attachment, in: range, options: []) { value, _, stop in
+            guard let attachment = value as? ImageTextAttachment, viewerItem(for: attachment) != nil else { return }
+            found = attachment
+            stop.pointee = true
+        }
+        return found
+    }
+
+    func viewerItem(for attachment: ImageTextAttachment) -> AttachmentViewerItem? {
+        AttachmentViewerItem.item(for: attachment, baseURL: coordinator?.parent.baseURL, dark: traitCollection.userInterfaceStyle == .dark)
+    }
+
+    /// Opens the image, diagram or formula a tap at `point` lands on full screen. Returns false when there's none.
+    @discardableResult
+    func openViewer(at point: CGPoint) -> Bool {
+        guard let attachment = viewerTapTarget(at: point) else { return false }
+        return presentViewer(for: attachment)
+    }
+
+    @discardableResult
+    func presentViewer(for attachment: ImageTextAttachment) -> Bool {
+        guard let item = viewerItem(for: attachment), let presenter = topViewController(),
+              !(presenter is AttachmentViewerController) else { return false }
+        presenter.present(AttachmentViewerController(item: item), animated: true)
+        return true
     }
 
     /// Ticking a box is an edit: it enters writing, without the keyboard (READING_AND_WRITING_PLAN.md
@@ -1819,9 +1894,9 @@ final class StyledUITextView: MarkdownEditingTextView {
         coordinator?.toggleTask(markerRange: markerRange, in: self)
     }
 
-    /// Checkboxes have their own tap.
+    /// Checkboxes have their own tap, and images and diagrams open full screen.
     override func readingTapShouldBegin(at point: CGPoint) -> Bool {
-        taskMarkerRange(at: point) == nil && super.readingTapShouldBegin(at: point)
+        taskMarkerRange(at: point) == nil && viewerTapTarget(at: point) == nil && super.readingTapShouldBegin(at: point)
     }
 
     /// Storage range of the task checkbox marker under `point` (view coordinates), if any.
@@ -1895,6 +1970,15 @@ final class StyledUITextView: MarkdownEditingTextView {
             let point = gestureRecognizer.location(in: self)
             if placedTables.values.contains(where: { $0.host?.view.frame.contains(point) == true }) { return false }
         }
+        // An image tapped to open full screen, or a diagram tapped to open its source, doesn't also move
+        // the caret or select. UIKit's tap would otherwise win while the diagram's tap waits for a double tap.
+        // UIKit's text taps (single, double and triple, and tap-and-a-half) aren't UITapGestureRecognizers.
+        let isTextTap = gestureRecognizer.name.map { $0.hasPrefix("UITextInteractionName") && $0.contains("Tap") } ?? false
+        if gestureRecognizer is UITapGestureRecognizer || isTextTap, gestureRecognizer.delegate !== taskTapFilter,
+           gestureRecognizer !== readingTapRecognizer, gestureRecognizer !== partnerTapRecognizer {
+            let point = gestureRecognizer.location(in: self)
+            if viewerTapTarget(at: point) != nil || richBlockLocation(at: point) != nil { return false }
+        }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
 
@@ -1941,14 +2025,34 @@ final class StyledUITextView: MarkdownEditingTextView {
         placedTables = current
     }
 }
-/// Lets the checkbox tap see only touches on a task checkbox.
+/// Lets the checkbox tap see only touches on a task checkbox, a diagram while writing, or what opens
+/// full screen; and the diagram double tap only touches on a diagram while writing.
 private final class TaskTapFilter: NSObject, UIGestureRecognizerDelegate {
     weak var textView: StyledUITextView?
+    /// The touch the single tap saw, when it began, and whether it was on a diagram while writing.
+    private weak var touch: UITouch?
+    private var beganAt: TimeInterval = 0
+    private var touchIsOnRichBlock = false
+
+    /// How long the single tap's touch was held, touch-down to touch-up (read at the tap's action).
+    var heldFor: TimeInterval { touch.map { $0.timestamp - beganAt } ?? 0 }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard let textView = textView else { return false }
         let point = touch.location(in: textView)
-        return textView.taskMarkerRange(at: point) != nil || textView.richBlockLocation(at: point) != nil
+        let onRichBlock = textView.richBlockLocation(at: point) != nil
+        if gestureRecognizer === textView.richBlockDoubleTapRecognizer { return onRichBlock }
+        self.touch = touch
+        beganAt = touch.timestamp
+        touchIsOnRichBlock = onRichBlock
+        return textView.taskMarkerRange(at: point) != nil || onRichBlock || textView.viewerTapTarget(at: point) != nil
+    }
+
+    /// A diagram's single tap (open its source) waits to see whether it's a double tap (full screen).
+    /// Checkboxes and images don't wait.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
+        guard let textView, gestureRecognizer === textView.taskTapRecognizer else { return false }
+        return other === textView.richBlockDoubleTapRecognizer && touchIsOnRichBlock
     }
 }
 /// The "/" menu's block types in a popover (iPad).
