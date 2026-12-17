@@ -1075,6 +1075,15 @@ class MarkdownEditingTextView: UITextView {
                 partner.dismissSuggestion(in: host)
             })
         }
+        // The system's menu offers replacements for a misspelt word but no way to keep it; the
+        // partner's marks offer Learn Spelling only for words they mark
+        if let unknown = partner.unknownWord(at: markdownSelection, in: host) {
+            actions.append(UIAction(title: "Add to Dictionary", image: UIImage(systemName: "character.book.closed")) { [weak self, weak partner, weak host] _ in
+                guard let partner, let host else { return }
+                partner.addToDictionary(unknown.word, in: host)
+                self?.redrawSpellingUnderlines()
+            })
+        }
         if !partner.marks.isEmpty, atCaret.isEmpty {
             let count = partner.marks.count
             actions.append(UIAction(title: count == 1 ? "Check 1 Mark" : "Check \(count) Marks", image: UIImage(systemName: "text.badge.checkmark")) { [weak partner, weak host] _ in

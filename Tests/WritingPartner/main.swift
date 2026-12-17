@@ -856,6 +856,19 @@ do {
     check(!memory.isDismissed(suggestion: suggestion, in: "Different text"), "Dismissal is scoped to paragraph content")
 }
 
+// An undone fix isn't a word the person chose to keep: it can still be marked, to learn or fix.
+// Dismissing (Keep as Written) does keep it for the session.
+do {
+    let memory = BandleaderSessionMemory()
+    memory.recordFeedback(JazzTextFeedbackItem(suggestionId: "s1", kind: .spelling, outcome: .undone,
+                                               original: "teh", replacement: "the"))
+    check(!memory.isKnownWord("teh"), "undoing a fix doesn't learn the word")
+    check(memory.isWordReplacementDismissed(original: "teh", replacement: "the"), "an undone fix isn't made again")
+    memory.recordFeedback(JazzTextFeedbackItem(suggestionId: "s2", kind: .spelling, outcome: .dismissed,
+                                               original: "kat", replacement: "cat"))
+    check(memory.isKnownWord("kat"), "dismissing a fix keeps the word for the session")
+}
+
 // Typography (#104): curly quotes (a switch, off by default), dashes and ellipses (learned), from the editor's checks
 do {
     let all: (PunctuationRule) -> Bool = { _ in true }

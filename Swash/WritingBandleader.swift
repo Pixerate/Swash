@@ -780,13 +780,16 @@ nonisolated final class BandleaderSessionMemory: @unchecked Sendable {
         }
     }
 
-    func dismissWord(_ original: String, replacement: String, suggestionId: String? = nil) {
+    /// Not to suggest `replacement` for `original` again this session. `learn` also treats
+    /// `original` as a word for the session (the person chose to keep it); an undo doesn't, so the
+    /// restored word can still be marked, to learn or fix.
+    func dismissWord(_ original: String, replacement: String, suggestionId: String? = nil, learn: Bool = true) {
         let pairKey = "\(original.lowercased())->\(replacement.lowercased())"
         dismissedWordReplacements.insert(pairKey)
         if let suggestionId {
             dismissedSuggestionIds.insert(suggestionId)
         }
-        learnWord(original)
+        if learn { learnWord(original) }
     }
 
     func isDismissed(suggestion: JazzTextSuggestion, in paragraph: String) -> Bool {
@@ -867,7 +870,8 @@ nonisolated final class BandleaderSessionMemory: @unchecked Sendable {
         case .dismissed, .undone:
             dismissedSuggestionIds.insert(item.suggestionId)
             if let original = item.original, !original.isEmpty {
-                dismissWord(original, replacement: item.replacement, suggestionId: item.suggestionId)
+                dismissWord(original, replacement: item.replacement, suggestionId: item.suggestionId,
+                            learn: item.outcome == .dismissed)
             }
         case .accepted, .edited, .ignored:
             break

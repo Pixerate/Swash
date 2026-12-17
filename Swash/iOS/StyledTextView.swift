@@ -342,7 +342,11 @@ struct StyledTextView: UIViewRepresentable {
                 let diff = IOSWritingPartnerHost.rawDiff(from: raw, to: edit.text)
                 writingPartner.willType(diff.replacement, inRaw: diff.range, host: host)
             }
+            // Its own undo step: merged into the keyboard's open typing group, one Undo would take
+            // back the keystrokes before it too (Return, a Backspace that unformats)
+            textView.breakUndoCoalescing()
             applyEdit(in: textView, newRawText: edit.text, rawSelection: edit.selection, actionName: actionName)
+            textView.breakUndoCoalescing()
             return true
         }
 
@@ -803,24 +807,23 @@ struct StyledTextView: UIViewRepresentable {
 
             let rawText = swashRawMarkdown(from: storage)
             textView.removeAllTableViews()
-            storage.beginEditing()
-            if storage.string != rawText {
-                storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: rawText)
-            }
-            cachedOffsetMap = nil
-            storage.setAttributes(baseAttributes, range: NSRange(location: 0, length: storage.length))
-
+            // Styled apart and copied in, so unchanged text and attachments are attribute changes
+            // only, which keep UIKit's undo history (GOTCHAS #131)
+            let styled = NSTextStorage(string: rawText, attributes: baseAttributes)
             let document = MarkdownDocument.parse(rawText, flavor: parent.flavor)
             cachedParsedDocument = (rawText, parent.flavor, document)
-            let styler = MarkdownEditorStyler(storage: storage, document: document)
+            let styler = MarkdownEditorStyler(storage: styled, document: document)
             styler.typography = parent.typography
             styler.editingSelection = textView.isEditable ? savedRawSelection : nil
             configureRichPreviews(styler, for: textView)
             styler.style()
             revealedRichBlock = styler.revealedRichBlock
             collectRichPreviews(from: styler, fullPass: true)
-            collapseAttachments(styler.attachments, shift: 0, in: textView)
+            collapseAttachments(styler.attachments, shift: 0, into: styled, in: textView)
+            storage.beginEditing()
+            Self.copy(styled, into: storage, replacing: NSRange(location: 0, length: storage.length))
             storage.endEditing()
+            cachedOffsetMap = nil
             isHighlighting = false
 
             lastBlocks = Self.blockSummaries(document, raw: rawText as NSString)
@@ -868,7 +871,6 @@ struct StyledTextView: UIViewRepresentable {
             let storageEnd = map.storageLocation(forRaw: end, roundUp: true)
             guard storageEnd >= storageStart, storageEnd <= storage.length else { return false }
             let storageRegion = NSRange(location: storageStart, length: storageEnd - storageStart)
-            let shift = start - storageStart
 
             incrementalPassCount += 1
             isHighlighting = true
@@ -876,16 +878,14 @@ struct StyledTextView: UIViewRepresentable {
             storage.enumerateAttribute(.attachment, in: storageRegion, options: []) { value, _, _ in
                 (value as? TableTextAttachment)?.host?.view.removeFromSuperview()
             }
-            // Only when the characters differ (a collapsed attachment): a character edit made outside
-            // UIKit's own input clears the text view's undo and redo history (GOTCHAS #131)
+            // The region is styled apart, from its raw text, and copied in: where its characters
+            // come out the same (an unchanged table or image collapses to the same attachment
+            // character) only attributes change. A character edit made outside UIKit's own input
+            // clears the text view's undo and redo history (GOTCHAS #131)
             let rawRegion = raw.substring(with: NSRange(location: start, length: end - start))
-            if (storage.string as NSString).substring(with: storageRegion) != rawRegion {
-                storage.replaceCharacters(in: storageRegion, with: rawRegion)
-            }
-            let region = NSRange(location: storageStart, length: end - start)
-            storage.setAttributes(baseAttributes, range: region)
+            let styled = NSTextStorage(string: rawRegion, attributes: baseAttributes)
 
-            let styler = MarkdownEditorStyler(storage: storage, document: document, storageShift: shift)
+            let styler = MarkdownEditorStyler(storage: styled, document: document, storageShift: start)
             styler.typography = parent.typography
             styler.editingSelection = textView.isEditable ? savedRawSelection : nil
             configureRichPreviews(styler, for: textView)
@@ -896,7 +896,8 @@ struct StyledTextView: UIViewRepresentable {
                 revealedRichBlock = nil
             }
             collectRichPreviews(from: styler, fullPass: false)
-            collapseAttachments(styler.attachments, shift: shift, in: textView)
+            collapseAttachments(styler.attachments, shift: start, into: styled, in: textView)
+            Self.copy(styled, into: storage, replacing: storageRegion)
             storage.endEditing()
             isHighlighting = false
 
@@ -906,9 +907,21 @@ struct StyledTextView: UIViewRepresentable {
             return true
         }
 
-        /// Replaces table and image source (raw ranges, shifted to storage) with attachments, last first.
-        private func collapseAttachments(_ requests: [EditorAttachmentRequest], shift: Int, in textView: StyledUITextView) {
-            let storage = textView.textStorage
+        /// Puts `styled` in place of `region` of `storage`: its attributes alone when the characters
+        /// are the same, so the text view's undo history stays (GOTCHAS #131).
+        static func copy(_ styled: NSAttributedString, into storage: NSTextStorage, replacing region: NSRange) {
+            guard (storage.string as NSString).substring(with: region) == styled.string else {
+                storage.replaceCharacters(in: region, with: styled)
+                return
+            }
+            styled.enumerateAttributes(in: NSRange(location: 0, length: styled.length), options: []) { attributes, range, _ in
+                storage.setAttributes(attributes, range: NSRange(location: region.location + range.location, length: range.length))
+            }
+        }
+
+        /// Replaces table and image source (raw ranges, less `shift`) in `storage` with attachments, last first.
+        private func collapseAttachments(_ requests: [EditorAttachmentRequest], shift: Int, into storage: NSTextStorage,
+                                         in textView: StyledUITextView) {
             for request in requests.sorted(by: { $0.range.location > $1.range.location }) {
                 let range = NSIntersectionRange(NSRange(location: request.range.location - shift, length: request.range.length),
                                                 NSRange(location: 0, length: storage.length))
@@ -995,6 +1008,9 @@ struct StyledTextView: UIViewRepresentable {
             }
             textView.setNeedsOverlayLayout()
             textView.refreshFormattingBarState()
+            // Undo and Redo in the toolbar read the history again: a restyle that had to rewrite
+            // characters (a new table or image) cleared it (GOTCHAS #131)
+            NotificationCenter.default.post(name: StyledUITextView.didRestyle, object: textView)
             lastStyledText = rawText
             lastFlavor = parent.flavor
             lastBaseURL = parent.baseURL
@@ -1257,6 +1273,9 @@ struct StyledTextView: UIViewRepresentable {
 /// The Edit Text text view: maps selections and edits to raw Markdown, toggles task checkboxes on
 /// tap, and hosts table attachments' SwiftUI views over the space they reserve.
 final class StyledUITextView: MarkdownEditingTextView {
+    /// Posted after each styling pass, with the text view as its object.
+    static let didRestyle = Notification.Name("SwashStyledTextViewDidRestyle")
+
     weak var coordinator: StyledTextView.Coordinator?
     private var lastLayoutWidth: CGFloat = 0
     private var lastLayoutHeight: CGFloat = 0

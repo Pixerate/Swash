@@ -2769,7 +2769,7 @@ final class WritingPartnerSession {
         sessionMemory.declineAutoFix(step.spellingWords)
         if let suggestionId = step.bandleaderSuggestionId,
            let kind = step.bandleaderSuggestionKind {
-            sessionMemory.dismissWord(step.original, replacement: step.replacement, suggestionId: suggestionId)
+            sessionMemory.dismissWord(step.original, replacement: step.replacement, suggestionId: suggestionId, learn: false)
             reportBandleaderFeedback(JazzTextFeedbackItem(
                 suggestionId: suggestionId,
                 kind: kind,
@@ -2786,10 +2786,68 @@ final class WritingPartnerSession {
         // Undo selects the restored word; put the caret back where the person was typing, after
         // the editor has restyled the change
         let caret = step.caretBefore
+        let restored = step.rangeAfter.map { NSRange(location: $0.location, length: (step.original as NSString).length) }
+        let isSpelling = !step.spellingWords.isEmpty || step.bandleaderSuggestionKind == .spelling
         DispatchQueue.main.async { [weak self] in
             guard let self, let host = self.currentHost else { return }
             let length = (host.partnerRawText as NSString).length
             host.setPartnerRawSelection(NSRange(location: min(caret, length), length: 0), scrollToVisible: false)
+            // The word is back as it was typed, and still not a word: mark it, with Learn Spelling
+            if isSpelling, let restored { self.markRestoredWord(in: restored, original: step.original, host: host) }
+        }
+    }
+
+    /// Marks the misspelt words in `range` once an undo has put `original` back there: the fix is
+    /// declined for the session, but the word still isn't one, so it's marked to fix, keep or learn.
+    /// Unlike the as-you-type check, the word the caret is in is marked too.
+    func markRestoredWord(in range: NSRange, original: String, host: any WritingPartnerHost) {
+        guard effectiveMode != .off, !isPaused, host.partnerCanEdit, host.partnerFlavor != .slack,
+              WritingPartnerDefaults.suggestions(defaults), WritingPartnerDefaults.spelling(defaults) else { return }
+        let raw = host.partnerRawText
+        let ns = raw as NSString
+        guard NSMaxRange(range) <= ns.length, ns.substring(with: range) == original else { return }
+        let edits = PunctuateVoice.unknownWordEdits(
+            text: raw, range: range, document: host.partnerDocument(for: raw),
+            misspellings: { [weak self, weak host] text, range in
+                (host?.partnerMisspellings(in: text, range: range) ?? []).filter {
+                    self?.sessionMemory.isKnownWord((text as NSString).substring(with: $0.range)) != true
+                }
+            }
+        ).filter { edit in !marks.contains { NSIntersectionRange($0.range, edit.range).length > 0 } }
+        if !edits.isEmpty { addMarks(edits, in: host) }
+    }
+
+    /// Add to Dictionary: the word the caret is in (or the selection), when the spell checker doesn't
+    /// know it. Nil otherwise, so the menu doesn't offer it.
+    func unknownWord(at selection: NSRange, in host: any WritingPartnerHost) -> (range: NSRange, word: String)? {
+        let raw = host.partnerRawText
+        let ns = raw as NSString
+        guard NSMaxRange(selection) <= ns.length else { return nil }
+        let word = selection.length > 0 ? selection : PunctuateVoice.word(around: selection, in: ns)
+        guard word.length > 1, NSMaxRange(word) <= ns.length else { return nil }
+        let text = ns.substring(with: word)
+        guard !text.contains(where: { $0.isWhitespace }),
+              let missed = host.partnerMisspellings(in: raw, range: word).first, missed.range == word,
+              !sessionMemory.isKnownWord(text) else { return nil }
+        return (word, text)
+    }
+
+    /// Adds `word` to the person's dictionary and takes away any mark on it.
+    func addToDictionary(_ word: String, in host: any WritingPartnerHost) {
+        host.partnerLearnSpelling(word)
+        sessionMemory.learnWord(word)
+        let raw = host.partnerRawText as NSString
+        let before = marks.count
+        marks.removeAll { mark in
+            mark.edit.rules.contains(.spelling) && NSMaxRange(mark.range) <= raw.length
+                && raw.substring(with: mark.range).caseInsensitiveCompare(word) == .orderedSame
+        }
+        if marks.count != before {
+            if let active = activeMarkID, !marks.contains(where: { $0.id == active }) {
+                activeMarkID = nil
+                suggestions.removeAll { $0.markID == active }
+            }
+            refreshMarks(in: host)
         }
     }
 }
