@@ -39,6 +39,11 @@ jobs:
         with:
           xcode-version: '^27.1'
 
+      # Some Xcode builds on the runner image (27.3 RC) come without the Metal toolchain, and Flair's
+      # shaders then fail with "cannot execute tool 'metal'". Install it only when it's missing.
+      - name: Install Metal toolchain if missing
+        run: xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
@@ -183,6 +188,11 @@ jobs:
         uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: '^27.1'
+
+      # Some Xcode builds on the runner image (27.3 RC) come without the Metal toolchain, and Flair's
+      # shaders then fail with "cannot execute tool 'metal'". Install it only when it's missing.
+      - name: Install Metal toolchain if missing
+        run: xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
 
       # Long lines cut, as in the macOS build (GOTCHAS #184)
       - name: Build (Release, iOS Simulator, unsigned)
