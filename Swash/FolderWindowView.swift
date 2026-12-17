@@ -197,7 +197,7 @@ private struct FolderBrowserView: View {
 
     /// What the split view sees. Only the Sidebar button and menu actions show the sidebar; a value
     /// SwiftUI writes back (after a resize or a display waking) only records a collapse, so the
-    /// sidebar never opens by itself (GOTCHAS #217).
+    /// sidebar never opens by itself (GOTCHAS #218).
     private var splitViewVisibility: Binding<NavigationSplitViewVisibility> {
         Binding(
             get: { columnVisibility },

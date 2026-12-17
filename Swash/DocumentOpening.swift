@@ -72,7 +72,7 @@ final class DocumentOpener {
     /// menu item ahead of SwiftUI's document controller, which can't be subclassed (GOTCHAS #175).
     ///
     /// Called directly by the menu items rather than sent up the responder chain, which could find
-    /// no taker and do nothing (GOTCHAS #217). A panel that is already up, this one or the one
+    /// no taker and do nothing (GOTCHAS #218). A panel that is already up, this one or the one
     /// AppKit shows at launch, is brought to the front instead of opening a second.
     func runOpenPanel(contentTypes: [UTType] = SwashDocument.readableContentTypes) {
         NSApp.activate()
@@ -239,7 +239,7 @@ enum FolderAwareDocumentController {
         let callSuper = unsafeBitCast(method_getImplementation(method), to: Super.self)
         let block: @convention(block) (AnyObject, NSOpenPanel, [String]?, @escaping @convention(block) (Int) -> Void) -> Void = { controller, panel, types, completion in
             // A panel is already up (File › Open…, or this one from an earlier Dock click): bring
-            // that forward rather than stacking a second (GOTCHAS #217)
+            // that forward rather than stacking a second (GOTCHAS #218)
             let broughtForward = Thread.isMainThread && MainActor.assumeIsolated {
                 DocumentOpener.shared.bringOpenPanelForward(other: panel)
             }
@@ -485,7 +485,7 @@ final class RecentItems: ObservableObject {
             })
         }
         // Right after launch AppKit may not have loaded its list yet, and nothing above comes
-        // again while the app sits idle (GOTCHAS #217): look a few more times, and whenever the
+        // again while the app sits idle (GOTCHAS #218): look a few more times, and whenever the
         // menu bar is opened.
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: .main) { [weak self] _ in
             for delay in [0.5, 2, 5] {
@@ -621,7 +621,7 @@ struct FileMenuCommands: Commands {
             Button("New") { NSDocumentController.shared.newDocument(nil) }
                 .keyboardShortcut("n", modifiers: .command)
             Button("Open…") {
-                // Straight to the panel that also takes folders (GOTCHAS #175, #217)
+                // Straight to the panel that also takes folders (GOTCHAS #175, #218)
                 DocumentOpener.shared.runOpenPanel()
             }
             .keyboardShortcut("o", modifiers: .command)
