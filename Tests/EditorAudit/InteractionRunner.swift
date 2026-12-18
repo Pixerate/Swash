@@ -632,6 +632,31 @@ struct InteractionRunner {
                 expect: "selectionCleared=true heightFits=true tableKept=true")
         }
 
+        // A table wider than the editor fits it: the widest columns narrow and their cells wrap,
+        // the attachment is as tall as the wrapped table, and a wider editor fits it again
+        do {
+            let long = "A long cell that keeps going well past the width of the editor so that it has to wrap onto more lines"
+            let b = TextBox("| Name | Description | Notes |\n|---|---|---|\n| One | \(long) | \(long) |\n\nAfter table.")
+            let tv = makeEditor(b)
+            tv.display(); pump(0.3)
+            var table: TableTextAttachment? = nil
+            tv.textStorage!.enumerateAttribute(.attachment, in: NSRange(location: 0, length: tv.textStorage!.length), options: []) { v, _, stop in
+                if let t = v as? TableTextAttachment { table = t; stop.pointee = true }
+            }
+            let hosting = table?.cell.hostingView
+            let container = tv.textContainer!.size.width
+            let fits = hosting.map { $0.fittingSize.width <= container + 0.5 } ?? false
+            let heightFits = hosting.map { abs($0.frame.height - ceil(max(44, $0.fittingSize.height))) < 1 } ?? false
+            let wrapped = (hosting?.frame.height ?? 0) > 120
+            let natural: [CGFloat] = [110, 700, 700]
+            let fitted = InteractiveTableView.fittedColumnWidths(natural, available: 500, wordWidths: [60, 90, 90], minimum: 80)
+            let narrow = InteractiveTableView.fittedColumnWidths(natural, available: 200, wordWidths: [60, 90, 90], minimum: 80)
+            let roomy = InteractiveTableView.fittedColumnWidths(natural, available: 2000, minimum: 80)
+            log("table-fits-editor-width", b.text,
+                "fits=\(fits) heightFits=\(heightFits) wrapped=\(wrapped) fitted=\(fitted.map { Int($0) }) narrow=\(narrow.map { Int($0) }) roomy=\(roomy == natural)",
+                expect: "fits=true heightFits=true wrapped=true fitted=[110, 195, 195] narrow=[80, 80, 80] roomy=true")
+        }
+
         // Focus mode and typewriter scrolling
         do { let text = "One sentence. Two three here. Four." as NSString
              let caret = NSRange(location: text.range(of: "three").location, length: 0)

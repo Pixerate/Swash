@@ -1,5 +1,5 @@
 {
-  "originHash" : "17b7bccac027062320b7f55ae2bf444161908e95f04d86fca6ed62c31f46d8af",
+  "originHash" : "48a404da778f2390414a1c0b6c4155ea2a28a5e8c373d0808d7c01874c4f554d",
   "pins" : [
     {
       "identity" : "editor",
@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Pixerate/PixerateAccount",
       "state" : {
-        "revision" : "9b09abb44fbf40963e988d57f3d215f958eee64a",
-        "version" : "0.5.2"
+        "revision" : "46337722d75160689ae6b991654db6bbe30c452f",
+        "version" : "0.6.0"
       }
     },
     {

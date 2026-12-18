@@ -48,6 +48,10 @@ struct InteractiveTableView: View {
     var onRequestEditing: (() -> Bool)? = nil
     /// Cell text size; follows Settings › Text Size (`EditorTypography.tableFontSize`).
     var fontSize: CGFloat = CellTextField.defaultFontSize
+    /// Width the table has to fit in (the Mac editor's text container). When the columns' natural
+    /// widths add up to more, the widest columns narrow and their cells wrap (`fittedColumnWidths`).
+    /// Nil keeps every column at its natural width, scrolling sideways when that's too wide.
+    var availableWidth: CGFloat? = nil
 
     @State private var headers: [String]
     @State private var alignments: [TableAlignment]
@@ -64,7 +68,7 @@ struct InteractiveTableView: View {
     }
 
     init(tableData: MarkdownTableData, flavor: MarkdownFlavor, isEditable: Bool = true, reservesEditingSpace: Bool? = nil,
-         fontSize: CGFloat = CellTextField.defaultFontSize,
+         fontSize: CGFloat = CellTextField.defaultFontSize, availableWidth: CGFloat? = nil,
          onChange: ((MarkdownTableData) -> Void)? = nil, onBeginEditing: (() -> Void)? = nil,
          onRequestEditing: (() -> Bool)? = nil) {
         self.initialData = tableData
@@ -72,6 +76,7 @@ struct InteractiveTableView: View {
         self.isEditable = isEditable
         self.reservesEditingSpace = reservesEditingSpace ?? isEditable
         self.fontSize = fontSize
+        self.availableWidth = availableWidth
         self.onChange = onChange
         self.onBeginEditing = onBeginEditing
         self.onRequestEditing = onRequestEditing
@@ -165,30 +170,79 @@ struct InteractiveTableView: View {
     }
 
     // MARK: - Column Sizing
+    /// Narrowest a column gets when the table is fitted to `availableWidth`.
+    static let minimumFittedColumnWidth: CGFloat = 80
+    /// Widest a column's longest word keeps it when the table is fitted (a long URL still wraps).
+    static let maximumWordColumnWidth: CGFloat = 200
+
     private var columnWidths: [CGFloat] {
+        let (natural, words) = measuredColumns
+        // Each column but the last is followed by a 1 pt divider
+        let dividers = CGFloat(max(0, headers.count - 1))
+        return Self.fittedColumnWidths(natural, available: availableWidth.map { $0 - dividers },
+                                       wordWidths: words, minimum: Self.minimumFittedColumnWidth)
+    }
+
+    /// Column widths that fit in `available`: when the natural widths add up to more, the widest
+    /// columns narrow first, to a common width, and columns narrower than that keep their width.
+    /// A column keeps room for its longest word (`wordWidths`) while that fits, so words don't
+    /// break; past that, none goes below `minimum`, and when even that doesn't fit, the table
+    /// scrolls sideways.
+    static func fittedColumnWidths(_ natural: [CGFloat], available: CGFloat?, wordWidths: [CGFloat] = [],
+                                   minimum: CGFloat) -> [CGFloat] {
+        guard let available, natural.reduce(0, +) > available else { return natural }
+        let flatFloors = natural.map { min($0, minimum) }
+        let wordFloors = natural.indices.map { i in
+            min(natural[i], max(minimum, min(i < wordWidths.count ? wordWidths[i] : 0, maximumWordColumnWidth)))
+        }
+        guard let floors = [wordFloors, flatFloors].first(where: { $0.reduce(0, +) < available }) else {
+            return flatFloors
+        }
+        func total(cappedAt cap: CGFloat) -> CGFloat {
+            natural.indices.reduce(0) { $0 + min(natural[$1], max(cap, floors[$1])) }
+        }
+        // The widest cap that fits, in whole points
+        var low: CGFloat = 0, high = natural.max() ?? 0
+        while high - low > 0.5 {
+            let mid = (low + high) / 2
+            if total(cappedAt: mid) <= available { low = mid } else { high = mid }
+        }
+        let cap = total(cappedAt: floor(high)) <= available ? floor(high) : floor(low)
+        return natural.indices.map { min(natural[$0], max(cap, floors[$0])) }
+    }
+
+    /// Each column's natural width (its widest cell on one line) and the width its longest word
+    /// needs, both with the cell's padding.
+    private var measuredColumns: (natural: [CGFloat], words: [CGFloat]) {
         let headerFont = PlatformFont.systemFont(ofSize: fontSize, weight: .bold)
         let rowFont = PlatformFont.systemFont(ofSize: fontSize, weight: .regular)
         let cellPadding: CGFloat = 24 // 12 pt leading + 12 pt trailing
         let menuWidth: CGFloat = reservesEditingSpace ? 18 : 0 // 14 pt menu button + 4 pt spacing
         let minColWidth: CGFloat = 110
 
-        return (0..<headers.count).map { colIndex in
-            let headerText = headers[colIndex]
-            var maxContentWidth = ceil((headerText as NSString).size(withAttributes: [.font: headerFont]).width) + menuWidth
-
-            for row in rows {
-                if colIndex < row.count {
-                    let cellText = row[colIndex]
-                    if !cellText.isEmpty {
-                        let textWidth = ceil((cellText as NSString).size(withAttributes: [.font: rowFont]).width)
-                        if textWidth > maxContentWidth {
-                            maxContentWidth = textWidth
-                        }
-                    }
-                }
-            }
-            return max(minColWidth, maxContentWidth + cellPadding)
+        func width(_ text: String, _ font: PlatformFont) -> CGFloat {
+            ceil((text as NSString).size(withAttributes: [.font: font]).width)
         }
+        /// The longest word as shown: link targets and emphasis markers take no room.
+        func longestWord(_ text: String, _ font: PlatformFont) -> CGFloat {
+            let shown = text.replacingOccurrences(of: "\\]\\([^)]*\\)", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "[*_`\\[\\]~]", with: "", options: .regularExpression)
+            return shown.split(whereSeparator: \.isWhitespace).reduce(0) { max($0, width(String($1), font)) }
+        }
+
+        var natural: [CGFloat] = [], words: [CGFloat] = []
+        for colIndex in 0..<headers.count {
+            let headerText = headers[colIndex]
+            var maxContentWidth = width(headerText, headerFont) + menuWidth
+            var maxWordWidth = longestWord(headerText, headerFont) + menuWidth
+            for row in rows where colIndex < row.count && !row[colIndex].isEmpty {
+                maxContentWidth = max(maxContentWidth, width(row[colIndex], rowFont))
+                maxWordWidth = max(maxWordWidth, longestWord(row[colIndex], rowFont))
+            }
+            natural.append(max(minColWidth, maxContentWidth + cellPadding))
+            words.append(maxWordWidth + cellPadding)
+        }
+        return (natural, words)
     }
 
     // MARK: - Header View
@@ -198,7 +252,8 @@ struct InteractiveTableView: View {
                 let alignment = colIndex < alignments.count ? alignments[colIndex] : .defaultAlignment
                 let colWidth = colIndex < widths.count ? widths[colIndex] : 110
                 
-                HStack(spacing: 4) {
+                // Top-aligned, so the menu stays on the first line of a wrapped header
+                HStack(alignment: .top, spacing: 4) {
                     cellContent(text: headers[colIndex], index: CellIndex(row: -1, col: colIndex), isHeader: true)
                     
                     if reservesEditingSpace {
@@ -223,7 +278,7 @@ struct InteractiveTableView: View {
                         .menuStyle(.borderlessButton)
                         #endif
                         .menuIndicator(.hidden)
-                        .frame(width: 14)
+                        .frame(width: 14, height: CellTextField.lineHeight(fontSize))
                         // Always laid out, so showing it doesn't reflow the header
                         .opacity(showsMenu ? 1 : 0)
                         .allowsHitTesting(showsMenu)
@@ -232,6 +287,8 @@ struct InteractiveTableView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .frame(width: colWidth, alignment: frameAlignment(for: alignment))
+                // A row is as tall as its tallest cell; the others fill it, top-aligned
+                .frame(maxHeight: .infinity, alignment: .top)
                 .onHover { hovering in
                     if hovering { hoveredColumn = colIndex }
                 }
@@ -256,6 +313,7 @@ struct InteractiveTableView: View {
                 }
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .background(Color.secondary.opacity(0.12))
     }
 
@@ -273,6 +331,7 @@ struct InteractiveTableView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .frame(width: colWidth, alignment: frameAlignment(for: alignment))
+                    .frame(maxHeight: .infinity, alignment: .top)
                     .contextMenu {
                         if isEditable {
                             Button("Insert Row Above") { insertRow(at: rowIndex) }
@@ -294,6 +353,7 @@ struct InteractiveTableView: View {
                 }
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .background(rowIndex % 2 == 1 ? Color.secondary.opacity(0.04) : Color.clear)
     }
 
@@ -324,7 +384,9 @@ struct InteractiveTableView: View {
                 .equatable()
                 .font(.system(size: fontSize, weight: isHeader ? .bold : .regular))
                 .foregroundColor(.primary)
-                .frame(height: CellTextField.lineHeight(fontSize))
+                // Wraps within its column; at least one line tall, like the edit cell
+                .multilineTextAlignment(textAlignment(for: index.col < alignments.count ? alignments[index.col] : .defaultAlignment))
+                .frame(minHeight: CellTextField.lineHeight(fontSize), alignment: .top)
                 .contentShape(Rectangle())
                 .onTapGesture {
                     // Editing a cell while reading enters writing as the cell takes focus
@@ -458,6 +520,14 @@ struct InteractiveTableView: View {
         }
     }
 
+    private func textAlignment(for alignment: TableAlignment) -> TextAlignment {
+        switch alignment {
+        case .left, .defaultAlignment: return .leading
+        case .center: return .center
+        case .right: return .trailing
+        }
+    }
+
     private func alignmentIcon(for alignment: TableAlignment) -> String {
         switch alignment {
         case .left, .defaultAlignment: return "text.alignleft"
@@ -504,7 +574,7 @@ struct CellTextField: View {
             onNextCell: onNextCell,
             onPrevCell: onPrevCell
         )
-        .frame(height: Self.lineHeight(fontSize))
+        // As tall as its wrapped text (`CellTextView.sizeThatFits`)
         #else
         IOSCellTextView(
             text: $text,
@@ -764,7 +834,8 @@ struct CellTextView: NSViewRepresentable {
         textView.isStyled = true
         textView.flavor = flavor
         textView.drawsBackground = false
-        textView.isVerticallyResizable = true
+        // SwiftUI sizes it (`sizeThatFits`), so it doesn't resize itself as text wraps
+        textView.isVerticallyResizable = false
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.font = NSFont.systemFont(ofSize: fontSize, weight: isHeader ? .bold : .regular)
@@ -799,6 +870,22 @@ struct CellTextView: NSViewRepresentable {
         }
     }
 
+    /// The cell's text wraps at the column's width: as tall as its laid-out lines, and at least
+    /// one line, like the display cell (`CellTextField.lineHeight`).
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView textView: NSTextView, context: Context) -> CGSize? {
+        let width = proposal.width ?? (textView.bounds.width > 0 ? textView.bounds.width : 120)
+        let lineHeight = CellTextField.lineHeight(fontSize)
+        guard let layoutManager = textView.layoutManager, let textContainer = textView.textContainer else {
+            return CGSize(width: width, height: lineHeight)
+        }
+        if textContainer.containerSize.width != width {
+            textContainer.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
+        }
+        layoutManager.ensureLayout(for: textContainer)
+        let used = ceil(layoutManager.usedRect(for: textContainer).height)
+        return CGSize(width: width, height: max(lineHeight, used))
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
     }
@@ -818,6 +905,8 @@ struct CellTextView: NSViewRepresentable {
             self.currentTextView = textView
             parent.text = textView.string
             highlightCellText(in: textView)
+            // A line more or less: SwiftUI asks `sizeThatFits` again
+            textView.invalidateIntrinsicContentSize()
         }
 
         func textDidEndEditing(_ notification: Notification) {
@@ -1124,8 +1213,16 @@ final class TableAttachmentCell: NSTextAttachmentCell {
         return NSRect(x: 0, y: 0, width: width, height: height)
     }
     
+    /// The text container's width the table was last measured at; the table fits its columns to it.
+    private var layoutWidth: CGFloat?
+
     @MainActor private func height(forWidth width: CGFloat) -> CGFloat {
         if let measured = measured, measured.data == tableData, measured.width == width { return measured.height }
+        if layoutWidth != width {
+            // The window resized (or this is the first layout): refit the columns
+            layoutWidth = width
+            hostingView?.rootView = makeRootView()
+        }
         let fitting: CGFloat
         if let hostingView {
             hostingView.frame.size.width = width
@@ -1157,6 +1254,7 @@ final class TableAttachmentCell: NSTextAttachmentCell {
             isEditable: isTableEditable,
             reservesEditingSpace: true,
             fontSize: fontSize,
+            availableWidth: layoutWidth,
             onChange: { [weak self] newTableData in
                 DispatchQueue.main.async {
                     guard let self = self else { return }
@@ -1337,6 +1435,29 @@ final class TableTextAttachment: NSTextAttachment, RawMarkdownAttachment {
                 return true
             }
         )
+    }
+    .padding()
+}
+
+/// A table wider than the space it has, as in a narrow Mac editor: the widest columns narrow and
+/// their cells wrap. Drag the slider to see the columns re-fit, as they do when the window resizes.
+#Preview("Interactive Table - Fitted to Width", traits: .sizeThatFitsLayout) {
+    @Previewable @State var width: CGFloat = 420
+    VStack(alignment: .leading) {
+        Slider(value: $width, in: 260...900) { Text("Width") }
+        InteractiveTableView(
+            tableData: MarkdownTableData(
+                headers: ["Feature", "Description", "Status"],
+                alignments: [.left, .left, .center],
+                rows: [
+                    ["Wrapping", "Cells wrap their text instead of scrolling sideways when the table is wider than the window", "Done"],
+                    ["Tab", "Moves to the next cell", "Done"]
+                ]
+            ),
+            flavor: .github,
+            availableWidth: width
+        )
+        .frame(width: width, alignment: .leading)
     }
     .padding()
 }
