@@ -65,7 +65,12 @@ private struct FolderBrowserView: View {
     /// open file's heading outline.
     enum SidebarMode: Hashable { case files, search, outline }
     @State private var mode: SidebarMode = .files
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    /// Whether the sidebar is shown, kept with the window's scene so it comes back as it was left.
+    @SceneStorage("folderSidebarShown") private var sidebarShown = true
+    private var columnVisibility: NavigationSplitViewVisibility {
+        get { sidebarShown ? .all : .detailOnly }
+        nonmutating set { sidebarShown = newValue != .detailOnly }
+    }
     @State private var outline = DocumentOutlineState()
     @State private var query = ""
     @FocusState private var queryFocused: Bool
@@ -83,7 +88,7 @@ private struct FolderBrowserView: View {
 
     /// The split view with its title and sidebar button, apart from `body` so it type-checks quickly.
     private var splitView: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
+        NavigationSplitView(columnVisibility: splitViewVisibility) {
             sidebar
         } detail: {
             detail
@@ -188,6 +193,16 @@ private struct FolderBrowserView: View {
             .help(columnVisibility != .detailOnly ? "Hide the sidebar" : "Show the sidebar")
         }
         .customizationBehavior(.disabled)
+    }
+
+    /// What the split view sees. Only the Sidebar button and menu actions show the sidebar; a value
+    /// SwiftUI writes back (after a resize or a display waking) only records a collapse, so the
+    /// sidebar never opens by itself (GOTCHAS #218).
+    private var splitViewVisibility: Binding<NavigationSplitViewVisibility> {
+        Binding(
+            get: { columnVisibility },
+            set: { visibility in if visibility == .detailOnly { sidebarShown = false } }
+        )
     }
 
     private var isSidebarShown: Binding<Bool> {
