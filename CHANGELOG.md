@@ -1,5 +1,22 @@
 # swash
 
+## 1.82.0
+
+### Minor Changes
+
+- a3424fa: On iPhone and iPad, the formats on the keyboard bar now stay put. A format you use is added at the end of the bar the first time and keeps its place after that, instead of jumping to the front each time and pushing older ones off. The bar holds up to ten (it scrolls on an iPhone); when it's full, the least-used item makes way. Long-press an item and choose Remove from Bar to take it off, and Settings › Writing › Reset Keyboard Bar puts the defaults back. The bar you had is kept, in the order it was last shown.
+  
+  With the writing partner on, the keyboard's QuickType suggestions now show in the shortcuts bar again. The partner still turns off inline predictions, which write at the caret.
+  
+  The Insert panel has a Divider, which inserts a horizontal rule (`---`) with a blank line above it, so it never turns the line above into a heading, and puts the caret on the line below.
+
+### Patch Changes
+
+- a1ff058: CI: retry the Metal toolchain download up to 4 times when Apple's asset catalog refuses it, so a transient error no longer fails the app builds.
+- 8ec979f: iPad and iPhone: Undo works again after typing near a table or image (restyling no longer wipes the undo history) and a Backspace that removes list formatting is its own undo step. Undoing a writing-partner spelling fix now leaves the word marked, with Learn Spelling, instead of quietly treating it as a word; and the edit menu offers Add to Dictionary for a misspelt word.
+- 9a62d90: Tables in the Mac editor now fit the window: when a table is wider than the text, its widest columns narrow and their cells wrap onto more lines instead of the table scrolling sideways. Cells grow as you type into them, and tables re-fit when the window is resized. A table scrolls sideways only when even narrow columns can't fit.
+- 6e84330: Swash's calls to pixerate.com now send `X-Pixerate-Client: swash` (PixerateAccount 0.6.0), so the stats app counts its model calls under Swash rather than Pixerate.
+
 ## 1.81.0
 
 ### Minor Changes
