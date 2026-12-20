@@ -125,7 +125,14 @@ struct BubbleRunner {
             let r = (tv.string as NSString).range(of: c.select)
             TestHooks.state = "NO MENU"; TestHooks.onAction = nil; TestHooks.onCode = nil; TestHooks.onHeading = nil; TestHooks.onLink = nil; tv.setSelectedRange(c.caret ? NSRange(location: r.location, length: 0) : r)
             NotificationCenter.default.post(name: NSTextView.didChangeSelectionNotification, object: tv)
-            pump(0.5)
+            let menuDeadline = Date().addingTimeInterval(3.0)
+            let needsAction = c.press != nil && c.press != "KEY"
+            while Date() < menuDeadline {
+                pump(0.05)
+                if TestHooks.state != "NO MENU" && (!needsAction || TestHooks.onAction != nil) {
+                    break
+                }
+            }
             snapshot(win, outDir.appendingPathComponent("\(c.id)-menu.png"))
             out += "## \(c.id)\nINPUT: \(c.md.debugDescription)  SELECT: \(c.select.debugDescription) (storage range \(r))\n"
             out += "STATE: \(TestHooks.state)\n"
@@ -151,10 +158,17 @@ struct BubbleRunner {
                 else if press == "CODE" { TestHooks.onCode?(CodeFormat.allCases.first { $0.languageSignifier == c.arg } ?? .inline) }
                 else if press == "LINK" { TestHooks.onLink?(c.arg!) }
                 else if let a = actions[press] { TestHooks.onAction?(a) }
-                pump(0.6)
+                if let expected = c.expect {
+                    let resultDeadline = Date().addingTimeInterval(2.0)
+                    while Date() < resultDeadline && box.doc.text != expected {
+                        pump(0.05)
+                    }
+                } else {
+                    pump(0.6)
+                }
                 out += "PRESSED \(press)\(c.arg.map { "(" + $0 + ")" } ?? "") → RESULT: \(box.doc.text.debugDescription)\n"
                 if let expected = c.expect, box.doc.text != expected {
-                    failures.append("\(c.id): expected \(expected.debugDescription), got \(box.doc.text.debugDescription)")
+                    failures.append("\(c.id): expected \(expected.debugDescription), got \(box.doc.text.debugDescription) (state=\(TestHooks.state), hasAction=\(TestHooks.onAction != nil))")
                 }
                 snapshot(win, outDir.appendingPathComponent("\(c.id)-after.png"))
                 if c.id.hasPrefix("undo-") {
