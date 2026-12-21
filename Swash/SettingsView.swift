@@ -318,6 +318,7 @@ private struct UpdatesSettingsView: View {
 /// Formatting and Spelling have no switches: every rule is on and learns from ⌘Z.
 private struct WritingPartnerSettingsView: View {
     @AppStorage(WritingPartnerDefaults.mode) private var mode: WritingPartnerMode = .copyedit
+    @AppStorage(WritingPartnerDefaults.ghostwriteStyle) private var ghostwriteStyle: JazzGhostwriteStyle = .general
     @AppStorage("markdownFlavor") private var defaultFlavor: MarkdownFlavor = .github
     private let activeVoice = WritingPartnerActiveVoice.shared
     @State private var proseStats = WritingPartnerStats.load(voice: .punctuate)
@@ -390,6 +391,10 @@ private struct WritingPartnerSettingsView: View {
 
             Section {
                 WritingPartnerDefaultModePicker(mode: $mode)
+                if access.isSubscribed || effectiveMode == .ghostwrite {
+                    WritingPartnerGhostwriteStylePicker(style: $ghostwriteStyle)
+                        .disabled(effectiveMode == .off)
+                }
                 Toggle(isOn: $suggestions) {
                     Text("Suggestions")
                     Text("Underlines fixes it isn't sure of instead of making them. Review with ⌥⌘' or the count in the status bar.")

@@ -16,6 +16,7 @@ import PixerateStore
 
 struct IOSWritingPartnerSettingsSections: View {
     @AppStorage(WritingPartnerDefaults.mode) private var mode: WritingPartnerMode = .copyedit
+    @AppStorage(WritingPartnerDefaults.ghostwriteStyle) private var ghostwriteStyle: JazzGhostwriteStyle = .general
     @AppStorage("markdownFlavor") private var defaultFlavor: MarkdownFlavor = .github
     @AppStorage(WritingPartnerDefaults.curlyQuotes) private var curlyQuotes = false
     @AppStorage(WritingPartnerDefaults.suggestions) private var suggestions = true
@@ -59,6 +60,10 @@ struct IOSWritingPartnerSettingsSections: View {
     var body: some View {
         Section {
             WritingPartnerDefaultModePicker(mode: Binding(get: { activeStoredMode }, set: { mode = $0 }))
+            if access.isSubscribed || effectiveMode == .ghostwrite {
+                WritingPartnerGhostwriteStylePicker(style: $ghostwriteStyle)
+                    .disabled(effectiveMode == .off)
+            }
         }
         if effectiveMode.isOn {
             onSections

@@ -60,6 +60,30 @@ struct WritingPartnerDefaultModePicker: View {
     .frame(width: 460)
 }
 
+/// Optional writing-craft style brief selector for Ghostwrite mode (#511).
+struct WritingPartnerGhostwriteStylePicker: View {
+    @Binding var style: JazzGhostwriteStyle
+
+    var body: some View {
+        Picker(selection: $style) {
+            ForEach(JazzGhostwriteStyle.allCases) { option in
+                Text(option.title).tag(option)
+            }
+        } label: {
+            Text("Ghostwrite Style")
+            Text(style.summary)
+        }
+    }
+}
+
+#Preview("Ghostwrite style picker", traits: .sizeThatFitsLayout) {
+    @Previewable @State var style = JazzGhostwriteStyle.general
+    Form {
+        WritingPartnerGhostwriteStylePicker(style: $style)
+    }
+    .frame(width: 460)
+}
+
 #if os(iOS)
 /// Opens the Swash Pro paywall from an iPadOS hardware-keyboard menu command (GOTCHAS #142).
 struct ProPaywallAction {

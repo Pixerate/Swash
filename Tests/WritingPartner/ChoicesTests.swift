@@ -78,4 +78,30 @@ func runChoicesTests() {
     // Clamped inside the visible width
     let right = PartnerCallout.place(size: size, anchor: CGRect(x: 580, y: 100, width: 15, height: 18), avoiding: nil, visible: visible)
     check(right.frame.maxX <= visible.maxX - 8, "Kept inside the visible width")
+
+    // Ghostwrite writing style enum, defaults, and request encoding (#511)
+    check(JazzGhostwriteStyle.allCases.map(\.rawValue) == ["general", "business", "technical", "narrative", "persuasive"],
+          "JazzGhostwriteStyle raw values match @pixerate/jazz")
+    let suiteName = "swash-ghostwrite-style-tests-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    check(WritingPartnerDefaults.ghostwriteStyle(defaults) == .general, "Ghostwrite style defaults to general")
+    defaults.set(JazzGhostwriteStyle.technical.rawValue, forKey: WritingPartnerDefaults.ghostwriteStyle)
+    check(WritingPartnerDefaults.ghostwriteStyle(defaults) == .technical, "Ghostwrite style persists valid selection")
+    defaults.set("invalid", forKey: WritingPartnerDefaults.ghostwriteStyle)
+    check(WritingPartnerDefaults.ghostwriteStyle(defaults) == .general, "Unknown Ghostwrite style falls back to general")
+
+    let req = JazzTextLeadRequest(paragraph: "Check release notes.", engagementMode: .ghostwrite, ghostwriteStyle: .business)
+    if let data = try? JSONEncoder().encode(req),
+       let decoded = try? JSONDecoder().decode(JazzTextLeadRequest.self, from: data) {
+        check(decoded.ghostwriteStyle == .business, "JazzTextLeadRequest round-trips ghostwriteStyle")
+    } else {
+        check(false, "JazzTextLeadRequest failed to encode/decode ghostwriteStyle")
+    }
+    let legacyJSON = #"{"paragraph":"Plain line."}"#.data(using: .utf8)!
+    if let decoded = try? JSONDecoder().decode(JazzTextLeadRequest.self, from: legacyJSON) {
+        check(decoded.ghostwriteStyle == nil, "Legacy request omits ghostwriteStyle")
+    } else {
+        check(false, "Legacy JazzTextLeadRequest failed to decode")
+    }
 }

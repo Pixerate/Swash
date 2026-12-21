@@ -43,6 +43,37 @@ nonisolated enum JazzTextEngagementMode: String, Codable, Sendable, CaseIterable
     case ghostwrite = "ghostwrite"
 }
 
+/// Optional writing-craft style brief sent to Pixerate's Ghostwrite server loop (`@pixerate/jazz`).
+nonisolated enum JazzGhostwriteStyle: String, Codable, Sendable, CaseIterable, Identifiable {
+    case general = "general"
+    case business = "business"
+    case technical = "technical"
+    case narrative = "narrative"
+    case persuasive = "persuasive"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: return "General"
+        case .business: return "Business"
+        case .technical: return "Technical"
+        case .narrative: return "Narrative"
+        case .persuasive: return "Persuasive"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .general: return "Plain, direct prose that keeps your natural voice."
+        case .business: return "Lead with the point, concrete stakes, and one clear ask."
+        case .technical: return "Task-focused steps with exact terms, dates, and warnings."
+        case .narrative: return "Tight scene beats, active conflict, and fewer filter verbs."
+        case .persuasive: return "Clear reader outcomes, honest proof, and one focused CTA."
+        }
+    }
+}
+
 nonisolated enum JazzTextGenre: String, Codable, Sendable, CaseIterable {
     case prose = "prose"
     case notes = "notes"
@@ -591,9 +622,12 @@ nonisolated struct JazzTextLeadRequest: Codable, Sendable, Equatable {
     var teamId: String?
     var language: String?
     var feedback: [JazzTextFeedbackItem]?
-    /// The partner's level (#229). Absent means `copyedit`, which is what a server that predates
+    /// How far the partner may go on this pause (#229). Absent means `copyedit`, which is what a server that predates
     /// the field does.
     var engagementMode: JazzTextEngagementMode?
+    /// Optional writing-craft style brief for Ghostwrite (`@pixerate/jazz#90`, Swash#511).
+    /// Absent or `general` keeps default behavior.
+    var ghostwriteStyle: JazzGhostwriteStyle?
     /// Whether this client understands `unchanged` answers (`JazzTextLeadResponse.unchanged`), so the
     /// server may skip its model call when nothing needs changing (Pixerate/pixerate#858). Only the
     /// editor's pause tier sends it, since it keeps the paragraph's voice settings on such an answer;
@@ -614,6 +648,7 @@ nonisolated struct JazzTextLeadRequest: Codable, Sendable, Equatable {
         language: String? = nil,
         feedback: [JazzTextFeedbackItem]? = nil,
         engagementMode: JazzTextEngagementMode? = nil,
+        ghostwriteStyle: JazzGhostwriteStyle? = nil,
         acceptsUnchanged: Bool? = nil,
         focus: JazzTextRange? = nil
     ) {
@@ -626,6 +661,7 @@ nonisolated struct JazzTextLeadRequest: Codable, Sendable, Equatable {
         self.language = language
         self.feedback = feedback
         self.engagementMode = engagementMode
+        self.ghostwriteStyle = ghostwriteStyle
         self.acceptsUnchanged = acceptsUnchanged
         self.focus = focus
     }
@@ -640,6 +676,7 @@ nonisolated struct JazzTextLeadRequest: Codable, Sendable, Equatable {
         case language
         case feedback
         case engagementMode
+        case ghostwriteStyle
         case acceptsUnchanged
         case focus
     }
@@ -655,6 +692,7 @@ nonisolated struct JazzTextLeadRequest: Codable, Sendable, Equatable {
         self.language = try container.decodeIfPresent(String.self, forKey: .language)
         self.feedback = try container.decodeIfPresent([JazzTextFeedbackItem].self, forKey: .feedback)
         self.engagementMode = try container.decodeIfPresent(JazzTextEngagementMode.self, forKey: .engagementMode)
+        self.ghostwriteStyle = try container.decodeIfPresent(JazzGhostwriteStyle.self, forKey: .ghostwriteStyle)
         self.acceptsUnchanged = try container.decodeIfPresent(Bool.self, forKey: .acceptsUnchanged)
         self.focus = try container.decodeIfPresent(JazzTextRange.self, forKey: .focus)
     }
@@ -670,6 +708,7 @@ nonisolated struct JazzTextLeadRequest: Codable, Sendable, Equatable {
         try container.encodeIfPresent(language, forKey: .language)
         try container.encodeIfPresent(feedback, forKey: .feedback)
         try container.encodeIfPresent(engagementMode, forKey: .engagementMode)
+        try container.encodeIfPresent(ghostwriteStyle, forKey: .ghostwriteStyle)
         try container.encodeIfPresent(acceptsUnchanged, forKey: .acceptsUnchanged)
         try container.encodeIfPresent(focus, forKey: .focus)
     }
