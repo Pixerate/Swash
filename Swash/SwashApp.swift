@@ -74,7 +74,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// File › Open… reaches the app delegate before SwiftUI's document controller in the
     /// responder chain; this panel also takes folders (GOTCHAS #175).
     @objc func openDocument(_ sender: Any?) {
-        DocumentOpener.shared.runOpenPanel(contentTypes: SwashDocument.readableContentTypes)
+        DocumentOpener.shared.runOpenPanel()
     }
 
     func application(_ sender: NSApplication, openFiles filenames: [String]) {
@@ -116,6 +116,7 @@ struct SwashApp: App {
 
     init() {
         ApplicationIcon.install(updateDockIcon: false)
+        DocumentOpener.shared.documentContentTypes = SwashDocument.readableContentTypes
         // Quick Look follows Settings › Appearance through the App Group
         SharedTypography.startMirroring()
         // Pixie's chat in document windows (View › Show Pixie), in builds that have her: the
