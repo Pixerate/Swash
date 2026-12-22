@@ -2044,6 +2044,7 @@ final class WritingPartnerSession {
             language: detectedLanguage == .english ? nil : detectedLanguage.rawValue,
             feedback: recentFeedback,
             engagementMode: effectiveMode.engagementMode,
+            ghostwriteStyle: effectiveMode == .ghostwrite ? WritingPartnerDefaults.ghostwriteStyle(defaults) : nil,
             acceptsUnchanged: true,
             focus: focus.map {
                 JazzTextRange(start: $0.location - extracted.range.location, end: NSMaxRange($0) - extracted.range.location)

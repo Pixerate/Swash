@@ -272,6 +272,8 @@ nonisolated enum WritingPartnerVoice: String, CaseIterable, Identifiable, Sendab
 
 nonisolated enum WritingPartnerDefaults {
     static let mode = "writingPartnerMode"
+    /// Optional writing-craft style brief sent to Pixerate during Ghostwrite (#511).
+    static let ghostwriteStyle = "writingPartnerGhostwriteStyle"
     static let stats = "writingPartnerStats"
     static let chatStats = "writingPartnerChatStats"
     /// The switch Spelling had before #229. Spelling is now always on while the partner is, and
@@ -315,6 +317,14 @@ nonisolated enum WritingPartnerDefaults {
 
     static func style(_ defaults: UserDefaults = .standard) -> String {
         defaults.string(forKey: style) ?? defaultStyle
+    }
+
+    static func ghostwriteStyle(_ defaults: UserDefaults = .standard) -> JazzGhostwriteStyle {
+        guard let raw = defaults.string(forKey: ghostwriteStyle),
+              let parsed = JazzGhostwriteStyle(rawValue: raw) else {
+            return .general
+        }
+        return parsed
     }
 
     /// Suggestions (#229, from #128's marks): whether fixes the partner isn't sure of (confidence
