@@ -32,7 +32,7 @@ const WORK = join(ROOT, 'build/app-preview');
 // The shared tools, installed here rather than in the repository's packages.
 const TOOLS = join(WORK, 'tools');
 const PACKAGES = {
-  '@pixerate/circus': 'github:Pixerate/circus#v0.16.0',
+  '@pixerate/circus': 'github:Pixerate/circus-library#v0.16.0',
   '@pixerate/flair': '^0.169.0',
   '@pixerate/media-core': 'github:Pixerate/media-core#v2.1.0',
   'playwright-core': '^1.66.0',
