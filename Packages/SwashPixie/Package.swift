@@ -1,7 +1,7 @@
 // swift-tools-version: 6.0
 // Open-source stub for SwashPixie: this build has no Pixie, so her chat stays hidden
 // (`SwashPixie.isAvailable` is false). Official releases replace this directory with
-// `Packages/SwashPixieFull`, which uses the private Pixerate/pixie package (docs/RELEASING.md).
+// `Packages/SwashPixieFull`, which uses the private Pixerate/pixie-library package (docs/RELEASING.md).
 import PackageDescription
 
 let package = Package(
