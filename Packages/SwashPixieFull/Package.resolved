@@ -2,12 +2,12 @@
   "originHash" : "be61d0b3d24267418e86e7027d3e3e7a8b6cf95b19f04a3d67ebfeb8d0a9a4fe",
   "pins" : [
     {
-      "identity" : "editor",
+      "identity" : "editor-swift",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/Pixerate/editor",
+      "location" : "https://github.com/Pixerate/editor-swift",
       "state" : {
-        "revision" : "783ce339b4abd375e653e00e654192be87b96767",
-        "version" : "0.143.1"
+        "revision" : "135804d7d2a8e0c1d79e46be3af84fb9ceedb30c",
+        "version" : "0.152.0"
       }
     },
     {

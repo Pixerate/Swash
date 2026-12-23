@@ -1,28 +1,29 @@
 #!/bin/bash
 # Sourced by the test scripts: builds the PixerateMarkdown module (the Markdown engine, in the
-# Pixerate editor repo) so the swiftc runners can import it, as the Xcode build does through
+# public Pixerate/editor-swift) so the swiftc runners can import it, as the Xcode build does through
 # SwiftPM. Sets:
 #   PIXERATE_EDITOR    the editor checkout the engine, its checks and the conformance corpus come from
 #   PIXERATE_MARKDOWN  swiftc flags that import and link the module
 #
 # The engine comes from the revision Package.resolved pins, fetched (sparsely) into
-# build/pixerate-editor. To test against a local checkout instead, set PIXERATE_EDITOR_DIR.
+# build/pixerate-editor-swift. To test against a local checkout instead, of that repository or of the
+# private Pixerate/editor it is generated from, set PIXERATE_EDITOR_DIR.
 
-PIXERATE_REPO_URL="https://github.com/Pixerate/editor.git"
+PIXERATE_REPO_URL="https://github.com/Pixerate/editor-swift.git"
 PIXERATE_SPARSE_PATHS=(packages/swift/Sources/PixerateMarkdown packages/swift/Tests/PixerateMarkdownTests packages/markdown-conformance packages/swift/Sources/PixerateCore)
 
 pixerate_pinned_revision() {
   python3 - "Swash.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" <<'PY'
 import json, sys
 pins = json.load(open(sys.argv[1]))["pins"]
-print(next(p["state"]["revision"] for p in pins if p["location"].rstrip("/").removesuffix(".git").lower().endswith("pixerate/editor")))
+print(next(p["state"]["revision"] for p in pins if p["location"].rstrip("/").removesuffix(".git").lower().endswith("pixerate/editor-swift")))
 PY
 }
 
 if [[ -n "$PIXERATE_EDITOR_DIR" ]]; then
   PIXERATE_EDITOR="$(cd "$PIXERATE_EDITOR_DIR" && pwd)"
 else
-  PIXERATE_EDITOR="$PWD/build/pixerate-editor"
+  PIXERATE_EDITOR="$PWD/build/pixerate-editor-swift"
   revision="$(pixerate_pinned_revision)"
   if [[ "$(git -C "$PIXERATE_EDITOR" rev-parse HEAD 2>/dev/null)" != "$revision" ]]; then
     echo "Fetching PixerateMarkdown at ${revision:0:12}…" >&2

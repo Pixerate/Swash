@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds and runs the shared Markdown editing corpus (@pixerate/markdown-conformance) against
-# the editing engine (PixerateMarkdown). Both come from the Pixerate editor repo at the revision
+# the editing engine (PixerateMarkdown). Both come from Pixerate/editor-swift at the revision
 # Package.resolved pins (see scripts/pixerate_markdown.sh), so the corpus matches the engine. Extra
 # arguments are passed to the runner:
 #   --verbose     print every case
