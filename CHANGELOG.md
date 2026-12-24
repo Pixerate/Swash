@@ -1,5 +1,11 @@
 # swash
 
+## 1.83.2
+
+### Patch Changes
+
+- 19fc7b1: Fix the release build: a failed sticker pack download no longer stops the Mac App Store build.
+
 ## 1.83.1
 
 ### Patch Changes
