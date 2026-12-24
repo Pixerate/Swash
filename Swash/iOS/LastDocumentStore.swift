@@ -144,6 +144,12 @@ enum LastDocumentReopener {
     /// Windows already considered in this process.
     private static var consideredScenes: Set<String> = []
     private static var hasConsideredAnyWindow = false
+    /// Whether the person can be closing documents in `scene`. Tests replace it: their host app's
+    /// window never becomes active.
+    static var isInFront: (UIWindowScene) -> Bool = { scene in
+        UIApplication.shared.applicationState == .active
+            && (scene.activationState == .foregroundActive || scene.activationState == .foregroundInactive)
+    }
 
     /// Called as a window becomes active. `openingSomethingElse` is true when the window was
     /// connected with a URL to open.
@@ -189,11 +195,62 @@ enum LastDocumentReopener {
         }
     }
 
-    /// The document screen for `url` went away. Only a close the person made while Swash is in the
-    /// foreground forgets it: a window the system tears down in the background keeps its document.
-    static func documentDidClose(_ url: URL, sceneID: String?) {
-        guard UIApplication.shared.applicationState == .active else { return }
-        store.forget(url, sceneID: sceneID)
+    /// Called when a scene disconnects in the background so reconnecting can reopen its last
+    /// document instead of resetting to the browser.
+    static func sceneDidDisconnect(_ scene: UIWindowScene) {
+        consideredScenes.remove(scene.session.persistentIdentifier)
+        let hasOtherActiveScene = UIApplication.shared.connectedScenes.contains { other in
+            guard let windowScene = other as? UIWindowScene, windowScene !== scene else { return false }
+            return windowScene.activationState == .foregroundActive || windowScene.activationState == .foregroundInactive
+        }
+        if !hasOtherActiveScene {
+            DocumentOpener.resetLaunchOpenRequest()
+        }
+    }
+
+    static func isSceneConsideredForTesting(_ sceneID: String) -> Bool {
+        consideredScenes.contains(sceneID)
+    }
+
+    static func resetForTesting() {
+        consideredScenes.removeAll()
+        hasConsideredAnyWindow = false
+    }
+
+    /// The document screen for `url` went away in the window `sceneID`. Only a close the person made
+    /// there, in the foreground, forgets it: a window torn down in the background (even while another
+    /// window is in front), or a transient disappear during a rename or SwiftUI rebuild, keeps its
+    /// document. The document finishes saving and closing after its screen has gone, so while it's
+    /// still open this looks again for a few seconds.
+    static func documentDidClose(_ url: URL, sceneID: String?, attempts: Int = 10) {
+        let normalized = url.standardizedFileURL.resolvingSymlinksInPath()
+        DispatchQueue.main.async {
+            let documents: [UIDocument]
+            if let sceneID {
+                let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                guard let scene = scenes.first(where: { $0.session.persistentIdentifier == sceneID }),
+                      isInFront(scene) else { return }
+                // The same document can stay open in another window
+                documents = DocumentOpener.openDocuments(in: scene)
+            } else {
+                guard UIApplication.shared.applicationState == .active else { return }
+                documents = DocumentOpener.openDocuments()
+            }
+            let stillOpen = documents.contains { doc in
+                guard !doc.documentState.contains(.closed) else { return false }
+                let fileMatch = doc.fileURL.standardizedFileURL.resolvingSymlinksInPath() == normalized
+                let presentedMatch = doc.presentedItemURL?.standardizedFileURL.resolvingSymlinksInPath() == normalized
+                return fileMatch || presentedMatch
+            }
+            guard stillOpen else {
+                store.forget(url, sceneID: sceneID)
+                return
+            }
+            guard attempts > 0 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                documentDidClose(url, sceneID: sceneID, attempts: attempts - 1)
+            }
+        }
     }
 }
 #endif

@@ -364,6 +364,10 @@ nonisolated struct JazzTextSuggestion: Codable, Sendable, Equatable {
         id ?? "\(kind.rawValue):\(range.start)-\(range.end):\(replacement)"
     }
 
+    /// Marks the id of a suggestion Apple Intelligence made that was merged into Pixerate's answer:
+    /// what the person did with it stays on the device (`PixerateWritingBandleader.reportFeedback`).
+    static let onDeviceIdPrefix = "on-device:"
+
     /// Title shown on the suggestion prompt: `"Fix list"` when repairing an existing or broken list,
     /// `"Make this a list"` when turning plain text into a list.
     func promptTitle(replacing original: String? = nil) -> String {
@@ -792,6 +796,45 @@ nonisolated struct JazzTextLeadResponse: Codable, Sendable, Equatable {
             try container.encode(true, forKey: .unchanged)
         }
     }
+
+    /// This reply with `settings` in place of its own reading of the paragraph.
+    func reading(_ settings: ParagraphVoiceSettings) -> JazzTextLeadResponse {
+        var reply = self
+        reply.genre = settings.genre
+        reply.palette = settings.palette
+        return reply
+    }
+
+    /// Merges on-device Copyedit findings (grammar, context spelling, wrong words, run-on
+    /// punctuation) into a Pixerate v1 response so subscribers never receive less Copyediting
+    /// than on-device users. Leaves Ghostwrite whole-paragraph rewrites (`.tone`) untouched.
+    func mergingOnDeviceCopyedit(_ onDevice: JazzTextLeadResponse) -> JazzTextLeadResponse {
+        if suggestions.contains(where: { $0.kind == .tone }) {
+            return self
+        }
+        var merged = self
+        if unchanged {
+            // `unchanged` carries placeholders: read the paragraph as the on-device model did, so a
+            // poem isn't punctuated as prose when the session has no settings to keep for it
+            merged.genre = onDevice.genre
+            merged.palette = onDevice.palette
+            merged.why = onDevice.why
+        }
+        if merged.grammar.isEmpty && !onDevice.grammar.isEmpty {
+            merged.grammar = onDevice.grammar
+        }
+        for candidate in onDevice.suggestions where candidate.kind.isInlineEdit && candidate.kind != .tone {
+            let overlaps = merged.suggestions.contains { existing in
+                existing.range.start < candidate.range.end && candidate.range.start < existing.range.end
+            }
+            if !overlaps {
+                var local = candidate
+                local.id = JazzTextSuggestion.onDeviceIdPrefix + candidate.effectiveId
+                merged.suggestions.append(local)
+            }
+        }
+        return merged
+    }
 }
 
 // MARK: - WritingBandleader Protocol & Providers
@@ -1109,6 +1152,12 @@ nonisolated struct ParagraphVoiceSettings: Sendable, Equatable {
         guard sameParagraph else { return nil }
         current.paragraphRange = paragraphRange
         return current
+    }
+
+    /// These settings as the palette of a bandleader's reply, the inverse of `from(response:)`.
+    var palette: [JazzTextVoice] {
+        [JazzTextVoice(voice: .punctuate, strength: isPunctuateDisabled ? 0 : 1, disabledRules: disabledRules.map(\.rawValue)),
+         JazzTextVoice(voice: .grammar, strength: isGrammarDisabled ? 0 : 1)]
     }
 
     /// "clause-comma" turns off every clause comma, not just the one before "but", so a
@@ -1556,7 +1605,8 @@ nonisolated final class WritingPauseDetector: @unchecked Sendable {
         paragraph: String,
         range: NSRange,
         caret: Int,
-        enterEndedSentence: Bool = false
+        enterEndedSentence: Bool = false,
+        triggersOnAnyPause: Bool = false
     ) {
         pendingParagraph = paragraph
         pendingRange = range
@@ -1569,7 +1619,7 @@ nonisolated final class WritingPauseDetector: @unchecked Sendable {
         let isMidSentence = Self.hasTextAfter(caret - range.location, inLineOf: paragraph as NSString)
         if isMidSentence { pendingFocus = caret }
 
-        if isSentenceEnd || isMidSentence {
+        if isSentenceEnd || isMidSentence || (triggersOnAnyPause && !paragraph.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
             scheduledTime = now.addingTimeInterval(pauseDelay)
         } else if scheduledTime != nil {
             // Backoff while the user keeps editing
@@ -1680,9 +1730,10 @@ extension WritingBandleaderFactory {
         request: JazzTextLeadRequest,
         provider: WritingPartnerProvider,
         override: (any WritingBandleader)? = nil,
-        existing: (any WritingBandleader)? = nil
+        existing: (any WritingBandleader)? = nil,
+        existingOnDevice: (any WritingBandleader)? = nil
     ) async -> (response: JazzTextLeadResponse, bandleader: any WritingBandleader)? {
-        let existingOnDevice = existing?.provider == .onDevice ? existing : nil
+        let cachedOnDevice = existingOnDevice ?? (existing?.provider == .onDevice ? existing : nil)
         let existingPixerate = existing?.provider == .pixerate ? existing : nil
 
         if let override {
@@ -1690,7 +1741,7 @@ extension WritingBandleaderFactory {
                 return (response, override)
             }
             if isOnDeviceAvailable() {
-                let fallback = existingOnDevice ?? makeOnDeviceBandleader()
+                let fallback = cachedOnDevice ?? makeOnDeviceBandleader()
                 if let response = try? await fallback.lead(request: request) {
                     return (response, fallback)
                 }
@@ -1703,7 +1754,7 @@ extension WritingBandleaderFactory {
                 return (response, activeOverride)
             }
             if isOnDeviceAvailable() {
-                let fallback = existingOnDevice ?? makeOnDeviceBandleader()
+                let fallback = cachedOnDevice ?? makeOnDeviceBandleader()
                 if let response = try? await fallback.lead(request: request) {
                     return (response, fallback)
                 }
@@ -1714,18 +1765,29 @@ extension WritingBandleaderFactory {
         switch provider {
         case .pixerate:
             let primary = existingPixerate ?? makePixerateBandleader()
+            if isOnDeviceAvailable() {
+                let onDevice = cachedOnDevice ?? makeOnDeviceBandleader()
+                async let onDeviceLead = try? onDevice.lead(request: request)
+                if let primaryResponse = try? await primary.lead(request: request) {
+                    // A rewrite takes nothing from the on-device answer, so don't wait for it
+                    // (leaving this scope cancels it)
+                    if primaryResponse.suggestions.contains(where: { $0.kind == .tone }) {
+                        return (primaryResponse, primary)
+                    }
+                    let merged = await onDeviceLead.map { primaryResponse.mergingOnDeviceCopyedit($0) } ?? primaryResponse
+                    return (merged, primary)
+                }
+                if let onDeviceResponse = await onDeviceLead {
+                    return (onDeviceResponse, onDevice)
+                }
+                return nil
+            }
             if let response = try? await primary.lead(request: request) {
                 return (response, primary)
             }
-            if isOnDeviceAvailable() {
-                let fallback = existingOnDevice ?? makeOnDeviceBandleader()
-                if let response = try? await fallback.lead(request: request) {
-                    return (response, fallback)
-                }
-            }
             return nil
         case .onDevice:
-            let onDevice = existingOnDevice ?? makeOnDeviceBandleader()
+            let onDevice = cachedOnDevice ?? makeOnDeviceBandleader()
             if let response = try? await onDevice.lead(request: request) {
                 return (response, onDevice)
             }
@@ -2139,6 +2201,7 @@ nonisolated enum BandleaderSuggestionPlanner {
         let documentNS = documentText as NSString
         let document = MarkdownDocument.parse(documentText, flavor: flavor)
         let excludedRanges = Self.excludedRanges(in: document)
+        let blockExcludedRanges = Self.blockExcludedRanges(in: document, documentNS: documentNS)
 
         var automaticEdits: [PartnerEdit] = []
         var offeredEdits: [PartnerEdit] = []
@@ -2164,6 +2227,12 @@ nonisolated enum BandleaderSuggestionPlanner {
                     structuralSuggestion = suggestion
                 }
                 continue
+            }
+
+            if suggestion.kind == .tone {
+                guard mode == .ghostwrite else { continue }
+                // A rewrite never deletes what was written
+                guard !suggestion.replacement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
             }
 
             if suggestion.kind.isSpellingKind && !spellingEnabled {
@@ -2201,14 +2270,38 @@ nonisolated enum BandleaderSuggestionPlanner {
                 }
             }
 
-            // Never touch code, math, HTML, front matter, tables, or link URLs
-            if excludedRanges.contains(where: { NSIntersectionRange($0, rawRange).length > 0 }) {
+            // Never touch code blocks, math blocks, HTML blocks, front matter, or tables.
+            // A whole-paragraph Ghostwrite rewrite may touch a paragraph containing inline code,
+            // inline math, HTML, or links only when every protected substring is preserved verbatim.
+            let isWholeParagraphTone = suggestion.kind == .tone && localStart == 0 && localEnd == paragraphNS.length
+            if isWholeParagraphTone {
+                // The person typed on while the rewrite was on its way: it would leave the new words
+                // dangling after a finished sentence. The next pause rewrites the whole line.
+                let lineEnd = NSMaxRange(documentNS.lineRange(for: NSRange(location: NSMaxRange(rawRange), length: 0)))
+                let typedSince = documentNS.substring(with: NSRange(location: NSMaxRange(rawRange), length: lineEnd - NSMaxRange(rawRange)))
+                if !original.hasSuffix("\n"), !typedSince.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    continue
+                }
+                if blockExcludedRanges.contains(where: { NSIntersectionRange($0, rawRange).length > 0 }) {
+                    continue
+                }
+                if !Self.preservesInlineExclusions(
+                    original: original,
+                    replacement: suggestion.replacement,
+                    rawRange: rawRange,
+                    excludedRanges: excludedRanges,
+                    documentNS: documentNS
+                ) {
+                    continue
+                }
+            } else if excludedRanges.contains(where: { NSIntersectionRange($0, rawRange).length > 0 }) {
                 continue
             }
 
-            // If this word is in the user's vocabulary (and the suggestion isn't an explicit house-style
-            // team term rule), do not flag or "correct" it away.
-            if suggestion.kind != .houseStyle && suggestion.kind != .punctuation && memory.isKnownWord(original) {
+            // If this word is in the user's vocabulary (and the suggestion isn't an explicit house-style,
+            // punctuation, or Ghostwrite tone rewrite), do not flag or "correct" it away.
+            if suggestion.kind != .houseStyle && suggestion.kind != .punctuation && suggestion.kind != .tone
+                && memory.isKnownWord(original) {
                 continue
             }
 
@@ -2236,6 +2329,8 @@ nonisolated enum BandleaderSuggestionPlanner {
                 ? [.spelling]
                 : (suggestion.kind == .punctuation ? [.runOnSentences] : [])
             let spellingWords: [String] = suggestion.kind.isSpellingKind ? [original] : []
+            let playsInstantly = suggestion.kind == .tone
+                && (original.contains("\n") || suggestion.replacement.contains("\n"))
             let edit = PartnerEdit(
                 range: rawRange,
                 original: original,
@@ -2246,8 +2341,10 @@ nonisolated enum BandleaderSuggestionPlanner {
                 bandleaderSuggestionId: suggestion.effectiveId,
                 bandleaderSuggestionKind: suggestion.kind,
                 bandleaderCheckId: suggestion.checkId,
+                playsInstantly: playsInstantly,
                 alternatives: (suggestion.alternatives ?? []).filter { $0 != suggestion.replacement && $0 != original },
-                confidence: suggestion.confidence
+                confidence: suggestion.confidence,
+                layer: suggestion.kind == .tone ? .ghostwrite : .copyedit
             )
 
             if mode.isOn && suggestion.shouldApplyAtOnce {
@@ -2291,6 +2388,61 @@ nonisolated enum BandleaderSuggestionPlanner {
             }
         }
         return ranges
+    }
+
+    private static func blockExcludedRanges(in document: MarkdownDocument, documentNS: NSString) -> [NSRange] {
+        var ranges: [NSRange] = []
+        document.root.walk { node in
+            switch node.kind {
+            case .codeBlock, .htmlBlock, .frontMatter, .table:
+                ranges.append(node.range)
+            case .math:
+                if NSMaxRange(node.range) <= documentNS.length,
+                   documentNS.substring(with: node.range).hasPrefix("$$") {
+                    ranges.append(node.range)
+                }
+            default:
+                break
+            }
+        }
+        return ranges
+    }
+
+    private static func preservesInlineExclusions(
+        original: String,
+        replacement: String,
+        rawRange: NSRange,
+        excludedRanges: [NSRange],
+        documentNS: NSString
+    ) -> Bool {
+        var requiredCounts: [String: Int] = [:]
+        for excluded in excludedRanges {
+            guard NSIntersectionRange(excluded, rawRange).length > 0,
+                  excluded.location >= 0,
+                  NSMaxRange(excluded) <= documentNS.length else { continue }
+            let token = documentNS.substring(with: excluded)
+            if !token.isEmpty {
+                requiredCounts[token, default: 0] += 1
+            }
+        }
+        guard !requiredCounts.isEmpty else { return true }
+        for (token, needed) in requiredCounts {
+            if occurrences(of: token, in: replacement) < max(needed, occurrences(of: token, in: original)) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func occurrences(of needle: String, in haystack: String) -> Int {
+        guard !needle.isEmpty else { return 0 }
+        var count = 0
+        var searchStart = haystack.startIndex
+        while let range = haystack.range(of: needle, range: searchStart..<haystack.endIndex) {
+            count += 1
+            searchStart = range.upperBound
+        }
+        return count
     }
 }
 
@@ -3423,57 +3575,98 @@ nonisolated extension ProperCapitals {
         "these", "those", "i", "have", "has", "had", "do", "does", "did", "not", "no", "so",
     ]
 
+    /// How many words on each side of a candidate the tagger reads with it.
+    private static let probeContextWords = 12
+
+    /// Probes candidate lowercase words (and adjacent two-word pairs like `new york`) one at a time
+    /// so `NLTagger` `.nameType` does not hallucinate organization or person names across a blindly
+    /// title-cased sentence (#504).
     static func defaultNameTagger(_ text: String) -> [(range: NSRange, tag: NLTag?)] {
-        let probe = titleCaseProbe(for: text)
-        let tagger = NLTagger(tagSchemes: [.nameType])
-        tagger.string = probe
-        let fullRange = probe.startIndex..<probe.endIndex
-        var results: [(range: NSRange, tag: NLTag?)] = []
-        tagger.enumerateTags(
-            in: fullRange,
+        let lexTagger = NLTagger(tagSchemes: [.lexicalClass])
+        lexTagger.string = text
+        var tokens: [(range: NSRange, text: String, lex: NLTag?)] = []
+        lexTagger.enumerateTags(
+            in: text.startIndex..<text.endIndex,
             unit: .word,
-            scheme: .nameType,
-            options: [.omitWhitespace, .omitPunctuation, .joinNames]
+            scheme: .lexicalClass,
+            options: [.omitWhitespace, .omitPunctuation]
         ) { tag, tokenRange in
-            let nsRange = NSRange(tokenRange, in: probe)
-            results.append((nsRange, tag))
+            tokens.append((NSRange(tokenRange, in: text), String(text[tokenRange]), tag))
             return true
         }
-        return results
-    }
+        guard !tokens.isEmpty else { return [] }
 
-    /// Title-cases non-stopword lowercase tokens in a copy of `text` (preserving UTF-16 offsets)
-    /// so `NLTagger` `.nameType` can recognize lowercase proper nouns (`paris`, `google`, `sarah`).
-    private static func titleCaseProbe(for text: String) -> String {
         let ns = text as NSString
-        let mutable = NSMutableString(string: text)
-        var i = 0
-        let length = ns.length
-        while i < length {
-            let c = ns.character(at: i)
-            if !PunctuateVoice.isWordCharacter(c) {
-                i += 1
+        let nameTagger = NLTagger(tagSchemes: [.nameType])
+        let allowedLex: Set<NLTag?> = [.noun, .otherWord, nil]
+        var results: [(range: NSRange, tag: NLTag?)] = []
+        var usedIndices = IndexSet()
+
+        func capitalizedFirst(_ word: String) -> String {
+            guard let first = word.first else { return word }
+            return String(first).uppercased() + word.dropFirst()
+        }
+
+        func isCandidate(_ tok: (range: NSRange, text: String, lex: NLTag?)) -> Bool {
+            let lower = tok.text.lowercased()
+            return tok.text == lower
+                && lower.count >= 2
+                && !probeStopwords.contains(lower)
+                && tok.text.unicodeScalars.first.map { CharacterSet.lowercaseLetters.contains($0) } == true
+        }
+
+        /// The tag of `range` with `capitalized` in its place, read among the words around it. The
+        /// probe is kept to those words: tagging the whole paragraph again for each candidate took
+        /// a second on the main thread for a long one (GOTCHAS #223).
+        func nameTag(of range: NSRange, as capitalized: String, tokens indices: ClosedRange<Int>) -> NLTag? {
+            guard (capitalized as NSString).length == range.length else { return nil }
+            let first = tokens[max(0, indices.lowerBound - probeContextWords)].range
+            let last = tokens[min(tokens.count - 1, indices.upperBound + probeContextWords)].range
+            let window = NSUnionRange(first, last)
+            let local = NSRange(location: range.location - window.location, length: range.length)
+            let probe = (ns.substring(with: window) as NSString).replacingCharacters(in: local, with: capitalized)
+            guard let target = Range(local, in: probe) else { return nil }
+            nameTagger.string = probe
+            let options: NLTagger.Options = [.omitWhitespace, .omitPunctuation, .joinNames]
+            let (tag, _) = nameTagger.tag(at: target.lowerBound, unit: .word, scheme: .nameType)
+            guard let tag, tag == .personalName || tag == .placeName || tag == .organizationName else { return nil }
+            guard indices.count > 1 else { return tag }
+            // A pair counts only when the tagger joins exactly those two words into one name
+            var isJoined = false
+            nameTagger.enumerateTags(in: target, unit: .word, scheme: .nameType, options: options) { _, joined in
+                isJoined = joined == target
+                return false
+            }
+            return isJoined ? tag : nil
+        }
+
+        // 1. Check adjacent two-word lowercase pairs (e.g. "new york", "san francisco")
+        for i in 0..<(tokens.count - 1) where !usedIndices.contains(i) {
+            let first = tokens[i]
+            let second = tokens[i + 1]
+            guard isCandidate(first), isCandidate(second),
+                  allowedLex.contains(second.lex),
+                  NSMaxRange(first.range) + 1 == second.range.location,
+                  ns.character(at: NSMaxRange(first.range)) == 0x20 else {
                 continue
             }
-            let start = i
-            while i < length && PunctuateVoice.isWordCharacter(ns.character(at: i)) {
-                i += 1
-            }
-            let range = NSRange(location: start, length: i - start)
-            let token = ns.substring(with: range)
-            let lower = token.lowercased()
-            if token == lower, !probeStopwords.contains(lower), lower.count >= 2,
-               let firstScalar = token.unicodeScalars.first,
-               CharacterSet.lowercaseLetters.contains(firstScalar) {
-                let firstRange = NSRange(location: start, length: 1)
-                let firstStr = ns.substring(with: firstRange)
-                let upper = firstStr.uppercased()
-                if (upper as NSString).length == 1 {
-                    mutable.replaceCharacters(in: firstRange, with: upper)
-                }
+            let pairRange = NSUnionRange(first.range, second.range)
+            let pair = capitalizedFirst(first.text) + " " + capitalizedFirst(second.text)
+            if let tag = nameTag(of: pairRange, as: pair, tokens: i...(i + 1)) {
+                results.append((pairRange, tag))
+                usedIndices.insert(integersIn: i...(i + 1))
             }
         }
-        return mutable as String
+
+        // 2. Check individual lowercase noun/unknown tokens in isolation
+        for (i, tok) in tokens.enumerated() where !usedIndices.contains(i) {
+            guard isCandidate(tok), allowedLex.contains(tok.lex) else { continue }
+            if let tag = nameTag(of: tok.range, as: capitalizedFirst(tok.text), tokens: i...i) {
+                results.append((tok.range, tag))
+            }
+        }
+
+        return results.sorted { $0.range.location < $1.range.location }
     }
 
     static func pauseEdits(

@@ -59,12 +59,20 @@ final class SwashAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         PixerateAccess.shared.onEntitlementsChange = { isSubscribed, hasLoadedEntitlements in
+            let changed = WritingPartnerProBridge.shared.isSubscribed != isSubscribed
             WritingPartnerProBridge.shared.isSubscribed = isSubscribed
             WritingPartnerProBridge.shared.hasLoadedEntitlements = hasLoadedEntitlements
+            if changed {
+                NotificationCenter.default.post(name: WritingBandleaderFactory.availabilityDidChange, object: nil)
+            }
         }
         WritingPartnerProBridge.shared.isSubscribed = PixerateAccess.shared.isSubscribed
         WritingPartnerProBridge.shared.hasLoadedEntitlements = PixerateAccess.shared.hasLoadedEntitlements
         WritingPartnerProBridge.shared.makePaywallSheet = { AnyView(SwashProPaywallSheet()) }
+        PixerateAccess.shared.isFeatureEnabled = {
+            // A document can have the partner on while the default is off (GOTCHAS #208)
+            WritingPartnerDefaults.mode() != .off || WritingPartnerDocumentModes.anyOpenDocumentOn
+        }
         PixerateAccess.startAtLaunch()
         // Levels stored before #229 become Copyedit; the switches Settings no longer shows are cleared once
         WritingPartnerDefaults.adoptLearnedDefaults()
@@ -109,8 +117,23 @@ final class SwashSceneDelegate: NSObject, UIWindowSceneDelegate {
 
     func sceneDidBecomeActive(_ scene: UIScene) {
         guard let windowScene = scene as? UIWindowScene else { return }
-        // Relaunched: the window opens the document it had open when Swash last ran
+        // Relaunched or reconnected: the window opens the document it had open when Swash last ran
         LastDocumentReopener.windowDidBecomeActive(windowScene, openingSomethingElse: connectedToOpenSomething)
+    }
+
+    func sceneWillResignActive(_ scene: UIScene) {
+        DocumentOpener.saveOpenDocumentsOnBackground()
+    }
+
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        DocumentOpener.saveOpenDocumentsOnBackground(immediately: true)
+    }
+
+    func sceneDidDisconnect(_ scene: UIScene) {
+        DocumentOpener.saveOpenDocumentsOnBackground(immediately: true)
+        if let windowScene = scene as? UIWindowScene {
+            LastDocumentReopener.sceneDidDisconnect(windowScene)
+        }
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {

@@ -446,5 +446,44 @@ final class DocumentOpenerTests: XCTestCase {
         let onDisk = try String(contentsOf: doc.fileURL, encoding: .utf8)
         XCTAssertEqual(onDisk, "V3")
     }
+
+    func testRenameOpenDocumentSavesDirtyEditsBeforeMoving() async throws {
+        let doc = try await makeDirtyDocument(name: "Untitled 3.md", initial: "", updated: "Important unsaved work")
+        let sourceURL = doc.fileURL
+        let destURL = tempFolder.appendingPathComponent("Renamed Note.md")
+        stubbedOpenDocuments = [doc]
+        DocumentOpener.openDocumentsProvider = { [weak self] in
+            self?.stubbedOpenDocuments ?? []
+        }
+
+        let movedTo = try await DocumentOpener.renameOpenDocument(from: sourceURL, to: destURL)
+        XCTAssertEqual(movedTo.standardizedFileURL.path, destURL.standardizedFileURL.path)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sourceURL.path))
+        XCTAssertEqual(try String(contentsOf: destURL, encoding: .utf8), "Important unsaved work")
+    }
+
+    func testRenameOpenDocumentDoesNotMoveWhenSaveFails() async throws {
+        let sourceURL = tempFolder.appendingPathComponent("Untitled 4.md")
+        let destURL = tempFolder.appendingPathComponent("Should Not Exist.md")
+        let doc = FailingTestDocument(fileURL: sourceURL)
+        let created = await doc.save(to: sourceURL, for: .forCreating)
+        XCTAssertTrue(created)
+        doc.failsToWrite = true
+        doc.updateChangeCount(.done)
+
+        stubbedOpenDocuments = [doc]
+        DocumentOpener.openDocumentsProvider = { [weak self] in
+            self?.stubbedOpenDocuments ?? []
+        }
+
+        do {
+            _ = try await DocumentOpener.renameOpenDocument(from: sourceURL, to: destURL)
+            XCTFail("Expected renameOpenDocument to throw when save fails")
+        } catch {
+            // Expected
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sourceURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destURL.path))
+    }
 }
 #endif

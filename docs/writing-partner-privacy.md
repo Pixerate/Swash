@@ -12,7 +12,9 @@ The fixes made while you type all run on your device, with or without Swash Pro 
 
 Without Swash Pro, Copyedit runs locally: with Apple Intelligence available, the on-device tier reads the paragraph you just finished with Apple's on-device model. It fixes spelling and wrong words from context, tells a poem or list apart from prose, and suggests simple structure. **Nothing is sent anywhere**: the model runs on your Mac, iPhone or iPad, and it reads only that paragraph. It keeps no memory between paragraphs.
 
-With Swash Pro, this tier also takes over when Pixerate can't be reached (for example, offline or when rate-limited): if a pause request gets no answer within a few seconds, the paragraph is read on your device instead, and nothing more is sent until the next pause.
+With Swash Pro, this tier reads the paragraph at the same time as Pixerate and adds the spelling, grammar and punctuation fixes Pixerate didn't make. What it suggests, and whether you keep it, stays on your device.
+
+It also takes over when Pixerate can't be reached (for example, offline or when rate-limited): if a pause request gets no answer within a few seconds, the paragraph is read on your device instead, and nothing more is sent until the next pause.
 
 ## When you pause, through Pixerate (Swash Pro)
 
