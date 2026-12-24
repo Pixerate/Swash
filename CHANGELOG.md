@@ -1,5 +1,12 @@
 # swash
 
+## 1.83.1
+
+### Patch Changes
+
+- 58f908c: Build from public packages again: the Markdown engine and agent tools come from Pixerate/editor-swift, the public copy of the now private Pixerate/editor, and Flair 0.188.0 no longer depends on the editor.
+- 90bf49c: Fix the release build: size the Mac disk image explicitly, and fetch the sticker pack from its renamed repository.
+
 ## 1.83.0
 
 ### Minor Changes
