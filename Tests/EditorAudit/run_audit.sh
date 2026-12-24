@@ -1,6 +1,8 @@
 #!/bin/bash
 # Reproduces the WYSIWYG editor audit (see docs/WYSIWYG_AUDIT.md).
 # Usage: ./Tests/EditorAudit/run_audit.sh [render|interact|bubble|folder|perf|all]
+# AUDIT_BUBBLE_RUNS=20 runs the bubble audit 20 times (for a check that fails now and then) and
+# fails if any run did.
 set -eo pipefail
 cd "$(dirname "$0")/../.."
 source scripts/pixerate_markdown.sh
@@ -25,8 +27,10 @@ if [[ $what == bubble || $what == all ]]; then
   python3 - "$OUT/BubbleMenuView.hooked.swift" <<'PY'
 import sys
 s = open("Swash/BubbleMenuView.swift").read()
-s = s.replace("    var body: some View {\n        HStack(spacing: 4) {",
- "    var body: some View {\n        let _ = TestHooks.register(onAction: onAction, onCode: onSelectCodeFormat, onHeading: onSelectHeadingLevel, onLink: onApplyLink, context: context, formats: activeFormats, heading: activeHeadingLevel, code: activeCodeFormat, link: activeLink)\n        HStack(spacing: 4) {", 1)
+body = "    var body: some View {\n        HStack(spacing: 4) {"
+assert body in s, "BubbleMenuView's body changed: update the hook in run_audit.sh"
+s = s.replace(body,
+ "    @Environment(\\.auditDocument) var auditDocument\n    var body: some View {\n        let _ = TestHooks.register(document: auditDocument, onAction: onAction, onCode: onSelectCodeFormat, onHeading: onSelectHeadingLevel, onLink: onApplyLink, context: context, formats: activeFormats, heading: activeHeadingLevel, code: activeCodeFormat, link: activeLink)\n        HStack(spacing: 4) {", 1)
 s += '''
 enum TestHooks {
     static var onAction: ((FormatAction) -> Void)?
@@ -34,17 +38,41 @@ enum TestHooks {
     static var onHeading: ((Int) -> Void)?
     static var onLink: ((String) -> Void)?
     static var state: String = ""
-    static func register(onAction: @escaping (FormatAction) -> Void, onCode: @escaping (CodeFormat) -> Void, onHeading: @escaping (Int) -> Void, onLink: @escaping (String) -> Void, context: BubbleMenuContext, formats: Set<FormatAction>, heading: Int?, code: CodeFormat?, link: DetectedLink?) -> Int {
+    /// The case whose document the closures above belong to (`auditDocument`), and how many times a
+    /// menu has registered since the last `reset()`.
+    static var document: String = "-"
+    static var registrations = 0
+    static func reset() {
+        onAction = nil; onCode = nil; onHeading = nil; onLink = nil
+        state = "NO MENU"; document = "-"; registrations = 0
+    }
+    static func register(document: String, onAction: @escaping (FormatAction) -> Void, onCode: @escaping (CodeFormat) -> Void, onHeading: @escaping (Int) -> Void, onLink: @escaping (String) -> Void, context: BubbleMenuContext, formats: Set<FormatAction>, heading: Int?, code: CodeFormat?, link: DetectedLink?) -> Int {
         self.onAction = onAction; self.onCode = onCode; self.onHeading = onHeading; self.onLink = onLink
+        self.document = document; registrations += 1
         state = "context=\\(context) active=\\(formats.map{"\\($0)"}.sorted()) heading=\\(heading.map{"H\\($0)"} ?? "-") code=\\(code.map{"\\($0)"} ?? "-") link=\\(link?.url ?? "-")"
         return 0
+    }
+}
+
+/// Set by the runner to the case's id, so a menu can say which document it belongs to.
+nonisolated struct AuditDocumentKey: EnvironmentKey { static let defaultValue = "unknown" }
+extension EnvironmentValues {
+    nonisolated var auditDocument: String {
+        get { self[AuditDocumentKey.self] }
+        set { self[AuditDocumentKey.self] = newValue }
     }
 }
 '''
 open(sys.argv[1], "w").write(s)
 PY
   swiftc $EXTRAS -O -swift-version 5 -default-isolation MainActor -target arm64-apple-macos15.0 -sdk "$SDK" $CORE "$OUT/BubbleMenuView.hooked.swift" Swash/SwashDocument.swift Swash/ViewMode.swift Swash/ContentView.swift Swash/DocumentToolbar.swift Swash/MarkdownTitleSuggestion.swift $PIXERATE_CORE Swash/MarkdownAgentTools.swift Swash/AgentBridge.swift Swash/DocumentCommands.swift Swash/DocumentOutlineView.swift Swash/DocumentOpening.swift Swash/WritingPartnerStyleSettings.swift Swash/WritingPartnerStyles.swift Swash/SwashMotion.swift Swash/QuickCapture.swift Swash/ConflictResolution.swift Swash/SaveRecovery.swift Swash/DocumentExporter.swift Swash/ExportCommands.swift Swash/PreviewModifiers.swift Swash/WritingPartnerEditsView.swift Swash/FolderWorkspace.swift Swash/FolderWindowView.swift Tests/EditorAudit/BubbleRunner.swift -o "$OUT/bubble"
-  "$OUT/bubble" "$OUT/bubble-out" | sed -n "/^BUBBLE/,\$p"; echo "Bubble menu report: $OUT/bubble-out/bubble.md"
+  bubble_runs="${AUDIT_BUBBLE_RUNS:-1}"; bubble_failed=0
+  for ((run = 1; run <= bubble_runs; run++)); do
+    if (( bubble_runs > 1 )); then echo "Bubble run $run of $bubble_runs"; fi
+    "$OUT/bubble" "$OUT/bubble-out" | sed -n "/^BUBBLE/,\$p" || bubble_failed=$((bubble_failed + 1))
+  done
+  echo "Bubble menu report: $OUT/bubble-out/bubble.md"
+  if (( bubble_failed > 0 )); then echo "Bubble audit failed in $bubble_failed of $bubble_runs run(s)"; exit 1; fi
 fi
 if [[ $what == folder || $what == all ]]; then
   swiftc $EXTRAS -O -swift-version 5 -default-isolation MainActor -target arm64-apple-macos15.0 -sdk "$SDK" $CORE Swash/BubbleMenuView.swift Swash/SwashDocument.swift Swash/ViewMode.swift Swash/ContentView.swift Swash/DocumentToolbar.swift Swash/MarkdownTitleSuggestion.swift $PIXERATE_CORE Swash/MarkdownAgentTools.swift Swash/AgentBridge.swift Swash/DocumentCommands.swift Swash/DocumentOutlineView.swift Swash/DocumentOpening.swift Swash/WritingPartnerStyleSettings.swift Swash/WritingPartnerStyles.swift Swash/SwashMotion.swift Swash/QuickCapture.swift Swash/ConflictResolution.swift Swash/SaveRecovery.swift Swash/DocumentExporter.swift Swash/ExportCommands.swift Swash/PreviewModifiers.swift Swash/WritingPartnerEditsView.swift Swash/FolderWorkspace.swift Swash/FolderWindowView.swift Tests/EditorAudit/FolderRunner.swift -o "$OUT/folder"
