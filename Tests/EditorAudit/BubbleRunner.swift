@@ -178,7 +178,7 @@ struct BubbleRunner {
             var r = (tv.string as NSString).range(of: c.select)
             // An image takes its place in the text (U+FFFC) once it has been looked up, which a busy
             // Mac can still be doing
-            if r.location == NSNotFound {
+            if c.select == "\u{FFFC}", r.location == NSNotFound {
                 let began = Date()
                 while r.location == NSNotFound && Date().timeIntervalSince(began) < 5 {
                     pump(0.05)
