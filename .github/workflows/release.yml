@@ -281,15 +281,18 @@ jobs:
         env:
           PIXERATE_PACKAGES_TOKEN: ${{ secrets.PIXERATE_PACKAGES_TOKEN }}
         run: |
-          rm -rf "$RUNNER_TEMP/stickers" Packages/PixerateStickers
+          rm -rf "$RUNNER_TEMP/stickers"
           git clone --depth 1 --branch v0.9.0 \
             "https://x-access-token:${PIXERATE_PACKAGES_TOKEN}@github.com/Pixerate/stickers-library.git" \
             "$RUNNER_TEMP/stickers"
+          test -d "$RUNNER_TEMP/stickers/swift/Sources/PixerateStickers/Resources/Stickers.xcassets"
+          # Only now remove the stub: the Mac App Store archive below needs a package here even if
+          # the clone fails (GOTCHAS #222)
+          rm -rf Packages/PixerateStickers
           mkdir -p Packages/PixerateStickers
           cp "$RUNNER_TEMP/stickers/Package.swift" Packages/PixerateStickers/
           cp -R "$RUNNER_TEMP/stickers/swift" Packages/PixerateStickers/
           rm -rf "$RUNNER_TEMP/stickers"
-          test -d Packages/PixerateStickers/swift/Sources/PixerateStickers/Resources/Stickers.xcassets
 
       # iPhone and iPad. Neither the direct-download release (its own job) nor the Mac App Store
       # upload (below) waits on these. Without App Store Connect secrets the archive is unsigned: it
