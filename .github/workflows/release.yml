@@ -536,12 +536,13 @@ jobs:
 
           # notarytool exits 0 even when Apple rejects the submission, so check the status and
           # print Apple's log when it isn't Accepted (GOTCHAS #182).
+          # --timeout takes one number and one unit: "5h30m" is refused, and nothing waits (GOTCHAS #183).
           echo "Waiting for notarization submission $SUBMISSION_ID..."
           xcrun notarytool wait "$SUBMISSION_ID" \
             --apple-id "$APPLE_ID" \
             --password "$PASSWORD" \
             --team-id "$TEAM_ID" \
-            --timeout 5h30m || true
+            --timeout 330m || true
           xcrun notarytool info "$SUBMISSION_ID" \
             --apple-id "$APPLE_ID" \
             --password "$PASSWORD" \
