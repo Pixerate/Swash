@@ -121,8 +121,15 @@ final class LastDocumentStoreTests: XCTestCase {
     }
 
     func testClosingForgetsTheDocumentButAWindowThatWentAwayKeepsIt() throws {
-        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
-            .first(where: { $0.activationState == .foregroundActive }) else {
+        // The first test to run can start before the host app's window is active
+        let deadline = Date().addingTimeInterval(20)
+        func activeScene() -> UIWindowScene? {
+            guard UIApplication.shared.applicationState == .active else { return nil }
+            return UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive }
+        }
+        while activeScene() == nil, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+        guard let scene = activeScene() else {
             throw XCTSkip("No active UIWindowScene in test host")
         }
         let saved = LastDocumentReopener.store

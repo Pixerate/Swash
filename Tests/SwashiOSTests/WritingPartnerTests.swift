@@ -848,25 +848,25 @@ final class WritingPartnerTests: XCTestCase {
         session.setPaused(false, in: host)
         XCTAssertEqual(stub.prewarmCount, 3, "Unpausing pre-warms")
 
-        // Does not pre-warm when .pixerate is primary
+        // Pre-warms the on-device model when Pixerate is primary too: they answer a pause together
         session.resetBandleaderSession()
         WritingBandleaderFactory.isPixerateAvailable = { true }
         session.prewarmBandleaderIfNeeded(in: host)
-        XCTAssertEqual(stub.prewarmCount, 3)
+        XCTAssertEqual(stub.prewarmCount, 4)
 
         // Does not pre-warm before first-run intro is answered
         WritingBandleaderFactory.isPixerateAvailable = { false }
         WritingPartnerDefaults.setIntroShown(false, defaults)
         session.prewarmBandleaderIfNeeded(in: host)
-        XCTAssertEqual(stub.prewarmCount, 3)
+        XCTAssertEqual(stub.prewarmCount, 4)
         session.chooseIntroductionMode(.copyedit, in: host)
-        XCTAssertEqual(stub.prewarmCount, 4, "Answering intro with Copyedit pre-warms")
+        XCTAssertEqual(stub.prewarmCount, 5, "Answering intro with Copyedit pre-warms")
 
         // Does not pre-warm when host is not editable
         session.resetBandleaderSession()
         textView.isEditable = false
         session.prewarmBandleaderIfNeeded(in: host)
-        XCTAssertEqual(stub.prewarmCount, 4)
+        XCTAssertEqual(stub.prewarmCount, 5)
     }
 
     // MARK: Unmatched Quotes & Brackets (#267)
