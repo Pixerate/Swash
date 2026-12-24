@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds and runs the CommonMark 0.31.2 + GFM extension conformance suite against
-# the Markdown engine (PixerateMarkdown, from the Pixerate editor repo; see
+# the Markdown engine (PixerateMarkdown, from Pixerate/editor-swift; see
 # scripts/pixerate_markdown.sh). The fixtures and the parser and highlighter checks come from
 # the engine's own tests at the pinned revision. Extra arguments are passed to the runner:
 #   --verbose            print every failure

@@ -2,12 +2,12 @@
   "originHash" : "48a404da778f2390414a1c0b6c4155ea2a28a5e8c373d0808d7c01874c4f554d",
   "pins" : [
     {
-      "identity" : "editor",
+      "identity" : "editor-swift",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/Pixerate/editor",
+      "location" : "https://github.com/Pixerate/editor-swift",
       "state" : {
-        "revision" : "783ce339b4abd375e653e00e654192be87b96767",
-        "version" : "0.143.1"
+        "revision" : "135804d7d2a8e0c1d79e46be3af84fb9ceedb30c",
+        "version" : "0.152.0"
       }
     },
     {
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Pixerate/flair",
       "state" : {
-        "revision" : "d508b4faab7fe859f93d30777991fa3cd8713be4",
-        "version" : "0.145.0"
+        "revision" : "ff02bd26cd91e56985ab2a90a7aa7bfc6d6f6e09",
+        "version" : "0.188.0"
       }
     },
     {

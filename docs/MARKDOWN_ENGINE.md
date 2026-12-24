@@ -3,6 +3,10 @@
 Decision for [#50](https://github.com/Pixerate/Swash/issues/50), made on 4 November 2026, with
 [Pixerate/editor#546](https://github.com/Pixerate/editor/issues/546).
 
+> **Update, December 2026:** Pixerate/editor is private now. Swash takes the engine, `PixerateCore` and
+> `PixerateCoreUI` from the public [Pixerate/editor-swift](https://github.com/Pixerate/editor-swift),
+> which each editor release generates with the same version, folders and tests.
+
 ## Decision
 
 Swash's Markdown engine moves out of `Swash/Markdown/` into **`PixerateMarkdown`**, a library
@@ -40,10 +44,9 @@ Pixerate needs from Swash is the model and the commands.
 ## Consequences
 
 - **Xcode build.** The project has a remote package reference to
-  `https://github.com/Pixerate/editor`, **up to next minor** from `0.9.0`, the first release with it:
+  `https://github.com/Pixerate/editor-swift`, **up to next minor** (at first Pixerate/editor, from `0.9.0`):
   `@pixerate/swift` is 0.x, and a 0.x minor may break. `Package.resolved` is committed. SwiftPM
-  clones the editor repo (about 85 MB of history) once, but builds only the `PixerateMarkdown`
-  target. Its minimum platforms (macOS 14, iOS 17) are below Swash's.
+  builds only the targets Swash uses. Its minimum platforms (macOS 14, iOS 17) are below Swash's.
 - **Release cadence.** An engine change is made in the editor repo, released there (the release
   workflow tags `v<version>` when `@pixerate/swift` changes), and then taken by Swash with a pin
   bump. Swash still releases on its own schedule. A fix that has to ship in Swash first is made in
@@ -54,7 +57,7 @@ Pixerate needs from Swash is the model and the commands.
 - **Tests.** The engine's own tests (CommonMark 0.31.2 and GFM examples, parser and highlighter
   checks, the editing corpus) run in the editor repo's Swift CI on macOS and in the iOS simulator.
   Swash's scripts still run them, against the pinned revision: `scripts/pixerate_markdown.sh`
-  fetches the engine, its checks and the corpus into `build/pixerate-editor` and builds the module
+  fetches the engine, its checks and the corpus into `build/pixerate-editor-swift` and builds the module
   with `swiftc`. Set `PIXERATE_EDITOR_DIR` to try a local checkout. See GOTCHAS #63.
 - **Universal app (#13).** It adds `HTMLLiteDOM` and an iOS build; the engine side of that
   (`HTMLLiteDOM`, the converter switch) is now in the package and builds for iOS, so #13 drops its

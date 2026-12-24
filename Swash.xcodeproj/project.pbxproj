@@ -620,7 +620,7 @@
 				0460AE0130045F6A00853817 /* XCLocalSwiftPackageReference "Packages/MacAppKitExtras" */,
 				046013E030045F6A00853817 /* XCLocalSwiftPackageReference "Packages/PixerateStickers" */,
 				0460B1A030045F6A00853817 /* XCLocalSwiftPackageReference "Packages/SwashPixie" */,
-				046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor" */,
+				046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor-swift" */,
 				0460F1A030045F6A00853817 /* XCRemoteSwiftPackageReference "flair" */,
 				046013F030045F6A00853817 /* XCRemoteSwiftPackageReference "PixerateAccount" */,
 			);
@@ -2059,12 +2059,12 @@
 				minimumVersion = 2.6.4;
 			};
 		};
-		046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor" */ = {
+		046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor-swift" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/Pixerate/editor";
+			repositoryURL = "https://github.com/Pixerate/editor-swift";
 			requirement = {
 				kind = upToNextMinorVersion;
-				minimumVersion = 0.143.1;
+				minimumVersion = 0.152.0;
 			};
 		};
 		046013F030045F6A00853817 /* XCRemoteSwiftPackageReference "PixerateAccount" */ = {
@@ -2080,7 +2080,7 @@
 			repositoryURL = "https://github.com/Pixerate/flair";
 			requirement = {
 				kind = upToNextMinorVersion;
-				minimumVersion = 0.145.0;
+				minimumVersion = 0.188.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -2103,17 +2103,17 @@
 		};
 		046013C130045F6A00853817 /* PixerateMarkdown */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor" */;
+			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor-swift" */;
 			productName = PixerateMarkdown;
 		};
 		046013C330045F6A00853817 /* PixerateMarkdown */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor" */;
+			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor-swift" */;
 			productName = PixerateMarkdown;
 		};
 		046013C930045F6A00853817 /* PixerateMarkdown */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor" */;
+			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor-swift" */;
 			productName = PixerateMarkdown;
 		};
 		046013E130045F6A00853817 /* PixerateStickers */ = {
@@ -2128,17 +2128,17 @@
 		};
 		046013C530045F6A00853817 /* PixerateCore */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor" */;
+			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor-swift" */;
 			productName = PixerateCore;
 		};
 		046013CB30045F6A00853817 /* PixerateCoreUI */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor" */;
+			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor-swift" */;
 			productName = PixerateCoreUI;
 		};
 		046013C730045F6A00853817 /* PixerateCore */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor" */;
+			package = 046013C030045F6A00853817 /* XCRemoteSwiftPackageReference "editor-swift" */;
 			productName = PixerateCore;
 		};
 		046013F130045F6A00853817 /* PixerateAccount */ = {
