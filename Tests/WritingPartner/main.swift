@@ -3361,5 +3361,90 @@ do {
           "ProperCapitals still detects lowercase proper noun 'paris': \(cityEdits.map(\.original))")
 }
 
+// Review fixes for the merged Copyedit, rewrites and the name tagger (#519)
+do {
+    // What Apple Intelligence suggested stays on the device, and so does what became of it
+    let server = JazzTextLeadResponse(genre: .prose, palette: [], suggestions: [
+        JazzTextSuggestion(id: "srv", kind: .spelling, range: JazzTextRange(start: 0, end: 3), replacement: "The", why: "")
+    ], why: "")
+    let local = JazzTextLeadResponse(
+        genre: .poem, palette: [JazzTextVoice(voice: .punctuate, strength: 0)],
+        suggestions: [JazzTextSuggestion(kind: .wrongWord, range: JazzTextRange(start: 8, end: 12), replacement: "from", why: "")],
+        why: "Verse")
+    let merged = server.mergingOnDeviceCopyedit(local)
+    check(merged.genre == .prose, "Pixerate's own reading of the paragraph wins")
+    nonisolated final class Bodies: @unchecked Sendable { var sent: [Data] = [] }
+    let bodies = Bodies()
+    let reporter = PixerateWritingBandleader(postHandler: { _, body in bodies.sent.append(body); return Data() }, teamIdProvider: { nil })
+    let items = merged.suggestions.map {
+        JazzTextFeedbackItem(suggestionId: $0.effectiveId, kind: $0.kind, outcome: .accepted, original: "form", replacement: $0.replacement)
+    }
+    await reporter.reportFeedback(JazzTextFeedbackRequest(items: items))
+    let sentIds = bodies.sent.compactMap { try? JSONDecoder().decode(JazzTextFeedbackRequest.self, from: $0) }.flatMap(\.items).map(\.suggestionId)
+    check(sentIds == ["srv"], "Feedback on an on-device suggestion isn't sent to Pixerate: \(sentIds)")
+    await reporter.reportFeedback(JazzTextFeedbackRequest(items: Array(items.suffix(1))))
+    check(bodies.sent.count == 1, "Feedback on on-device suggestions alone sends no request")
+
+    // An unchanged answer's genre is a placeholder
+    let unchanged = JazzTextLeadResponse(genre: .prose, palette: [], suggestions: [], why: "", unchanged: true)
+    let poem = unchanged.mergingOnDeviceCopyedit(local)
+    check(poem.unchanged && poem.genre == .poem, "With an unchanged answer, the on-device reading of the genre is used")
+    let kept = ParagraphVoiceSettings(genre: .poem, isPunctuateDisabled: true, disabledRules: [.sentenceCase])
+    let read = ParagraphVoiceSettings.from(response: unchanged.reading(kept), paragraphRange: kept.paragraphRange, paragraph: "roses are red")
+    check(read.genre == .poem && read.isPunctuateDisabled && read.disabledRules.contains(.sentenceCase),
+          "Settings kept for a paragraph survive being read back from a reply")
+
+    // A rewrite never deletes the paragraph, or leaves words typed since dangling after it
+    func rewrite(_ replacement: String, of paragraph: String, in document: String) -> Int {
+        let length = (paragraph as NSString).length
+        let reply = JazzTextLeadResponse(genre: .notes, palette: [], suggestions: [
+            JazzTextSuggestion(kind: .tone, range: JazzTextRange(start: 0, end: length), replacement: replacement, why: "")
+        ], why: "")
+        return BandleaderSuggestionPlanner.plan(response: reply, paragraph: paragraph, paragraphRange: NSRange(location: 0, length: length),
+                                                documentText: document, mode: .ghostwrite, memory: BandleaderSessionMemory()).automaticEdits.count
+    }
+    check(rewrite("Met Sam.", of: "met sam", in: "met sam\n\nNext") == 1, "A rewrite of an untouched paragraph is made")
+    check(rewrite(" ", of: "met sam", in: "met sam") == 0, "An empty rewrite is refused")
+    check(rewrite("Met Sam.", of: "met sam", in: "met sam about the budget") == 0, "A rewrite is dropped when the person typed on")
+
+    // A Ghostwrite rewrite doesn't wait for the on-device model, whose answer it wouldn't use
+    let savedAvailable = WritingBandleaderFactory.isOnDeviceAvailable
+    let savedPixerate = WritingBandleaderFactory.makePixerateBandleader
+    let savedOnDevice = WritingBandleaderFactory.makeOnDeviceBandleader
+    WritingBandleaderFactory.isOnDeviceAvailable = { true }
+    WritingBandleaderFactory.makePixerateBandleader = {
+        StubWritingBandleader(handler: { _ in
+            JazzTextLeadResponse(genre: .notes, palette: [], suggestions: [
+                JazzTextSuggestion(kind: .tone, range: JazzTextRange(start: 0, end: 7), replacement: "Met Sam.", why: "")
+            ], why: "")
+        })
+    }
+    WritingBandleaderFactory.makeOnDeviceBandleader = {
+        StubWritingBandleader(handler: { _ in try await Task.sleep(nanoseconds: 5_000_000_000); return nil })
+    }
+    let began = Date()
+    let rewritten = await WritingBandleaderFactory.leadWithFallback(request: JazzTextLeadRequest(paragraph: "met sam"), provider: .pixerate)
+    check(rewritten?.response.suggestions.first?.kind == .tone && Date().timeIntervalSince(began) < 2.5,
+          "A rewrite is returned without waiting for the on-device model")
+    WritingBandleaderFactory.isOnDeviceAvailable = savedAvailable
+    WritingBandleaderFactory.makePixerateBandleader = savedPixerate
+    WritingBandleaderFactory.makeOnDeviceBandleader = savedOnDevice
+
+    // The name tagger runs on the main thread at each pause: its time grows with the paragraph, not its square
+    let sentence = "we took the early train to the coast and spent the afternoon looking at old maps in a small shop near the river. "
+    _ = ProperCapitals.defaultNameTagger(sentence)
+    func seconds(_ count: Int) -> TimeInterval {
+        let text = String(repeating: sentence, count: count)
+        let start = Date()
+        _ = ProperCapitals.defaultNameTagger(text)
+        return Date().timeIntervalSince(start)
+    }
+    let short = min(seconds(8), seconds(8)), long = min(seconds(32), seconds(32))
+    print("name tagger: \(Int(short * 1000)) ms for 8 sentences, \(Int(long * 1000)) ms for 32")
+    check(long < short * 9, "Tagging four times the text takes about four times as long (\(short) s, \(long) s)")
+    let cities = ProperCapitals.defaultNameTagger("We flew from new york to paris last week.").map(\.range)
+    check(zip(cities, cities.dropFirst()).allSatisfy { NSMaxRange($0) <= $1.location }, "Names found never overlap: \(cities)")
+}
+
 print("\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

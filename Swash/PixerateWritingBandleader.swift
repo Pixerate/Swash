@@ -112,8 +112,10 @@ nonisolated final class PixerateWritingBandleader: WritingBandleader, @unchecked
     }
 
     func reportFeedback(_ request: JazzTextFeedbackRequest) async {
-        guard !request.items.isEmpty else { return }
         var req = request
+        // What Apple Intelligence suggested was never sent to Pixerate, and neither is what became of it
+        req.items.removeAll { $0.suggestionId.hasPrefix(JazzTextSuggestion.onDeviceIdPrefix) }
+        guard !req.items.isEmpty else { return }
         if req.teamId == nil {
             if let teamId = teamIdProvider?() {
                 req.teamId = teamId

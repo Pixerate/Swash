@@ -497,7 +497,7 @@ final class WritingPartnerSession {
     func dismissIntroduction(in host: (any WritingPartnerHost)? = nil) -> Bool {
         guard hasActiveIntroduction else { return false }
         WritingPartnerDefaults.setIntroShown(true, defaults)
-        let document = MainActor.assumeIsolated { document?() }
+        let document = MainActor.assumeIsolated { self.document?() }
         if let document {
             MainActor.assumeIsolated { document.choosePartnerMode(.off) }
         } else {
@@ -2468,6 +2468,10 @@ final class WritingPartnerSession {
             applyUnchangedBandleaderResponse(for: paragraph, paragraphRange: paragraphRange, in: host)
             return
         }
+        // Pixerate had nothing to change but the on-device model did: its edits follow the settings
+        // the paragraph already has (a poem stays unpunctuated), not the reply's placeholders
+        let kept = response.unchanged ? ParagraphVoiceSettings.keeping(paragraphVoiceSettings, for: paragraphRange) : nil
+        let response = kept.map { response.reading($0) } ?? response
         let spellingOn = WritingPartnerDefaults.spelling(defaults)
         let rawText = host.partnerRawText
         let flavor = host.partnerFlavor
@@ -2488,13 +2492,8 @@ final class WritingPartnerSession {
             memory: sessionMemory
         )
 
-        if response.unchanged {
-            if let kept = ParagraphVoiceSettings.keeping(paragraphVoiceSettings, for: paragraphRange) {
-                paragraphVoiceSettings = kept
-            }
-        } else {
-            self.paragraphVoiceSettings = plan.voiceSettings
-        }
+        let voiceSettings = kept ?? plan.voiceSettings
+        self.paragraphVoiceSettings = voiceSettings
 
         // Register personal and team vocabulary words with the system spell checker so they are
         // neither flagged with red underlines nor "corrected" away in this document (#120).
@@ -2552,7 +2551,7 @@ final class WritingPartnerSession {
             for: paragraph,
             paragraphRange: paragraphRange,
             in: host,
-            voiceSettings: plan.voiceSettings,
+            voiceSettings: voiceSettings,
             excluding: occupiedByPlan
         )
 
@@ -2596,9 +2595,10 @@ final class WritingPartnerSession {
         self.activeSuggestion = (suggestion: suggestion, paragraph: paragraph, paragraphRange: paragraphRange)
 
         // Ghostwrite (#229) rewrites in place: a change it is sure of is made, on its own layer,
-        // unless inline edits are already in flight (avoiding clobbering `fixInFlight` with stale offsets).
+        // unless inline edits are in flight, from this answer or the local voices: playing it would
+        // replace them, at offsets they are about to move.
         if mode == .ghostwrite, suggestion.alternatives?.isEmpty ?? true {
-            guard automaticEdits.isEmpty else {
+            guard automaticEdits.isEmpty, fixInFlight == nil else {
                 activeSuggestion = nil
                 return
             }
