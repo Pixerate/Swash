@@ -823,6 +823,7 @@ struct DocumentShareBridge: UIViewControllerRepresentable {
         private var stateObserver: NSObjectProtocol?
         private var failureObserver: NSObjectProtocol?
         private var lastReportedErrorState: Bool?
+        private var lastConfiguredURL: URL?
 
         nonisolated deinit {
             if let stateObserver { NotificationCenter.default.removeObserver(stateObserver) }
@@ -959,6 +960,9 @@ struct DocumentShareBridge: UIViewControllerRepresentable {
                 }
                 properties.activityViewControllerProvider = provider
                 host.navigationItem.documentProperties = properties
+                lastConfiguredURL = source.fileURL
+            } else if source.fileURL != lastConfiguredURL {
+                lastConfiguredURL = source.fileURL
             }
         }
     }

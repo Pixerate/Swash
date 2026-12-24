@@ -189,11 +189,44 @@ enum LastDocumentReopener {
         }
     }
 
+    /// Called when a scene disconnects in the background so reconnecting can reopen its last
+    /// document instead of resetting to the browser.
+    static func sceneDidDisconnect(_ scene: UIWindowScene) {
+        consideredScenes.remove(scene.session.persistentIdentifier)
+        let hasOtherActiveScene = UIApplication.shared.connectedScenes.contains { other in
+            guard let windowScene = other as? UIWindowScene, windowScene !== scene else { return false }
+            return windowScene.activationState == .foregroundActive || windowScene.activationState == .foregroundInactive
+        }
+        if !hasOtherActiveScene {
+            DocumentOpener.resetLaunchOpenRequest()
+        }
+    }
+
+    static func isSceneConsideredForTesting(_ sceneID: String) -> Bool {
+        consideredScenes.contains(sceneID)
+    }
+
+    static func resetForTesting() {
+        consideredScenes.removeAll()
+        hasConsideredAnyWindow = false
+    }
+
     /// The document screen for `url` went away. Only a close the person made while Swash is in the
-    /// foreground forgets it: a window the system tears down in the background keeps its document.
+    /// foreground and the `UIDocument` is actually gone forgets it: a window torn down in the
+    /// background, or a transient disappear during a rename or SwiftUI rebuild, keeps its document.
     static func documentDidClose(_ url: URL, sceneID: String?) {
-        guard UIApplication.shared.applicationState == .active else { return }
-        store.forget(url, sceneID: sceneID)
+        let normalized = url.standardizedFileURL.resolvingSymlinksInPath()
+        DispatchQueue.main.async {
+            guard UIApplication.shared.applicationState == .active else { return }
+            let stillOpen = DocumentOpener.openDocuments().contains { doc in
+                guard !doc.documentState.contains(.closed) else { return false }
+                let fileMatch = doc.fileURL.standardizedFileURL.resolvingSymlinksInPath() == normalized
+                let presentedMatch = doc.presentedItemURL?.standardizedFileURL.resolvingSymlinksInPath() == normalized
+                return fileMatch || presentedMatch
+            }
+            guard !stillOpen else { return }
+            store.forget(url, sceneID: sceneID)
+        }
     }
 }
 #endif

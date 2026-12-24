@@ -104,5 +104,20 @@ final class LastDocumentStoreTests: XCTestCase {
         XCTAssertEqual(resolved.standardizedFileURL.path, moved.standardizedFileURL.path)
         XCTAssertEqual(store.entry(forScene: "one", isFirstWindow: false)?.path, moved.standardizedFileURL.path)
     }
+
+    func testSceneDidDisconnectAllowsReconsideringSceneOnReconnect() throws {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            throw XCTSkip("No connected UIWindowScene in test host")
+        }
+        LastDocumentReopener.resetForTesting()
+        defer { LastDocumentReopener.resetForTesting() }
+
+        let sceneID = scene.session.persistentIdentifier
+        LastDocumentReopener.windowDidBecomeActive(scene, openingSomethingElse: true)
+        XCTAssertTrue(LastDocumentReopener.isSceneConsideredForTesting(sceneID))
+
+        LastDocumentReopener.sceneDidDisconnect(scene)
+        XCTAssertFalse(LastDocumentReopener.isSceneConsideredForTesting(sceneID))
+    }
 }
 #endif

@@ -42,10 +42,10 @@ struct IOSContentView: View {
     @State private var showingConflictSheet = false
     @State private var conflictError: String?
     @State private var saveFailure: SaveFailure?
-    @State private var showingSaveFailureAlert = false
     /// Where "Rename to …" moved the file, until DocumentGroup reports the new `fileURL` itself.
     @State private var renamedFileURL: URL?
     @State private var renameError: String?
+    @State private var isRenaming = false
     /// The window this document was recorded for as its last document (`LastDocumentReopener`).
     @State private var lastDocumentSceneID: String?
     @State private var linkPrompt: LinkPrompt?
@@ -91,7 +91,7 @@ struct IOSContentView: View {
     }
 
     private var unreadableFolderURL: URL? {
-        guard let folder = MarkdownParser.unreadableRelativeFolder(in: document.text, baseURL: fileURL),
+        guard let folder = MarkdownParser.unreadableRelativeFolder(in: document.text, baseURL: currentFileURL),
               folder != dismissedFolderBanner else { return nil }
         return folder
     }
@@ -115,7 +115,7 @@ struct IOSContentView: View {
             IOSSettingsView()
         }
         .sheet(isPresented: $showingConflictSheet) {
-            if let url = fileURL {
+            if let url = currentFileURL {
                 ConflictResolutionSheet(url: url, onKeep: { version in
                     showingConflictSheet = false
                     resolveConflicts(keeping: version, at: url)
@@ -145,26 +145,6 @@ struct IOSContentView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(conflictError ?? "")
-        }
-        .alert(
-            "Couldn’t Save “\(saveFailure?.title ?? documentTitle)”",
-            isPresented: $showingSaveFailureAlert,
-            presenting: saveFailure
-        ) { failure in
-            Button("Save As…") {
-                saveAsFromFailure()
-            }
-            if !failure.isOutOfSpaceError {
-                Button(UIDevice.current.userInterfaceIdiom == .pad ? "Save to On My iPad" : "Save to On My iPhone") {
-                    rescueCopyFromFailure()
-                }
-            }
-            Button("Share…") {
-                DocumentSaveRecovery.presentShareFallback(text: document.text)
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { failure in
-            Text("\(failure.errorDescription)\n\nYour edits haven’t been lost. Export with “Save As…” or save a local rescue copy.")
         }
         .alert(linkPrompt?.isEditing == true ? "Edit Link" : "Add Link", isPresented: Binding(
             get: { linkPrompt != nil },
@@ -243,11 +223,12 @@ struct IOSContentView: View {
             refreshConflicts()
         }
         .onChange(of: currentFileURL) { oldURL, newURL in
-            // Renamed or moved: relaunching reopens it where it is now
-            if let oldURL { LastDocumentReopener.store.forget(oldURL, sceneID: lastDocumentSceneID) }
+            guard oldURL?.standardizedFileURL != newURL?.standardizedFileURL else { return }
+            // Record the new location before forgetting the old one so relaunching never sees a gap
             if let newURL {
                 LastDocumentReopener.documentDidOpen(newURL, knownSceneID: lastDocumentSceneID) { lastDocumentSceneID = $0 }
             }
+            if let oldURL { LastDocumentReopener.store.forget(oldURL, sceneID: lastDocumentSceneID) }
         }
         .onDisappear {
             // Closed back to the browser: relaunching shows the browser, not this document
@@ -273,7 +254,7 @@ struct IOSContentView: View {
                 set: { if !chrome.hidesInterface { outlineVisible = $0 != .detailOnly } }
             )) {
                 IOSOutlineSidebar(model: features, text: document.text, editor: editor,
-                                  isVisible: chrome.showsOutline(outlineVisible), fileURL: fileURL,
+                                  isVisible: chrome.showsOutline(outlineVisible), fileURL: currentFileURL,
                                   flavor: flavorBinding,
                                   showInfo: { features.showInfo(text: document.text, editor: editor) },
                                   showSettings: { showingSettings = true })
@@ -360,9 +341,9 @@ struct IOSContentView: View {
                 distractionFree = false
             }
             if saveFailure == nil {
-                let isOutOfSpace = Self.isLocalVolumeFull(around: fileURL)
+                let isOutOfSpace = Self.isLocalVolumeFull(around: currentFileURL)
                 saveFailure = SaveFailure(
-                    fileURL: fileURL,
+                    fileURL: currentFileURL,
                     title: documentTitle,
                     errorDescription: isOutOfSpace
                         ? "There isn’t enough free storage space to save this note."
@@ -370,11 +351,9 @@ struct IOSContentView: View {
                     isPermissionError: false,
                     isOutOfSpaceError: isOutOfSpace
                 )
-                showingSaveFailureAlert = true
             }
         } else {
             saveFailure = nil
-            showingSaveFailureAlert = false
         }
     }
 
@@ -391,7 +370,6 @@ struct IOSContentView: View {
         DocumentSaveRecovery.presentExportPicker(text: document.text, title: documentTitle) { exportedURL in
             guard let exportedURL else { return }
             saveFailure = nil
-            showingSaveFailureAlert = false
             DocumentOpener.open(exportedURL)
         }
     }
@@ -401,10 +379,9 @@ struct IOSContentView: View {
             let rescuedURL = try DocumentSaveRecovery.writeEmergencyCopy(
                 text: document.text,
                 title: documentTitle,
-                pathExtension: fileURL?.pathExtension ?? "md"
+                pathExtension: currentFileURL?.pathExtension ?? "md"
             )
             saveFailure = nil
-            showingSaveFailureAlert = false
             DocumentOpener.open(rescuedURL)
         } catch {
             DocumentSaveRecovery.presentShareFallback(text: document.text)
@@ -467,7 +444,7 @@ struct IOSContentView: View {
 
     /// Edit Text for every flavour: Slack mrkdwn is parsed onto the same model (SlackMarkdown).
     private func styledEditor(topInset: CGFloat) -> some View {
-        StyledTextView(text: $document.text, controller: editor, flavor: document.flavor, baseURL: fileURL,
+        StyledTextView(text: $document.text, controller: editor, flavor: document.flavor, baseURL: currentFileURL,
                        formattingEnabled: !chrome.hidesInterface, topInset: topInset,
                        writingOptions: typography.writingOptions(activity: activity.activity, aids: activity.aids,
                                                                  distractionFree: chrome.hidesInterface),
@@ -483,7 +460,7 @@ struct IOSContentView: View {
             formattingEnabled: !chrome.hidesInterface,
             topInset: topInset,
             flavor: document.flavor,
-            baseURL: fileURL,
+            baseURL: currentFileURL,
             textSize: typography.stored.textSize
         )
     }
@@ -526,7 +503,7 @@ struct IOSContentView: View {
     }
 
     private var exportSource: DocumentExporter.Source {
-        DocumentExporter.Source(text: document.text, flavor: document.flavor, fileURL: fileURL, title: documentTitle)
+        DocumentExporter.Source(text: document.text, flavor: document.flavor, fileURL: currentFileURL, title: documentTitle)
     }
 
     /// The document's current location, including a rename made from the title menu.
@@ -549,7 +526,7 @@ struct IOSContentView: View {
     }
 
     private func renameDocument(to newTitle: String) {
-        guard let sourceURL = currentFileURL else { return }
+        guard !isRenaming, let sourceURL = currentFileURL else { return }
         let ext = sourceURL.pathExtension.isEmpty ? "md" : sourceURL.pathExtension
         let sanitized = IOSDocumentFeaturesModel.fileName(newTitle)
         let parentFolder = sourceURL.deletingLastPathComponent()
@@ -562,33 +539,17 @@ struct IOSContentView: View {
             counter += 1
         }
 
-        let isAccessing = sourceURL.startAccessingSecurityScopedResource()
-        defer { if isAccessing { sourceURL.stopAccessingSecurityScopedResource() } }
-
-        let coordinator = NSFileCoordinator(filePresenter: nil)
-        var coordinatorError: NSError?
-        var moveError: Error?
-        var movedTo: URL?
-        coordinator.coordinate(writingItemAt: sourceURL, options: .forMoving,
-                               writingItemAt: destinationURL, options: .forReplacing,
-                               error: &coordinatorError) { newSourceURL, newDestinationURL in
+        isRenaming = true
+        Task { @MainActor in
+            defer { isRenaming = false }
             do {
-                coordinator.item(at: newSourceURL, willMoveTo: newDestinationURL)
-                try FileManager.default.moveItem(at: newSourceURL, to: newDestinationURL)
-                // Tells the open UIDocument (a file presenter) where its file went, so autosave
-                // writes there instead of recreating or failing on the old path
-                coordinator.item(at: newSourceURL, didMoveTo: newDestinationURL)
-                movedTo = newDestinationURL
+                let movedTo = try await DocumentOpener.renameOpenDocument(from: sourceURL, to: destinationURL)
+                renamedFileURL = movedTo
+                // The document's writing partner mode goes with it (GOTCHAS #208)
+                activity.fileURL = movedTo
             } catch {
-                moveError = error
+                renameError = "“\(sourceURL.lastPathComponent)” couldn’t be renamed. \(error.localizedDescription)"
             }
-        }
-        if let movedTo {
-            renamedFileURL = movedTo
-            // The document's writing partner mode goes with it (GOTCHAS #208)
-            activity.fileURL = movedTo
-        } else if let error = moveError ?? coordinatorError {
-            renameError = "“\(sourceURL.lastPathComponent)” couldn’t be renamed. \(error.localizedDescription)"
         }
     }
 
@@ -630,7 +591,7 @@ struct IOSContentView: View {
     // MARK: - Conflicts & Folder Links
 
     private func refreshConflicts() {
-        let count = fileURL.map { DocumentConflicts.unresolved(at: $0).count } ?? 0
+        let count = currentFileURL.map { DocumentConflicts.unresolved(at: $0).count } ?? 0
         if count != conflictCount { conflictCount = count }
     }
 
@@ -657,7 +618,7 @@ struct IOSContentView: View {
 
     /// Opens a relative or `file:` note link in the document's folder, if it points to one.
     private func openRelativeNoteIfPossible(_ url: URL) -> Bool {
-        guard let fileURL else { return false }
+        guard let fileURL = currentFileURL else { return false }
         let root = fileURL.deletingLastPathComponent().standardizedFileURL
         _ = FolderAccessManager.shared.ensureAccess(for: root)
         guard let resolved = NoteLinkResolver.resolve(url.absoluteString, from: fileURL, root: root) else {
