@@ -22,19 +22,33 @@ jobs:
             xcodebuild -downloadComponent MetalToolchain || sleep $((attempt * 30))
           done
           xcrun metal --version
-      - name: Build and one run without load
-        run: Tests/EditorAudit/run_audit.sh bubble || true
+      - name: New document tests
+        run: scripts/run_new_document_seed_tests.sh
+      - name: Without the fix (the new checks must fail)
+        run: |
+          git fetch -q --depth 1 origin main
+          cp Swash/DocumentCreation.swift /tmp/fixed.swift
+          git show FETCH_HEAD:Swash/DocumentCreation.swift > Swash/DocumentCreation.swift
+          scripts/run_new_document_seed_tests.sh | grep -E "FAIL|failed" || true
+          Tests/EditorAudit/run_audit.sh bubble || true
+          for i in 1 2 3; do build/editor-audit/bubble /tmp/base-out select-before | sed -n '/^BUBBLE/,$p'; done
+          cp /tmp/fixed.swift Swash/DocumentCreation.swift
+      - name: With the fix, no load
+        run: Tests/EditorAudit/run_audit.sh bubble
       - name: Loop under load
         run: |
-          sysctl -n hw.ncpu
           burners=()
           for ((i = 0; i < $(sysctl -n hw.ncpu); i++)); do yes > /dev/null & burners+=($!); done
           trap 'kill "${burners[@]}"' EXIT
-          failed=0; end=$((SECONDS + 2100)); run=0
+          failed=0; passed=0; end=$((SECONDS + 1500)); round=0
           while (( SECONDS < end )); do
-            run=$((run + 1)); began=$SECONDS
-            build/editor-audit/bubble build/editor-audit/bubble-out | sed -n '/^BUBBLE/,$p' | xcrun swift-demangle --simplified
-            if [ "${PIPESTATUS[0]}" -ne 0 ]; then failed=$((failed + 1)); fi
-            echo "RUN $run took $((SECONDS - began))s; failed so far: $failed"
+            round=$((round + 1)); began=$SECONDS; pids=()
+            for n in 1 2 3; do build/editor-audit/bubble /tmp/out$n > /tmp/log$n 2>&1 & pids+=($!); done
+            for n in 1 2 3; do
+              if wait "${pids[$((n - 1))]}"; then passed=$((passed + 1)); else failed=$((failed + 1)); fi
+              grep "^NOTE" /tmp/log$n || true
+              sed -n '/^BUBBLE[: ]*FAIL/,$p;/^BUBBLE: all/p' /tmp/log$n | xcrun swift-demangle --simplified
+            done
+            echo "ROUND $round took $((SECONDS - began))s; passed $passed, failed $failed"
           done
           [ "$failed" -eq 0 ]

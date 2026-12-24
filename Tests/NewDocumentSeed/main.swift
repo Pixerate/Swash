@@ -173,6 +173,22 @@ func runTests() {
         check("Focus is taken once", !model.wantsOpeningFocus)
     }
 
+    // Test 6b: Opening focus that comes late keeps what the person did meanwhile (GOTCHAS #222)
+    do {
+        let (window, _) = createMockWindowAndDocument()
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+        textView.string = "Plain beta gamma."
+        window.contentView = textView
+        let word = NSRange(location: 6, length: 4)
+        textView.setSelectedRange(word)
+        check("Late opening focus is taken with text selected", textView.takeFocusAsNewDocument() && window.firstResponder === textView)
+        check("Late opening focus keeps the selected text", textView.selectedRange() == word, "selection: \(textView.selectedRange())")
+        let caret = NSRange(location: 6, length: 0)
+        textView.setSelectedRange(caret)
+        check("Late opening focus keeps a caret in the focused editor", textView.takeFocusAsNewDocument() && textView.selectedRange() == caret,
+              "selection: \(textView.selectedRange())")
+    }
+
     // Test 7: An existing document with text opens for reading and doesn't take the keyboard; an
     // empty one opens for writing and does
     do {
