@@ -224,11 +224,16 @@ struct IOSContentView: View {
         }
         .onChange(of: currentFileURL) { oldURL, newURL in
             guard oldURL?.standardizedFileURL != newURL?.standardizedFileURL else { return }
-            // Record the new location before forgetting the old one so relaunching never sees a gap
+            // The old location is forgotten once the new one is recorded (a turn later), so ending
+            // Swash in between never leaves nothing to reopen
             if let newURL {
-                LastDocumentReopener.documentDidOpen(newURL, knownSceneID: lastDocumentSceneID) { lastDocumentSceneID = $0 }
+                LastDocumentReopener.documentDidOpen(newURL, knownSceneID: lastDocumentSceneID) { sceneID in
+                    lastDocumentSceneID = sceneID
+                    if let oldURL { LastDocumentReopener.store.forget(oldURL, sceneID: sceneID) }
+                }
+            } else if let oldURL {
+                LastDocumentReopener.store.forget(oldURL, sceneID: lastDocumentSceneID)
             }
-            if let oldURL { LastDocumentReopener.store.forget(oldURL, sceneID: lastDocumentSceneID) }
         }
         .onDisappear {
             // Closed back to the browser: relaunching shows the browser, not this document

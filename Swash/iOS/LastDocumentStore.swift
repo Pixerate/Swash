@@ -211,21 +211,39 @@ enum LastDocumentReopener {
         hasConsideredAnyWindow = false
     }
 
-    /// The document screen for `url` went away. Only a close the person made while Swash is in the
-    /// foreground and the `UIDocument` is actually gone forgets it: a window torn down in the
-    /// background, or a transient disappear during a rename or SwiftUI rebuild, keeps its document.
-    static func documentDidClose(_ url: URL, sceneID: String?) {
+    /// The document screen for `url` went away in the window `sceneID`. Only a close the person made
+    /// there, in the foreground, forgets it: a window torn down in the background (even while another
+    /// window is in front), or a transient disappear during a rename or SwiftUI rebuild, keeps its
+    /// document. The document finishes saving and closing after its screen has gone, so while it's
+    /// still open this looks again for a few seconds.
+    static func documentDidClose(_ url: URL, sceneID: String?, attempts: Int = 10) {
         let normalized = url.standardizedFileURL.resolvingSymlinksInPath()
         DispatchQueue.main.async {
             guard UIApplication.shared.applicationState == .active else { return }
-            let stillOpen = DocumentOpener.openDocuments().contains { doc in
+            let documents: [UIDocument]
+            if let sceneID {
+                let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                guard let scene = scenes.first(where: { $0.session.persistentIdentifier == sceneID }),
+                      scene.activationState == .foregroundActive || scene.activationState == .foregroundInactive else { return }
+                // The same document can stay open in another window
+                documents = DocumentOpener.openDocuments(in: scene)
+            } else {
+                documents = DocumentOpener.openDocuments()
+            }
+            let stillOpen = documents.contains { doc in
                 guard !doc.documentState.contains(.closed) else { return false }
                 let fileMatch = doc.fileURL.standardizedFileURL.resolvingSymlinksInPath() == normalized
                 let presentedMatch = doc.presentedItemURL?.standardizedFileURL.resolvingSymlinksInPath() == normalized
                 return fileMatch || presentedMatch
             }
-            guard !stillOpen else { return }
-            store.forget(url, sceneID: sceneID)
+            guard stillOpen else {
+                store.forget(url, sceneID: sceneID)
+                return
+            }
+            guard attempts > 0 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                documentDidClose(url, sceneID: sceneID, attempts: attempts - 1)
+            }
         }
     }
 }

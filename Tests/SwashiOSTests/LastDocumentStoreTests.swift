@@ -119,5 +119,29 @@ final class LastDocumentStoreTests: XCTestCase {
         LastDocumentReopener.sceneDidDisconnect(scene)
         XCTAssertFalse(LastDocumentReopener.isSceneConsideredForTesting(sceneID))
     }
+
+    func testClosingForgetsTheDocumentButAWindowThatWentAwayKeepsIt() throws {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive }) else {
+            throw XCTSkip("No active UIWindowScene in test host")
+        }
+        let saved = LastDocumentReopener.store
+        LastDocumentReopener.store = store
+        defer { LastDocumentReopener.store = saved }
+        let closed = try makeFile("Closed.md")
+        let kept = try makeFile("Kept.md")
+        let sceneID = scene.session.persistentIdentifier
+        store.record(closed, sceneID: sceneID)
+        store.record(kept, sceneID: "a window that disconnected")
+
+        LastDocumentReopener.documentDidClose(closed, sceneID: sceneID)
+        LastDocumentReopener.documentDidClose(kept, sceneID: "a window that disconnected")
+        let turn = expectation(description: "a turn later")
+        DispatchQueue.main.async { turn.fulfill() }
+        wait(for: [turn], timeout: 5)
+
+        XCTAssertNil(store.entry(forScene: sceneID, isFirstWindow: false))
+        XCTAssertNotNil(store.entry(forScene: "a window that disconnected", isFirstWindow: false))
+    }
 }
 #endif
