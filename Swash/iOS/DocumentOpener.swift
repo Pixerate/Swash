@@ -152,15 +152,29 @@ enum DocumentOpener {
 
     /// Opens `url` in the document browser of `scene` (the last document, reopened at launch).
     /// Unlike `open(_:)` it doesn't count as a request that stops the last document reopening.
-    static func open(_ url: URL, in scene: UIWindowScene, attempts: Int = 10) {
+    static func open(_ url: URL, in scene: UIWindowScene, attempts: Int = 15) {
         guard openDocuments(in: scene).isEmpty, !hasRequestedOpen else { return }
-        guard let browser = scene.windows.lazy.compactMap({ findBrowser(in: $0.rootViewController) }).first else {
+        let isReady = scene.activationState == .foregroundActive
+            && scene.windows.contains { window in
+                guard let root = window.rootViewController else { return false }
+                return root.viewIfLoaded?.window != nil
+                    && root.transitionCoordinator == nil
+                    && findBrowser(in: root) != nil
+            }
+        guard isReady,
+              let browser = scene.windows.lazy.compactMap({ findBrowser(in: $0.rootViewController) }).first else {
             if attempts > 0 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { open(url, in: scene, attempts: attempts - 1) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { open(url, in: scene, attempts: attempts - 1) }
             }
             return
         }
         reveal(url, in: browser)
+    }
+
+    /// Resets the launch open-request latch when no foreground scenes remain (e.g., after a scene
+    /// disconnect), so reconnecting can reopen the last document instead of resetting to the browser.
+    static func resetLaunchOpenRequest() {
+        hasRequestedOpen = false
     }
 
     /// Finds all open `UIDocument`s in the given view controller hierarchy.
@@ -207,20 +221,77 @@ enum DocumentOpener {
         await save(openDocuments())
     }
 
-    /// Saves those of `documents` that are open and have unsaved changes. Unchanged ones are left
-    /// alone: this runs every time the app goes inactive (Control Centre, the app switcher), and
-    /// rewriting unchanged files would touch them and sync them for nothing.
+    /// Saves those of `documents` that are open and have unsaved changes. Uses `autosave()` so
+    /// `UIDocument` serializes on its file-access queue and follows the latest moved URL after a
+    /// rename. Unchanged documents are left alone so Control Centre / app-switcher transitions do
+    /// not rewrite unchanged files.
     @discardableResult
     static func save(_ documents: [UIDocument]) async -> Bool {
         var allSucceeded = true
         for document in documents where !document.documentState.contains(.closed) && document.hasUnsavedChanges {
-            let success = await document.save(to: document.fileURL, for: .forOverwriting)
+            let success = await document.autosave()
             if !success {
                 allSucceeded = false
                 NotificationCenter.default.post(name: documentSaveDidFailNotification, object: document)
             }
         }
         return allSucceeded
+    }
+
+    /// Flushes any dirty open `UIDocument` at `sourceURL` before performing a coordinated move off
+    /// the main thread so presenter callbacks (`relinquishPresentedItem`, `presentedItemDidMove`)
+    /// never deadlock and in-progress edits are never replaced by a stale empty file.
+    static func renameOpenDocument(from sourceURL: URL, to destinationURL: URL) async throws -> URL {
+        let normalizedSource = sourceURL.standardizedFileURL.resolvingSymlinksInPath()
+        if let doc = openDocumentsProvider().first(where: { candidate in
+            guard !candidate.documentState.contains(.closed) else { return false }
+            let fileMatch = candidate.fileURL.standardizedFileURL.resolvingSymlinksInPath() == normalizedSource
+            let presentedMatch = candidate.presentedItemURL?.standardizedFileURL.resolvingSymlinksInPath() == normalizedSource
+            return fileMatch || presentedMatch
+        }), doc.hasUnsavedChanges {
+            let saved = await save([doc])
+            guard saved else {
+                throw NSError(
+                    domain: "SwashDocumentRename",
+                    code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "The document couldn’t be saved before renaming."]
+                )
+            }
+        }
+
+        return try await Task.detached(priority: .userInitiated) {
+            let isAccessing = sourceURL.startAccessingSecurityScopedResource()
+            defer { if isAccessing { sourceURL.stopAccessingSecurityScopedResource() } }
+
+            let coordinator = NSFileCoordinator(filePresenter: nil)
+            var coordinatorError: NSError?
+            var moveError: Error?
+            var movedTo: URL?
+            coordinator.coordinate(
+                writingItemAt: sourceURL,
+                options: .forMoving,
+                writingItemAt: destinationURL,
+                options: .forReplacing,
+                error: &coordinatorError
+            ) { newSourceURL, newDestinationURL in
+                do {
+                    coordinator.item(at: newSourceURL, willMoveTo: newDestinationURL)
+                    try FileManager.default.moveItem(at: newSourceURL, to: newDestinationURL)
+                    coordinator.item(at: newSourceURL, didMoveTo: newDestinationURL)
+                    movedTo = newDestinationURL
+                } catch {
+                    moveError = error
+                }
+            }
+            if let movedTo {
+                return movedTo
+            }
+            throw moveError ?? coordinatorError ?? NSError(
+                domain: NSCocoaErrorDomain,
+                code: NSFileWriteUnknownError,
+                userInfo: nil
+            )
+        }.value
     }
 
     /// Returns open, non-closed documents that currently have unsaved changes.
@@ -291,16 +362,26 @@ enum DocumentOpener {
     }
 
     /// Hands `url` to the browser as if the user had picked it. Files outside the app's own folder
-    /// are revealed first, which gives the browser a URL it can open.
+    /// are revealed first, which gives the browser a URL it can open. Security-scoped access stays
+    /// active through `revealDocument` / `didPickDocumentsAt` for iCloud Drive and external files.
     private static func reveal(_ url: URL, in browser: UIDocumentBrowserViewController) {
+        let accessing = url.startAccessingSecurityScopedResource()
         let local = (try? documentsFolder).map { url.standardizedFileURL.path.hasPrefix($0.standardizedFileURL.path) } ?? false
         if local {
             browser.delegate?.documentBrowser?(browser, didPickDocumentsAt: [url])
+            if accessing {
+                DispatchQueue.main.async {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
             return
         }
         browser.revealDocument(at: url, importIfNeeded: false) { revealed, error in
-            guard let revealed = revealed, error == nil else { return }
-            browser.delegate?.documentBrowser?(browser, didPickDocumentsAt: [revealed])
+            DispatchQueue.main.async {
+                defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+                guard let revealed = revealed, error == nil else { return }
+                browser.delegate?.documentBrowser?(browser, didPickDocumentsAt: [revealed])
+            }
         }
     }
 

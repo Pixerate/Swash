@@ -44,9 +44,16 @@ nonisolated final class PixerateWritingBandleader: WritingBandleader, @unchecked
     /// (`WritingBandleaderFactory.leadWithFallback`): long enough for a slow network, short enough
     /// that a dropped connection doesn't leave the person waiting (#109).
     static let leadTimeout: TimeInterval = 6
+    /// Ghostwrite runs a rewrite alongside the bandleader (server budget 4.5 s), so it gets a bit
+    /// more headroom before falling back to on-device Copyedit.
+    static let ghostwriteLeadTimeout: TimeInterval = 8
 
     func lead(request: JazzTextLeadRequest) async throws -> JazzTextLeadResponse? {
         var req = request
+        // v1 POST /api/agent/text-lead must not include "feedback": the server routes any body
+        // containing "feedback" to v2, which rejects v1 payloads with HTTP 400. Feedback is sent
+        // separately to POST /api/agent/text-feedback via `reportFeedback(_:)`.
+        req.feedback = nil
         if req.teamId == nil {
             if let teamId = teamIdProvider?() {
                 req.teamId = teamId
@@ -63,13 +70,14 @@ nonisolated final class PixerateWritingBandleader: WritingBandleader, @unchecked
             return nil
         }
 
+        let timeout = req.engagementMode == .ghostwrite ? Self.ghostwriteLeadTimeout : Self.leadTimeout
         let responseData: Data
         do {
             if let postHandler {
                 responseData = try await postHandler("/api/agent/text-lead", body)
             } else {
                 responseData = try await PixerateAccess.shared.post(path: "/api/agent/text-lead", body: body,
-                                                                    timeout: Self.leadTimeout)
+                                                                    timeout: timeout)
             }
         } catch PixerateRefusal.subscriptionRequired {
             // Needs Pixerate Pro: handled quietly, falling back to None
@@ -104,8 +112,10 @@ nonisolated final class PixerateWritingBandleader: WritingBandleader, @unchecked
     }
 
     func reportFeedback(_ request: JazzTextFeedbackRequest) async {
-        guard !request.items.isEmpty else { return }
         var req = request
+        // What Apple Intelligence suggested was never sent to Pixerate, and neither is what became of it
+        req.items.removeAll { $0.suggestionId.hasPrefix(JazzTextSuggestion.onDeviceIdPrefix) }
+        guard !req.items.isEmpty else { return }
         if req.teamId == nil {
             if let teamId = teamIdProvider?() {
                 req.teamId = teamId

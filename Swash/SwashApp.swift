@@ -28,8 +28,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         GlobalHotKey.shared.register(QuickCaptureShortcut.current)
         PixerateAccess.shared.onEntitlementsChange = { isSubscribed, hasLoadedEntitlements in
+            let changed = WritingPartnerProBridge.shared.isSubscribed != isSubscribed
             WritingPartnerProBridge.shared.isSubscribed = isSubscribed
             WritingPartnerProBridge.shared.hasLoadedEntitlements = hasLoadedEntitlements
+            if changed {
+                NotificationCenter.default.post(name: WritingBandleaderFactory.availabilityDidChange, object: nil)
+            }
         }
         WritingPartnerProBridge.shared.isSubscribed = PixerateAccess.shared.isSubscribed
         WritingPartnerProBridge.shared.hasLoadedEntitlements = PixerateAccess.shared.hasLoadedEntitlements

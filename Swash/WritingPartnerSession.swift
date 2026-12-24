@@ -272,6 +272,7 @@ final class WritingPartnerSession {
     /// Whether a test bandleader comes with Swash Pro (`setBandleaderForTesting(_:hasPro:)`).
     private var testingBandleaderHasPro = true
     private var activeBandleader: (any WritingBandleader)?
+    private var activeOnDeviceBandleader: (any WritingBandleader)?
     private var pauseDetector: WritingPauseDetector = WritingPauseDetector()
     private let sessionMemory: BandleaderSessionMemory = BandleaderSessionMemory()
     private var paragraphVoiceSettings: ParagraphVoiceSettings?
@@ -337,6 +338,7 @@ final class WritingPartnerSession {
     private nonisolated(unsafe) var availabilityObserver: NSObjectProtocol?
     private nonisolated(unsafe) var documentModeObserver: NSObjectProtocol?
     private var lastEffectiveMode: WritingPartnerMode
+    private var lastGhostwriteStyle: JazzGhostwriteStyle
     /// Where a mark was just accepted: its paragraph is reviewed again once the fix has played.
     private var reviewAfterFix: Int?
 
@@ -344,6 +346,7 @@ final class WritingPartnerSession {
         self.partner = partner
         self.defaults = defaults
         self.lastEffectiveMode = WritingPartnerDefaults.effectiveMode(defaults)
+        self.lastGhostwriteStyle = WritingPartnerDefaults.ghostwriteStyle(defaults)
         self.defaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
             object: defaults,
@@ -383,6 +386,11 @@ final class WritingPartnerSession {
     }
 
     private func handleDefaultsDidChange() {
+        let style = WritingPartnerDefaults.ghostwriteStyle(defaults)
+        if style != lastGhostwriteStyle {
+            lastGhostwriteStyle = style
+            pauseDetector.resetRevisions()
+        }
         let effective = effectiveMode
         guard effective != lastEffectiveMode else {
             // Suggestions switched on or off in Settings: the system's underlines follow (#315)
@@ -399,6 +407,9 @@ final class WritingPartnerSession {
         let targetHost = host ?? currentHost
         let effective = effectiveMode
         let wasOff = lastEffectiveMode == .off
+        if effective != lastEffectiveMode {
+            pauseDetector.resetRevisions()
+        }
         lastEffectiveMode = effective
         if effective == .off {
             pendingBoundaries = []
@@ -486,7 +497,7 @@ final class WritingPartnerSession {
     func dismissIntroduction(in host: (any WritingPartnerHost)? = nil) -> Bool {
         guard hasActiveIntroduction else { return false }
         WritingPartnerDefaults.setIntroShown(true, defaults)
-        let document = MainActor.assumeIsolated { document?() }
+        let document = MainActor.assumeIsolated { self.document?() }
         if let document {
             MainActor.assumeIsolated { document.choosePartnerMode(.off) }
         } else {
@@ -788,7 +799,8 @@ final class WritingPartnerSession {
                     paragraph: extracted.paragraph,
                     range: extracted.range,
                     caret: raw.location,
-                    enterEndedSentence: enterEndedLine ?? false
+                    enterEndedSentence: enterEndedLine ?? false,
+                    triggersOnAnyPause: mode == .ghostwrite
                 )
                 if hasPauseProvider || host.partnerFlavor != .slack || pauseDetector.isScheduled {
                     schedulePauseCheck(in: host)
@@ -850,9 +862,15 @@ final class WritingPartnerSession {
             } else {
                 let paraRange = PartnerMarks.paragraph(at: rawSelection.location, in: rawText as NSString)
                 if let lastRange = lastKnownParagraphRange,
+                   let lastText = lastKnownParagraphText,
+                   !lastText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                    lastRange.location != paraRange.location,
-                   NSIntersectionRange(lastRange, paraRange).length == 0, host.partnerFlavor != .slack {
-                    triggerImmediateLocalPause(at: lastRange.location, in: host)
+                   NSIntersectionRange(lastRange, paraRange).length == 0 {
+                    if host.partnerFlavor != .slack {
+                        triggerImmediateLocalPause(at: lastRange.location, in: host)
+                    }
+                    pauseDetector.noteLeftParagraph(oldParagraph: lastText, oldRange: lastRange)
+                    triggerImmediatePause(in: host)
                 }
                 lastKnownParagraphRange = paraRange
                 lastKnownParagraphText = (rawText as NSString).substring(with: paraRange)
@@ -1983,11 +2001,18 @@ final class WritingPartnerSession {
             return
         }
 
-        guard WritingPartnerDefaults.provider(defaults) == .onDevice else { return }
-        if activeBandleader?.provider != .onDevice {
-            activeBandleader = MainActor.assumeIsolated { WritingBandleaderFactory.makeBandleader(.onDevice) }
+        let provider = WritingPartnerDefaults.provider(defaults)
+        if provider == .onDevice {
+            if activeBandleader?.provider != .onDevice {
+                activeBandleader = MainActor.assumeIsolated { WritingBandleaderFactory.makeBandleader(.onDevice) }
+            }
+            activeBandleader?.prewarm()
+        } else if provider == .pixerate && WritingBandleaderFactory.isOnDeviceAvailable() {
+            if activeOnDeviceBandleader?.provider != .onDevice {
+                activeOnDeviceBandleader = MainActor.assumeIsolated { WritingBandleaderFactory.makeBandleader(.onDevice) }
+            }
+            activeOnDeviceBandleader?.prewarm()
         }
-        activeBandleader?.prewarm()
     }
 
     @MainActor
@@ -2059,7 +2084,8 @@ final class WritingPartnerSession {
                 request: request,
                 provider: provider,
                 override: override,
-                existing: self.activeBandleader
+                existing: self.activeBandleader,
+                existingOnDevice: self.activeOnDeviceBandleader
             ) else {
                 self.applyLocalProperCapitalsPauseEdits(
                     for: extracted.paragraph,
@@ -2070,6 +2096,9 @@ final class WritingPartnerSession {
                 return
             }
             self.activeBandleader = result.bandleader
+            if result.bandleader.provider == .onDevice {
+                self.activeOnDeviceBandleader = result.bandleader
+            }
             self.applyBandleaderResponse(
                 result.response,
                 for: extracted.paragraph,
@@ -2435,10 +2464,14 @@ final class WritingPartnerSession {
     ) {
         let mode = effectiveMode
         guard mode != .off, !isPaused, !hasActiveIntroduction else { return }
-        if response.unchanged {
+        if response.unchanged && response.grammar.isEmpty && response.suggestions.isEmpty {
             applyUnchangedBandleaderResponse(for: paragraph, paragraphRange: paragraphRange, in: host)
             return
         }
+        // Pixerate had nothing to change but the on-device model did: its edits follow the settings
+        // the paragraph already has (a poem stays unpunctuated), not the reply's placeholders
+        let kept = response.unchanged ? ParagraphVoiceSettings.keeping(paragraphVoiceSettings, for: paragraphRange) : nil
+        let response = kept.map { response.reading($0) } ?? response
         let spellingOn = WritingPartnerDefaults.spelling(defaults)
         let rawText = host.partnerRawText
         let flavor = host.partnerFlavor
@@ -2459,7 +2492,8 @@ final class WritingPartnerSession {
             memory: sessionMemory
         )
 
-        self.paragraphVoiceSettings = plan.voiceSettings
+        let voiceSettings = kept ?? plan.voiceSettings
+        self.paragraphVoiceSettings = voiceSettings
 
         // Register personal and team vocabulary words with the system spell checker so they are
         // neither flagged with red underlines nor "corrected" away in this document (#120).
@@ -2517,7 +2551,7 @@ final class WritingPartnerSession {
             for: paragraph,
             paragraphRange: paragraphRange,
             in: host,
-            voiceSettings: plan.voiceSettings,
+            voiceSettings: voiceSettings,
             excluding: occupiedByPlan
         )
 
@@ -2530,6 +2564,9 @@ final class WritingPartnerSession {
                 play(Fix(remaining: automaticEdits, boundaries: [], isRetry: false), in: host)
             }
         }
+
+        // A Ghostwrite `.tone` rewrite replaces the whole paragraph, so skip any structural prompt.
+        if automaticEdits.contains(where: { $0.bandleaderSuggestionKind == .tone }) { return }
 
         // Show a structural block suggestion prompt if present and no inline cursor edit is running.
         guard let suggestion = plan.structuralSuggestion else { return }
@@ -2557,8 +2594,14 @@ final class WritingPartnerSession {
         self.currentHost = host
         self.activeSuggestion = (suggestion: suggestion, paragraph: paragraph, paragraphRange: paragraphRange)
 
-        // Ghostwrite (#229) rewrites in place: a change it is sure of is made, on its own layer
+        // Ghostwrite (#229) rewrites in place: a change it is sure of is made, on its own layer,
+        // unless inline edits are in flight, from this answer or the local voices: playing it would
+        // replace them, at offsets they are about to move.
         if mode == .ghostwrite, suggestion.alternatives?.isEmpty ?? true {
+            guard automaticEdits.isEmpty, fixInFlight == nil else {
+                activeSuggestion = nil
+                return
+            }
             acceptActiveSuggestion(layer: .ghostwrite)
             return
         }
@@ -2661,6 +2704,8 @@ final class WritingPartnerSession {
     func resetBandleaderSession() {
         activeBandleader?.resetSession()
         activeBandleader = nil
+        activeOnDeviceBandleader?.resetSession()
+        activeOnDeviceBandleader = nil
     }
 
     var activeBandleaderForTesting: (any WritingBandleader)? {
