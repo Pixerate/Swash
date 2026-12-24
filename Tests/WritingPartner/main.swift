@@ -3205,5 +3205,161 @@ do {
     check(caretEdits.isEmpty, "Word at the caret is not edited on pause: \(caretEdits.map(\.original))")
 }
 
+// Ghostwrite & Copyedit fixes (v1.83.0 regressions, #502, #504)
+do {
+    // 1. PixerateWritingBandleader.lead strips `feedback` so v1 requests never route to v2 (HTTP 400)
+    nonisolated final class PayloadBox: @unchecked Sendable {
+        var json: [String: Any]?
+    }
+    let payloadBox = PayloadBox()
+    let bandleader = PixerateWritingBandleader(
+        postHandler: { path, body in
+            if path == "/api/agent/text-lead" {
+                payloadBox.json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+            }
+            return #"{"genre":"prose","palette":[],"suggestions":[],"why":"ok"}"#.data(using: .utf8)!
+        },
+        teamIdProvider: { nil }
+    )
+    let reqWithFeedback = JazzTextLeadRequest(
+        paragraph: "met sam, budget ok",
+        feedback: [JazzTextFeedbackItem(suggestionId: "s1", kind: .spelling, outcome: .accepted, replacement: "Sam")],
+        engagementMode: .ghostwrite
+    )
+    _ = try? await bandleader.lead(request: reqWithFeedback)
+    check(payloadBox.json != nil && payloadBox.json?["feedback"] == nil,
+          "v1 /api/agent/text-lead omits feedback field even when session has recorded feedback")
+
+    // 2. WritingPauseDetector triggers on any pause when requested (Ghostwrite shorthand)
+    nonisolated final class GWClock: @unchecked Sendable {
+        var now = Date(timeIntervalSince1970: 2000)
+    }
+    let clock = GWClock()
+    let detector = WritingPauseDetector(pauseDelay: 1.2, clock: { clock.now })
+    let roughNote = "met sam, budget ok"
+    let roughRange = NSRange(location: 0, length: (roughNote as NSString).length)
+    detector.noteTyping(character: 0x6B, paragraph: roughNote, range: roughRange, caret: roughRange.length, triggersOnAnyPause: false)
+    check(!detector.isScheduled, "Copyedit does not schedule a pause on plain trailing letter")
+    detector.noteTyping(character: 0x6B, paragraph: roughNote, range: roughRange, caret: roughRange.length, triggersOnAnyPause: true)
+    check(detector.isScheduled, "Ghostwrite schedules a pause on rough notes without terminal punctuation")
+    clock.now = clock.now.addingTimeInterval(1.3)
+    check(detector.checkPause()?.paragraph == roughNote, "Ghostwrite pause fires for rough note")
+
+    // 3. BandleaderSuggestionPlanner: .tone requires Ghostwrite, uses .ghostwrite layer, preserves inline Markdown
+    let mem = BandleaderSessionMemory()
+    let toneParagraph = "use `foo` and see [docs](https://example.com) soon"
+    let toneNS = toneParagraph as NSString
+    let toneRange = NSRange(location: 0, length: toneNS.length)
+    let validToneResp = JazzTextLeadResponse(
+        genre: .notes,
+        palette: [],
+        suggestions: [
+            JazzTextSuggestion(
+                kind: .tone,
+                range: JazzTextRange(start: 0, end: toneNS.length),
+                replacement: "Use `foo` and check [the docs](https://example.com) soon.",
+                why: "Written up."
+            )
+        ],
+        why: "Written up."
+    )
+    let ghostPlan = BandleaderSuggestionPlanner.plan(
+        response: validToneResp,
+        paragraph: toneParagraph,
+        paragraphRange: toneRange,
+        documentText: toneParagraph,
+        flavor: .github,
+        mode: .ghostwrite,
+        memory: mem
+    )
+    check(ghostPlan.automaticEdits.count == 1 && ghostPlan.automaticEdits.first?.layer == .ghostwrite,
+          "Ghostwrite applies whole-paragraph .tone rewrite preserving inline code and links on .ghostwrite layer")
+
+    let copyeditPlan = BandleaderSuggestionPlanner.plan(
+        response: validToneResp,
+        paragraph: toneParagraph,
+        paragraphRange: toneRange,
+        documentText: toneParagraph,
+        flavor: .github,
+        mode: .copyedit,
+        memory: mem
+    )
+    check(copyeditPlan.automaticEdits.isEmpty && copyeditPlan.offeredEdits.isEmpty,
+          "Copyedit never applies or offers .tone rewrites")
+
+    let badToneResp = JazzTextLeadResponse(
+        genre: .notes,
+        palette: [],
+        suggestions: [
+            JazzTextSuggestion(
+                kind: .tone,
+                range: JazzTextRange(start: 0, end: toneNS.length),
+                replacement: "Use foo and check the docs soon.",
+                why: "Dropped code and link."
+            )
+        ],
+        why: "Dropped."
+    )
+    let badGhostPlan = BandleaderSuggestionPlanner.plan(
+        response: badToneResp,
+        paragraph: toneParagraph,
+        paragraphRange: toneRange,
+        documentText: toneParagraph,
+        flavor: .github,
+        mode: .ghostwrite,
+        memory: mem
+    )
+    check(badGhostPlan.automaticEdits.isEmpty && badGhostPlan.offeredEdits.isEmpty,
+          "Ghostwrite rejects .tone rewrite that drops inline code or link URL")
+
+    // 4. mergingOnDeviceCopyedit merges grammar/inline copyedit into Pixerate v1 & unchanged responses
+    let pixerateUnchanged = JazzTextLeadResponse(genre: .prose, palette: [], suggestions: [], why: "", unchanged: true)
+    let onDeviceReply = JazzTextLeadResponse(
+        genre: .prose,
+        palette: [],
+        suggestions: [
+            JazzTextSuggestion(kind: .wrongWord, range: JazzTextRange(start: 0, end: 4), replacement: "From", why: "Wrong word")
+        ],
+        grammar: [
+            JazzTextGrammarCorrection(rule: .missingWords, range: JazzTextRange(start: 10, end: 12), replacement: "to go", confidence: 0.9)
+        ],
+        why: "On-device"
+    )
+    let mergedCopyedit = pixerateUnchanged.mergingOnDeviceCopyedit(onDeviceReply)
+    check(mergedCopyedit.unchanged && mergedCopyedit.suggestions.count == 1 && mergedCopyedit.grammar.count == 1,
+          "mergingOnDeviceCopyedit adds on-device grammar and wrong-word edits onto Pixerate unchanged response")
+
+    let ghostMerged = validToneResp.mergingOnDeviceCopyedit(onDeviceReply)
+    check(ghostMerged.suggestions.count == 1 && ghostMerged.suggestions.first?.kind == .tone && ghostMerged.grammar.isEmpty,
+          "mergingOnDeviceCopyedit leaves Ghostwrite .tone rewrite untouched")
+
+    // 5. ProperCapitals.defaultNameTagger does not flag ordinary lowercase words (#504)
+    for ordinary in [
+        "The last character in a sentence should be right.",
+        "Copyedit mode should check and correct as I type."
+    ] {
+        let falseEdits = ProperCapitals.pauseEdits(
+            paragraph: ordinary,
+            paragraphRange: NSRange(location: 0, length: (ordinary as NSString).length),
+            documentText: ordinary,
+            caret: (ordinary as NSString).length,
+            flavor: .github,
+            mode: .copyedit
+        )
+        check(falseEdits.isEmpty, "ProperCapitals leaves ordinary prose alone (\(ordinary)): \(falseEdits.map(\.original))")
+    }
+    let realCity = "I flew to paris to meet sarah."
+    let cityEdits = ProperCapitals.pauseEdits(
+        paragraph: realCity,
+        paragraphRange: NSRange(location: 0, length: (realCity as NSString).length),
+        documentText: realCity,
+        caret: (realCity as NSString).length,
+        flavor: .github,
+        mode: .copyedit
+    )
+    check(cityEdits.contains { $0.original == "paris" && $0.replacement == "Paris" },
+          "ProperCapitals still detects lowercase proper noun 'paris': \(cityEdits.map(\.original))")
+}
+
 print("\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

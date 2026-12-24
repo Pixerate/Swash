@@ -475,6 +475,51 @@ final class WritingPartnerTests: XCTestCase {
     func testPauseRequestsTimeOutQuickly() {
         // A dropped connection must reach the fallback in seconds, not URLSession's minute
         XCTAssertLessThanOrEqual(PixerateWritingBandleader.leadTimeout, 10)
+        XCTAssertLessThanOrEqual(PixerateWritingBandleader.ghostwriteLeadTimeout, 10)
+    }
+
+    func testLeavingParagraphToEmptyLineTriggersPauseAndModeSwitchResets() throws {
+        let suiteName = "ios-pause-empty-\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { suite.removePersistentDomain(forName: suiteName) }
+        WritingPartnerDefaults.setIntroShown(true, suite)
+        suite.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+
+        let session = WritingPartnerSession(defaults: suite)
+        let detector = WritingPauseDetector(pauseDelay: 0, clock: { Date(timeIntervalSince1970: 5000) })
+        session.setPauseDetectorForTesting(detector)
+        session.setBandleaderForTesting(StubBandleader(provider: .pixerate, fails: false), hasPro: true)
+
+        let textView = MarkdownEditingTextView()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
+        window.addSubview(textView)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let host = IOSWritingPartnerHost(textView: textView, isStyled: false)
+        var raw = "met sam today."
+        host.rawText = { raw }
+        host.apply = { newText, sel, _ in raw = newText; textView.selectedRange = sel }
+
+        textView.text = raw
+        textView.selectedRange = NSRange(location: (raw as NSString).length, length: 0)
+        session.willType(".", inRaw: NSRange(location: (raw as NSString).length - 1, length: 0), host: host)
+        session.didChange(in: host)
+
+        raw = "met sam today.\n\n"
+        textView.text = raw
+        textView.selectedRange = NSRange(location: (raw as NSString).length, length: 0)
+        session.didChange(in: host)
+
+        XCTAssertTrue(detector.isScheduled)
+        XCTAssertEqual(detector.checkPause()?.paragraph, "met sam today.")
+
+        detector.noteTyping(character: 0x2E, paragraph: "met sam today.", range: NSRange(location: 0, length: 14), caret: 14)
+        XCTAssertNil(detector.checkPause())
+        suite.set(WritingPartnerMode.ghostwrite.rawValue, forKey: WritingPartnerDefaults.mode)
+        session.modeDidChange(in: host)
+        detector.noteTyping(character: 0x2E, paragraph: "met sam today.", range: NSRange(location: 0, length: 14), caret: 14)
+        XCTAssertEqual(detector.checkPause()?.paragraph, "met sam today.")
     }
 
     // MARK: Spelling

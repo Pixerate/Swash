@@ -134,4 +134,18 @@ func runRecheckTests() {
     check(decoded?.focus == JazzTextRange(start: 24, end: 44), "The focus hint survives a round trip")
     let unfocusedJSON = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(JazzTextLeadRequest(paragraph: paragraph)))) as? [String: Any]
     check(unfocusedJSON?["focus"] == nil, "A pause at the end of a sentence sends no focus")
+
+    // Leaving a paragraph to an empty line (\n\n) and resetting revisions (mode/style switch)
+    let modeDetector = WritingPauseDetector(pauseDelay: 0, clock: { Date(timeIntervalSince1970: 5000) })
+    let firstPara = "met sam today."
+    let firstRange = NSRange(location: 0, length: (firstPara as NSString).length)
+    modeDetector.noteTyping(character: 0x2E, paragraph: firstPara, range: firstRange, caret: firstRange.length)
+    check(modeDetector.checkPause()?.paragraph == firstPara, "First pause evaluates the finished paragraph")
+    modeDetector.noteTyping(character: 0x2E, paragraph: firstPara, range: firstRange, caret: firstRange.length)
+    check(modeDetector.checkPause() == nil, "Same revision is memoized before mode switch")
+    modeDetector.resetRevisions()
+    modeDetector.noteTyping(character: 0x2E, paragraph: firstPara, range: firstRange, caret: firstRange.length)
+    check(modeDetector.checkPause()?.paragraph == firstPara, "resetRevisions allows re-evaluating the same paragraph after mode/style switch")
+    modeDetector.noteLeftParagraph(oldParagraph: "left behind note", oldRange: NSRange(location: 0, length: 16))
+    check(modeDetector.checkPause()?.paragraph == "left behind note", "noteLeftParagraph schedules the finished paragraph")
 }
