@@ -72,6 +72,12 @@ jobs:
             -derivedDataPath build \
             CODE_SIGN_IDENTITY="-" 2>&1 | scripts/ci_trim_long_lines.sh
 
+      # The release's packaging step, so it can't first fail during a release (GOTCHAS #221)
+      - name: Package a disk image
+        run: |
+          scripts/make_dmg.sh build/Build/Products/Release/Swash.app "$RUNNER_TEMP/Swash-check.dmg"
+          rm "$RUNNER_TEMP/Swash-check.dmg"
+
       - name: Math and Mermaid rendering tests
         run: scripts/run_rich_render_tests.sh
 
