@@ -121,17 +121,11 @@ final class LastDocumentStoreTests: XCTestCase {
     }
 
     func testClosingForgetsTheDocumentButAWindowThatWentAwayKeepsIt() throws {
-        // The first test to run can start before the host app's window is active
-        let deadline = Date().addingTimeInterval(20)
-        func activeScene() -> UIWindowScene? {
-            guard UIApplication.shared.applicationState == .active else { return nil }
-            return UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-                .first { $0.activationState == .foregroundActive }
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            throw XCTSkip("No connected UIWindowScene in test host")
         }
-        while activeScene() == nil, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
-        guard let scene = activeScene() else {
-            throw XCTSkip("No active UIWindowScene in test host")
-        }
+        let isInFront = LastDocumentReopener.isInFront
+        defer { LastDocumentReopener.isInFront = isInFront }
         let saved = LastDocumentReopener.store
         LastDocumentReopener.store = store
         defer { LastDocumentReopener.store = saved }
@@ -141,6 +135,16 @@ final class LastDocumentStoreTests: XCTestCase {
         store.record(closed, sceneID: sceneID)
         store.record(kept, sceneID: "a window that disconnected")
 
+        // Torn down in the background: kept
+        LastDocumentReopener.isInFront = { _ in false }
+        LastDocumentReopener.documentDidClose(closed, sceneID: sceneID)
+        let background = expectation(description: "a turn later")
+        DispatchQueue.main.async { background.fulfill() }
+        wait(for: [background], timeout: 5)
+        XCTAssertNotNil(store.entry(forScene: sceneID, isFirstWindow: false))
+
+        // Closed by the person: forgotten, but not for a window that has gone
+        LastDocumentReopener.isInFront = { _ in true }
         LastDocumentReopener.documentDidClose(closed, sceneID: sceneID)
         LastDocumentReopener.documentDidClose(kept, sceneID: "a window that disconnected")
         let turn = expectation(description: "a turn later")

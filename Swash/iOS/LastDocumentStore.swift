@@ -144,6 +144,12 @@ enum LastDocumentReopener {
     /// Windows already considered in this process.
     private static var consideredScenes: Set<String> = []
     private static var hasConsideredAnyWindow = false
+    /// Whether the person can be closing documents in `scene`. Tests replace it: their host app's
+    /// window never becomes active.
+    static var isInFront: (UIWindowScene) -> Bool = { scene in
+        UIApplication.shared.applicationState == .active
+            && (scene.activationState == .foregroundActive || scene.activationState == .foregroundInactive)
+    }
 
     /// Called as a window becomes active. `openingSomethingElse` is true when the window was
     /// connected with a URL to open.
@@ -219,15 +225,15 @@ enum LastDocumentReopener {
     static func documentDidClose(_ url: URL, sceneID: String?, attempts: Int = 10) {
         let normalized = url.standardizedFileURL.resolvingSymlinksInPath()
         DispatchQueue.main.async {
-            guard UIApplication.shared.applicationState == .active else { return }
             let documents: [UIDocument]
             if let sceneID {
                 let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
                 guard let scene = scenes.first(where: { $0.session.persistentIdentifier == sceneID }),
-                      scene.activationState == .foregroundActive || scene.activationState == .foregroundInactive else { return }
+                      isInFront(scene) else { return }
                 // The same document can stay open in another window
                 documents = DocumentOpener.openDocuments(in: scene)
             } else {
+                guard UIApplication.shared.applicationState == .active else { return }
                 documents = DocumentOpener.openDocuments()
             }
             let stillOpen = documents.contains { doc in
