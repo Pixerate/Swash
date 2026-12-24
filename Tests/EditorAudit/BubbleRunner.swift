@@ -265,7 +265,7 @@ struct BubbleRunner {
         }
         // Selecting text before the new document has taken its opening focus, which comes late on a
         // busy Mac: the focus used to move the caret to the end, dropping the selection and the menu's
-        // next press (GOTCHAS #222)
+        // next press (GOTCHAS #223)
         if CommandLine.arguments.count < 3 || "select-before-opening-focus".hasPrefix(CommandLine.arguments[2]) {
             let box = DocBox(SwashDocument(text: "Plain beta gamma.", flavor: .github))
             let host = NSHostingView(rootView: Root(box: box).environment(\.auditDocument, "select-before-opening-focus"))

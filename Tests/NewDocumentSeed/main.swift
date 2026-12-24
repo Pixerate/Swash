@@ -173,7 +173,7 @@ func runTests() {
         check("Focus is taken once", !model.wantsOpeningFocus)
     }
 
-    // Test 6b: Opening focus that comes late keeps what the person did meanwhile (GOTCHAS #222)
+    // Test 6b: Opening focus that comes late keeps what the person did meanwhile (GOTCHAS #223)
     do {
         let (window, _) = createMockWindowAndDocument()
         let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
