@@ -69,7 +69,7 @@ PY
   bubble_runs="${AUDIT_BUBBLE_RUNS:-1}"; bubble_failed=0
   for ((run = 1; run <= bubble_runs; run++)); do
     if (( bubble_runs > 1 )); then echo "Bubble run $run of $bubble_runs"; fi
-    "$OUT/bubble" "$OUT/bubble-out" | sed -n "/^BUBBLE/,\$p" || bubble_failed=$((bubble_failed + 1))
+    "$OUT/bubble" "$OUT/bubble-out" | sed -n "/^NOTE: /p;/^BUBBLE/,\$p" || bubble_failed=$((bubble_failed + 1))
   done
   echo "Bubble menu report: $OUT/bubble-out/bubble.md"
   if (( bubble_failed > 0 )); then echo "Bubble audit failed in $bubble_failed of $bubble_runs run(s)"; exit 1; fi
