@@ -1,5 +1,11 @@
 # swash
 
+## 1.83.5
+
+### Patch Changes
+
+- 9f2da9d: Releases: packaging the Mac disk image tries again, up to three times, when macOS reports "Resource busy", and logs what was holding the volume. Any other packaging error still stops the release at once.
+
 ## 1.83.4
 
 ### Patch Changes
