@@ -2703,6 +2703,54 @@ final class StyledTextViewTests: XCTestCase {
         dismissFind(in: e)
     }
 
+    func testShowInSourceRunsSearchAndCountsAllMatches() throws {
+        try verifyShowInSourceRunsSearch(showingReplace: false)
+    }
+
+    func testShowInSourceWithReplaceRunsSearch() throws {
+        try verifyShowInSourceRunsSearch(showingReplace: true)
+    }
+
+    private func verifyShowInSourceRunsSearch(showingReplace: Bool) throws {
+        let md = "Intro cat.\n\n| cat | B |\n|---|---|\n| 1 | 2 |\n\n![cat photo](cat.png)\n\nLast cat."
+        let e = try editor(md)
+        let formattedVisibleCount = e.textView.findMatches(of: "cat", options: nil).count
+        let expectedSourceCount = EditorFind.matches(of: "cat", in: md as NSString).count
+        XCTAssertGreaterThan(expectedSourceCount, formattedVisibleCount)
+
+        e.controller.presentFindInNextEditor(query: "cat", showingReplace: showingReplace)
+        e.controller.detach(e.textView)
+
+        let box = EditorHarness.TextBox(md)
+        let binding = Binding(get: { box.text }, set: { box.text = $0 })
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let host = UIHostingController(rootView: SourceTextView(text: binding, controller: e.controller))
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.rootViewController = host
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        e.pump(0.5)
+
+        let sourceTextView = try XCTUnwrap(EditorHarness.find(MarkdownEditingTextView.self, in: host.view))
+        let interaction = try XCTUnwrap(sourceTextView.findInteraction)
+        XCTAssertTrue(interaction.isFindNavigatorVisible)
+        XCTAssertEqual(interaction.searchText, "cat")
+        XCTAssertEqual(interaction.activeFindSession?.resultCount, expectedSourceCount)
+        XCTAssertEqual(interaction.activeFindSession?.highlightedResultIndex, 0)
+
+        interaction.dismissFindNavigator()
+        e.pump(0.3)
+        _ = sourceTextView.becomeFirstResponder()
+        e.pump(0.1)
+        sourceTextView.resignFirstResponder()
+        e.pump(0.1)
+    }
+
     /// Closes the find bar and gives the keyboard back to the editor: left with the bar's field,
     /// it smart-punctuates later tests' edits (`---` became `—`).
     private func dismissFind(in e: EditorHarness) {
