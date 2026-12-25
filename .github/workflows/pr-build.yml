@@ -72,6 +72,9 @@ jobs:
             -derivedDataPath build \
             CODE_SIGN_IDENTITY="-" 2>&1 | scripts/ci_trim_long_lines.sh
 
+      - name: Disk image error handling tests
+        run: scripts/run_make_dmg_tests.sh
+
       # The release's packaging step, so it can't first fail during a release (GOTCHAS #221)
       - name: Package a disk image
         run: |
