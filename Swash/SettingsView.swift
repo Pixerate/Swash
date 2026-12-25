@@ -325,6 +325,7 @@ private struct WritingPartnerSettingsView: View {
     @State private var chatStats = WritingPartnerStats.load(voice: .chat)
     var access: PixerateAccess = .shared
     var previewStoredMode: WritingPartnerMode?
+    var previewAvailabilityStatus: OnDeviceBandleaderAvailability.Status? = nil
     @AppStorage(WritingPartnerDefaults.curlyQuotes) private var curlyQuotes = false
     @AppStorage(WritingPartnerDefaults.quickNoteTidy) private var quickNoteTidy = true
     @AppStorage(WritingPartnerDefaults.suggestions) private var suggestions = true
@@ -335,8 +336,19 @@ private struct WritingPartnerSettingsView: View {
         previewStoredMode ?? mode
     }
 
+    private var availabilityStatus: OnDeviceBandleaderAvailability.Status {
+        previewAvailabilityStatus ?? AppleIntelligenceMonitor.shared.status
+    }
+
+    private var canCopyeditHere: Bool {
+        if let previewAvailabilityStatus {
+            return access.isSubscribed || previewAvailabilityStatus == .available
+        }
+        return WritingBandleaderFactory.isCopyeditAvailable()
+    }
+
     private var effectiveMode: WritingPartnerMode {
-        activeStoredMode.effective(isSubscribed: access.isSubscribed, canCopyedit: WritingBandleaderFactory.isCopyeditAvailable())
+        activeStoredMode.effective(isSubscribed: access.isSubscribed, canCopyedit: canCopyeditHere)
     }
 
     /// Why the partner is off though it's chosen: neither Swash Pro nor Apple Intelligence.
@@ -410,7 +422,7 @@ private struct WritingPartnerSettingsView: View {
                         .settingsFooterStyle()
                 }
                 if isUnavailable {
-                    Text(WritingPartnerMode.copyeditUnavailableReason)
+                    Text(WritingPartnerMode.copyeditUnavailableReason(status: availabilityStatus, device: .mac))
                         .settingsFooterStyle()
                 } else {
                     Text(effectiveMode.isOn ? "\(effectiveMode.summary) Every fix is its own undo step. Edit › Writing Partner › Writing Partner Edits… shows what it changed this session, to revert one edit or a whole layer." : "New documents start with the writing partner off. Turn it on in a document from Edit › Writing Partner.")
@@ -426,6 +438,33 @@ private struct WritingPartnerSettingsView: View {
             WritingPartnerStyleSection()
 
             Section {
+                if availabilityStatus != .available {
+                    LabeledContent {
+                        switch availabilityStatus {
+                        case .appleIntelligenceNotEnabled:
+                            Button("Open System Settings…") {
+                                OnDeviceBandleaderAvailability.openAppleIntelligenceSettings()
+                            }
+                        case .modelNotReady:
+                            HStack(spacing: 6) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("Getting ready")
+                                    .foregroundStyle(.secondary)
+                            }
+                        default:
+                            Text(OnDeviceBandleaderAvailability.statusMessage(for: availabilityStatus, device: .mac))
+                                .foregroundStyle(.secondary)
+                        }
+                    } label: {
+                        Text("Apple Intelligence")
+                        Text(OnDeviceBandleaderAvailability.statusDetail(
+                            for: availabilityStatus,
+                            isSubscribed: access.isSubscribed,
+                            device: .mac
+                        ))
+                    }
+                }
                 if let languageReason = unsupportedLanguageReason {
                     LabeledContent("Language") {
                         Text(languageReason)
@@ -446,11 +485,24 @@ private struct WritingPartnerSettingsView: View {
                 }
             } footer: {
                 if !access.isSubscribed {
-                    Text(WritingPartnerPrivacy.footer("Copyedit works on this Mac without Swash Pro. Ghostwrite and Quick Note tidy-up require Swash Pro.", link: "What the writing partner sends"))
-                        .settingsFooterStyle()
+                    Text(WritingPartnerPrivacy.footer(
+                        OnDeviceBandleaderAvailability.settingsFooter(
+                            status: availabilityStatus,
+                            isSubscribed: false,
+                            device: .mac
+                        ),
+                        link: "What the writing partner sends"
+                    ))
+                    .settingsFooterStyle()
                 } else {
-                    Text(WritingPartnerPrivacy.footer("Sends the paragraph you just wrote to Pixerate on pause: for corrections in Copyedit, and to rewrite it in Ghostwrite. Code, math, and tables are never sent. Offline, the partner carries on on this Mac."))
-                        .settingsFooterStyle()
+                    Text(WritingPartnerPrivacy.footer(
+                        OnDeviceBandleaderAvailability.settingsFooter(
+                            status: availabilityStatus,
+                            isSubscribed: true,
+                            device: .mac
+                        )
+                    ))
+                    .settingsFooterStyle()
                 }
             }
 
@@ -522,7 +574,17 @@ private struct WritingPartnerSettingsView: View {
             guard !access.isPreview else { return }
             await access.start()
         }
-        .onAppear { reloadStats() }
+        .onAppear {
+            reloadStats()
+            if previewAvailabilityStatus == nil && !access.isPreview {
+                AppleIntelligenceMonitor.shared.refresh()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if previewAvailabilityStatus == nil && !access.isPreview {
+                AppleIntelligenceMonitor.shared.refresh()
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             reloadStats()
         }
@@ -601,17 +663,49 @@ private extension View {
 #endif
 
 #Preview("Writing Partner Settings (Free)", traits: .sectionContainer) {
-    WritingPartnerSettingsView(access: .preview(distribution: .appStore))
+    WritingPartnerSettingsView(
+        access: .preview(distribution: .appStore),
+        previewAvailabilityStatus: .available
+    )
+}
+
+#Preview("Writing Partner Settings (Apple Intelligence Off)", traits: .sectionContainer) {
+    WritingPartnerSettingsView(
+        access: .preview(distribution: .appStore),
+        previewAvailabilityStatus: .appleIntelligenceNotEnabled
+    )
+}
+
+#Preview("Writing Partner Settings (Apple Intelligence Preparing)", traits: .sectionContainer) {
+    WritingPartnerSettingsView(
+        access: .preview(distribution: .appStore),
+        previewAvailabilityStatus: .modelNotReady
+    )
+}
+
+#Preview("Writing Partner Settings (Apple Intelligence Not Supported)", traits: .sectionContainer) {
+    WritingPartnerSettingsView(
+        access: .preview(distribution: .appStore),
+        previewAvailabilityStatus: .deviceNotEligible
+    )
+}
+
+#Preview("Writing Partner Settings (macOS 15)", traits: .sectionContainer) {
+    WritingPartnerSettingsView(
+        access: .preview(distribution: .appStore),
+        previewAvailabilityStatus: .unsupportedOS
+    )
 }
 
 #Preview("Writing Partner Settings (Lapsed Ghostwrite)", traits: .sectionContainer) {
     WritingPartnerSettingsView(
         access: .preview(distribution: .appStore),
-        previewStoredMode: .ghostwrite
+        previewStoredMode: .ghostwrite,
+        previewAvailabilityStatus: .available
     )
 }
 
-#Preview("Writing Partner Settings (Swash Pro)", traits: .sectionContainer) {
+#Preview("Writing Partner Settings (Swash Pro, Apple Intelligence Ready)", traits: .sectionContainer) {
     WritingPartnerSettingsView(
         access: .preview(
             distribution: .appStore,
@@ -628,7 +722,30 @@ private extension View {
                 ],
                 supportId: "SWSH-4X9Q"
             )
-        )
+        ),
+        previewAvailabilityStatus: .available
+    )
+}
+
+#Preview("Writing Partner Settings (Swash Pro, No Apple Intelligence)", traits: .sectionContainer) {
+    WritingPartnerSettingsView(
+        access: .preview(
+            distribution: .appStore,
+            entitlements: PixerateEntitlements(
+                entitlements: [PixerateEntitlement.swashPro],
+                grants: [
+                    PixerateEntitlementGrant(
+                        entitlement: PixerateEntitlement.swashPro,
+                        source: "app_store",
+                        via: "customer",
+                        productId: "com.pixerate.swash.pro.monthly",
+                        ownership: "PURCHASED"
+                    )
+                ],
+                supportId: "SWSH-4X9Q"
+            )
+        ),
+        previewAvailabilityStatus: .deviceNotEligible
     )
 }
 

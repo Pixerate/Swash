@@ -2363,8 +2363,9 @@ struct WritingPartnerToolbarMenu: View {
             showsModeCard = false
         }
         .popover(isPresented: $showsModeCard, arrowEdge: .bottom) {
+            let status = AppleIntelligenceMonitor.shared.status
             WritingPartnerModeCard(mode: effectiveMode, isPaused: effectiveMode != .off && isPaused,
-                                   note: proBridge.canCopyedit ? nil : WritingPartnerMode.copyeditUnavailableReason)
+                                   note: proBridge.canCopyedit ? nil : WritingPartnerMode.copyeditUnavailableReason(status: status, device: .mac))
                 .padding(14)
                 .frame(width: 300)
         }

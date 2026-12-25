@@ -25,11 +25,26 @@ struct IOSWritingPartnerSettingsSections: View {
     @State private var chatStats = WritingPartnerStats.load(voice: .chat)
     var access: PixerateAccess = .shared
     var previewStoredMode: WritingPartnerMode?
+    var previewAvailabilityStatus: OnDeviceBandleaderAvailability.Status? = nil
+    var previewDevice: WritingPartnerDevice? = nil
+    @Environment(\.scenePhase) private var scenePhase
     private let activeVoice = WritingPartnerActiveVoice.shared
 
     private var activeStoredMode: WritingPartnerMode { previewStoredMode ?? mode }
+    private var availabilityStatus: OnDeviceBandleaderAvailability.Status {
+        previewAvailabilityStatus ?? AppleIntelligenceMonitor.shared.status
+    }
+    private var device: WritingPartnerDevice {
+        previewDevice ?? .currentOnMainActor
+    }
+    private var canCopyeditHere: Bool {
+        if let previewAvailabilityStatus {
+            return access.isSubscribed || previewAvailabilityStatus == .available
+        }
+        return WritingBandleaderFactory.isCopyeditAvailable()
+    }
     private var effectiveMode: WritingPartnerMode {
-        activeStoredMode.effective(isSubscribed: access.isSubscribed, canCopyedit: WritingBandleaderFactory.isCopyeditAvailable())
+        activeStoredMode.effective(isSubscribed: access.isSubscribed, canCopyedit: canCopyeditHere)
     }
     private var hasLapsedGhostwrite: Bool { activeStoredMode.hasLapsedGhostwrite(isSubscribed: access.isSubscribed) }
 
@@ -50,7 +65,7 @@ struct IOSWritingPartnerSettingsSections: View {
             lines.append("Ghostwrite comes back with Swash Pro.")
         }
         if activeStoredMode.isOn {
-            lines.append(WritingPartnerMode.copyeditUnavailableReason)
+            lines.append(WritingPartnerMode.copyeditUnavailableReason(status: availabilityStatus, device: device))
         } else {
             lines.append("New documents start with the writing partner off. Turn it on in a document from the Writing menu while writing; its other settings show here once it’s on for new documents.")
         }
@@ -68,8 +83,36 @@ struct IOSWritingPartnerSettingsSections: View {
         if effectiveMode.isOn {
             onSections
         } else {
+            if activeStoredMode.isOn && availabilityStatus != .available {
+                Section {
+                    appleIntelligenceStatusRow
+                }
+            }
             // Nothing else applies while the partner is off; the style still plays (#314)
             IOSWritingPartnerStyleSection(level: .copyedit, header: "Writing Partner", note: offNote)
+        }
+    }
+
+    @ViewBuilder private var appleIntelligenceStatusRow: some View {
+        LabeledContent {
+            if availabilityStatus == .modelNotReady {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Getting ready")
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text(OnDeviceBandleaderAvailability.statusMessage(for: availabilityStatus, device: device))
+                    .foregroundStyle(.secondary)
+            }
+        } label: {
+            Text("Apple Intelligence")
+            Text(OnDeviceBandleaderAvailability.statusDetail(
+                for: availabilityStatus,
+                isSubscribed: access.isSubscribed,
+                device: device
+            ))
         }
     }
 
@@ -101,14 +144,30 @@ struct IOSWritingPartnerSettingsSections: View {
         IOSWritingPartnerStyleSection(level: .copyedit)
 
         Section {
+            if availabilityStatus != .available {
+                appleIntelligenceStatusRow
+            }
             if let languageReason {
                 LabeledContent("Language", value: languageReason)
             }
         } footer: {
             if access.isSubscribed {
-                Text(WritingPartnerPrivacy.footer("Sends the paragraph you just wrote to Pixerate when you pause: for corrections in Copyedit, and to rewrite it in Ghostwrite. Code, math and tables are never sent. Without a connection, the partner carries on with what this device can do."))
+                Text(WritingPartnerPrivacy.footer(
+                    OnDeviceBandleaderAvailability.settingsFooter(
+                        status: availabilityStatus,
+                        isSubscribed: true,
+                        device: device
+                    )
+                ))
             } else {
-                Text(WritingPartnerPrivacy.footer("Copyedit works on this device without Swash Pro. Ghostwrite requires Swash Pro.", link: "What the writing partner sends"))
+                Text(WritingPartnerPrivacy.footer(
+                    OnDeviceBandleaderAvailability.settingsFooter(
+                        status: availabilityStatus,
+                        isSubscribed: false,
+                        device: device
+                    ),
+                    link: "What the writing partner sends"
+                ))
             }
         }
 
@@ -153,7 +212,17 @@ struct IOSWritingPartnerSettingsSections: View {
         } footer: {
             Text("Spelling, grammar and formatting are all on. Undoing or reverting a fix makes it less likely; two in a row stop it.")
         }
-        .onAppear { reloadStats() }
+        .onAppear {
+            reloadStats()
+            if previewAvailabilityStatus == nil && !access.isPreview {
+                AppleIntelligenceMonitor.shared.refresh()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active && previewAvailabilityStatus == nil && !access.isPreview {
+                AppleIntelligenceMonitor.shared.refresh()
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             reloadStats()
         }
@@ -167,7 +236,41 @@ struct IOSWritingPartnerSettingsSections: View {
 
 #Preview("Writing Partner (Free)") {
     Form {
-        IOSWritingPartnerSettingsSections(access: .preview(distribution: .appStore))
+        IOSWritingPartnerSettingsSections(
+            access: .preview(distribution: .appStore),
+            previewAvailabilityStatus: .available,
+            previewDevice: .iPhone
+        )
+    }
+}
+
+#Preview("Writing Partner (Apple Intelligence Off - iPhone)") {
+    Form {
+        IOSWritingPartnerSettingsSections(
+            access: .preview(distribution: .appStore),
+            previewAvailabilityStatus: .appleIntelligenceNotEnabled,
+            previewDevice: .iPhone
+        )
+    }
+}
+
+#Preview("Writing Partner (Apple Intelligence Preparing - iPhone)") {
+    Form {
+        IOSWritingPartnerSettingsSections(
+            access: .preview(distribution: .appStore),
+            previewAvailabilityStatus: .modelNotReady,
+            previewDevice: .iPhone
+        )
+    }
+}
+
+#Preview("Writing Partner (Apple Intelligence Not Supported - iPad)") {
+    Form {
+        IOSWritingPartnerSettingsSections(
+            access: .preview(distribution: .appStore),
+            previewAvailabilityStatus: .deviceNotEligible,
+            previewDevice: .iPad
+        )
     }
 }
 
@@ -175,7 +278,9 @@ struct IOSWritingPartnerSettingsSections: View {
     Form {
         IOSWritingPartnerSettingsSections(
             access: .preview(distribution: .appStore),
-            previewStoredMode: .off
+            previewStoredMode: .off,
+            previewAvailabilityStatus: .available,
+            previewDevice: .iPhone
         )
     }
 }
@@ -184,12 +289,14 @@ struct IOSWritingPartnerSettingsSections: View {
     Form {
         IOSWritingPartnerSettingsSections(
             access: .preview(distribution: .appStore),
-            previewStoredMode: .ghostwrite
+            previewStoredMode: .ghostwrite,
+            previewAvailabilityStatus: .available,
+            previewDevice: .iPhone
         )
     }
 }
 
-#Preview("Writing Partner (Swash Pro)") {
+#Preview("Writing Partner (Swash Pro, Apple Intelligence Ready)") {
     Form {
         IOSWritingPartnerSettingsSections(
             access: .preview(
@@ -207,14 +314,45 @@ struct IOSWritingPartnerSettingsSections: View {
                     ],
                     supportId: "SWSH-4X9Q"
                 )
-            )
+            ),
+            previewAvailabilityStatus: .available,
+            previewDevice: .iPhone
+        )
+    }
+}
+
+#Preview("Writing Partner (Swash Pro, No Apple Intelligence - iPad)") {
+    Form {
+        IOSWritingPartnerSettingsSections(
+            access: .preview(
+                distribution: .appStore,
+                entitlements: PixerateEntitlements(
+                    entitlements: [PixerateEntitlement.swashPro],
+                    grants: [
+                        PixerateEntitlementGrant(
+                            entitlement: PixerateEntitlement.swashPro,
+                            source: "app_store",
+                            via: "customer",
+                            productId: "com.pixerate.swash.pro.monthly",
+                            ownership: "PURCHASED"
+                        )
+                    ],
+                    supportId: "SWSH-4X9Q"
+                )
+            ),
+            previewAvailabilityStatus: .deviceNotEligible,
+            previewDevice: .iPad
         )
     }
 }
 
 #Preview("Writing Partner - Dark Mode") {
     Form {
-        IOSWritingPartnerSettingsSections(access: .preview(distribution: .appStore))
+        IOSWritingPartnerSettingsSections(
+            access: .preview(distribution: .appStore),
+            previewAvailabilityStatus: .appleIntelligenceNotEnabled,
+            previewDevice: .iPhone
+        )
     }
     .preferredColorScheme(.dark)
 }
