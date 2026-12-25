@@ -405,21 +405,24 @@ private struct WritingPartnerSettingsView: View {
             } header: {
                 Text("Writing Partner")
             } footer: {
-                if hasLapsedGhostwrite {
-                    Text("Ghostwrite comes back with Swash Pro.")
-                        .settingsFooterStyle()
+                VStack(alignment: .leading, spacing: 6) {
+                    if hasLapsedGhostwrite {
+                        Text("Ghostwrite comes back with Swash Pro.")
+                            .settingsFooterStyle()
+                    }
+                    if isUnavailable {
+                        Text(WritingPartnerMode.copyeditUnavailableReason)
+                            .settingsFooterStyle()
+                    } else {
+                        Text(effectiveMode.isOn ? "\(effectiveMode.summary) Every fix is its own undo step. Edit › Writing Partner › Writing Partner Edits… shows what it changed this session, to revert one edit or a whole layer." : "New documents start with the writing partner off. Turn it on in a document from Edit › Writing Partner.")
+                            .settingsFooterStyle()
+                    }
+                    if let voiceNote = WritingPartnerVoice.settingsNote(for: flavor) {
+                        Text(voiceNote)
+                            .settingsFooterStyle()
+                    }
                 }
-                if isUnavailable {
-                    Text(WritingPartnerMode.copyeditUnavailableReason)
-                        .settingsFooterStyle()
-                } else {
-                    Text(effectiveMode.isOn ? "\(effectiveMode.summary) Every fix is its own undo step. Edit › Writing Partner › Writing Partner Edits… shows what it changed this session, to revert one edit or a whole layer." : "New documents start with the writing partner off. Turn it on in a document from Edit › Writing Partner.")
-                        .settingsFooterStyle()
-                }
-                if let voiceNote = WritingPartnerVoice.settingsNote(for: flavor) {
-                    Text(voiceNote)
-                        .settingsFooterStyle()
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             // The style alone: the same sample whatever the mode, so it plays with the partner Off (#314)
@@ -573,6 +576,8 @@ private extension View {
     func settingsFooterStyle() -> some View {
         font(.footnote)
             .foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
