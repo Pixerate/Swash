@@ -21,6 +21,59 @@ func findTextView(in v: NSView) -> NSTextView? {
     return nil
 }
 
+/// What happened to a case's selection, for the failure message: a press that leaves the text alone
+/// is either a menu of another document or a selection that went away, and the menu's state (drawn
+/// earlier) looks right in both.
+final class SelectionTrace {
+    private var lines: [String] = []
+    private var observers: [NSObjectProtocol] = []
+    private let start = Date()
+    init(_ textView: NSTextView) {
+        let center = NotificationCenter.default
+        // Both are posted synchronously, so the stack is that of whatever changed the selection
+        observers.append(center.addObserver(forName: NSTextView.didChangeSelectionNotification, object: textView, queue: nil) { [weak self, weak textView] _ in
+            MainActor.assumeIsolated {
+                guard let self, let textView else { return }
+                self.note("selection \(textView.selectedRange())", stack: true)
+            }
+        })
+        observers.append(center.addObserver(forName: .cellSelectionDidChange, object: nil, queue: nil) { [weak self] notification in
+            let isCell = notification.userInfo?.isEmpty == false
+            MainActor.assumeIsolated {
+                self?.note("table cell selection posted (\(isCell ? "a cell" : "none"))", stack: true)
+            }
+        })
+    }
+    func note(_ text: String, stack: Bool = false) {
+        var line = String(format: "    +%.3fs ", Date().timeIntervalSince(start)) + text
+        if stack {
+            // This program's own frames, without the trace's
+            let program = ProcessInfo.processInfo.processName
+            let frames = Thread.callStackSymbols.compactMap { symbol -> String? in
+                let parts = symbol.split(separator: " ", omittingEmptySubsequences: true)
+                guard parts.count > 3, parts[1] == program, !parts[3].contains("SelectionTrace"),
+                      !parts[3].contains("assumeIsolated"), !parts[3].hasSuffix("TR") else { return nil }
+                return String(parts[3])
+            }
+            line += " from " + frames.prefix(6).joined(separator: " < ")
+        }
+        lines.append(line)
+    }
+    func stop() -> String {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        return lines.joined(separator: "\n")
+    }
+}
+
+/// The hooks' document, and the editor's selection and focus, at one moment.
+func pressState(of tv: NSTextView, in win: NSWindow) -> String {
+    let responder = win.firstResponder === tv ? "editor" : win.firstResponder.map { String(describing: type(of: $0)) } ?? "none"
+    let menu = (tv as? SwashNSTextView)?.bubbleMenuFrame == nil ? "gone" : "shown"
+    let openingFocus = DocumentActivityModel.openDocuments.last?.wantsOpeningFocus == true ? "pending" : "taken"
+    return "openingFocus=\(openingFocus) hooks=\(TestHooks.document) registrations=\(TestHooks.registrations) menu=\(menu) selection=\(tv.selectedRange()) firstResponder=\(responder) keyWindow=\(win.isKeyWindow)"
+}
+
 func snapshot(_ win: NSWindow, _ url: URL) {
     guard let v = win.contentView?.superview ?? win.contentView else { return }
     v.layoutSubtreeIfNeeded(); pump(0.1)
@@ -115,15 +168,32 @@ struct BubbleRunner {
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
         for c in cases where CommandLine.arguments.count < 3 || c.id.hasPrefix(CommandLine.arguments[2]) {
             let box = DocBox(SwashDocument(text: c.md, flavor: .github))
-            let host = NSHostingView(rootView: Root(box: box))
+            let host = NSHostingView(rootView: Root(box: box).environment(\.auditDocument, c.id))
             let win = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 800, height: 500), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
             win.contentView = host
             win.makeKeyAndOrderFront(nil)
             pump(0.6)
             guard let tv = findTextView(in: host) else { out += "## \(c.id)\nno text view\n\n"; continue }
             win.makeFirstResponder(tv)
-            let r = (tv.string as NSString).range(of: c.select)
-            TestHooks.state = "NO MENU"; TestHooks.onAction = nil; TestHooks.onCode = nil; TestHooks.onHeading = nil; TestHooks.onLink = nil; tv.setSelectedRange(c.caret ? NSRange(location: r.location, length: 0) : r)
+            var r = (tv.string as NSString).range(of: c.select)
+            // An image takes its place in the text (U+FFFC) once it has been looked up, which a busy
+            // Mac can still be doing
+            if c.select == "\u{FFFC}", r.location == NSNotFound {
+                let began = Date()
+                while r.location == NSNotFound && Date().timeIntervalSince(began) < 5 {
+                    pump(0.05)
+                    r = (tv.string as NSString).range(of: c.select)
+                }
+                print(String(format: "NOTE: \(c.id): the text to select took %.2fs more to appear", Date().timeIntervalSince(began)))
+                if r.location == NSNotFound {
+                    failures.append("\(c.id): \(c.select.debugDescription) never appeared in the editor (\(tv.string.debugDescription))")
+                    win.orderOut(nil); win.contentView = nil; pump(0.05)
+                    continue
+                }
+            }
+            let trace = SelectionTrace(tv)
+            TestHooks.reset()
+            tv.setSelectedRange(c.caret ? NSRange(location: r.location, length: 0) : r)
             NotificationCenter.default.post(name: NSTextView.didChangeSelectionNotification, object: tv)
             let menuDeadline = Date().addingTimeInterval(3.0)
             let needsAction = c.press != nil && c.press != "KEY"
@@ -133,16 +203,19 @@ struct BubbleRunner {
                     break
                 }
             }
+            trace.note("menu seen: \(pressState(of: tv, in: win))")
             snapshot(win, outDir.appendingPathComponent("\(c.id)-menu.png"))
             out += "## \(c.id)\nINPUT: \(c.md.debugDescription)  SELECT: \(c.select.debugDescription) (storage range \(r))\n"
             out += "STATE: \(TestHooks.state)\n"
             let expectedContexts = ["ctx-tilde-code-block": "context=codeBlock", "ctx-ordered-paren": "context=listItem", "ctx-pipe-text": "context=standard", "ctx-task": "context=listItem", "ctx-inline-code": "code=inline",
                                     "ctx-list-in-quote": "context=listItem", "ctx-heading-in-quote": "context=heading", "ctx-alert-body": "context=callout(", "ctx-image": "context=image", "ctx-quote": "context=blockquote", "ctx-heading": "heading=H2", "ctx-link": "link=https://a.com", "ctx-plain": "context=standard"]
             if let ctx = expectedContexts[c.id], !TestHooks.state.contains(ctx) {
-                failures.append("\(c.id): expected \(ctx), got \(TestHooks.state)")
+                failures.append("\(c.id): expected \(ctx), got \(TestHooks.state)\n\(trace.stop())")
             }
             if let press = c.press {
                 let actions: [String: FormatAction] = ["bold": .bold, "italic": .italic, "code": .code, "strikethrough": .strikethrough, "heading": .heading, "quote": .quote, "bulletList": .bulletList, "numberedList": .numberedList, "table": .table]
+                let atPress = pressState(of: tv, in: win)
+                trace.note("press")
                 if press == "KEY" {
                     // "chars:keyCode:modifiers"
                     let parts = c.arg!.components(separatedBy: ":")
@@ -168,7 +241,7 @@ struct BubbleRunner {
                 }
                 out += "PRESSED \(press)\(c.arg.map { "(" + $0 + ")" } ?? "") → RESULT: \(box.doc.text.debugDescription)\n"
                 if let expected = c.expect, box.doc.text != expected {
-                    failures.append("\(c.id): expected \(expected.debugDescription), got \(box.doc.text.debugDescription) (state=\(TestHooks.state), hasAction=\(TestHooks.onAction != nil))")
+                    failures.append("\(c.id): expected \(expected.debugDescription), got \(box.doc.text.debugDescription) (state=\(TestHooks.state), hasAction=\(TestHooks.onAction != nil))\n  at press: \(atPress)\n\(trace.stop())")
                 }
                 snapshot(win, outDir.appendingPathComponent("\(c.id)-after.png"))
                 if c.id.hasPrefix("undo-") {
@@ -185,6 +258,39 @@ struct BubbleRunner {
             // Take the window's views down, not just hide it: a hidden window's bubble menu still
             // redraws, and each redraw registers its buttons in TestHooks, so on CI a press went to the
             // previous case's document (three of them follow a case with the same text)
+            _ = trace.stop()
+            win.orderOut(nil)
+            win.contentView = nil
+            pump(0.05)
+        }
+        // Selecting text before the new document has taken its opening focus, which comes late on a
+        // busy Mac: the focus used to move the caret to the end, dropping the selection and the menu's
+        // next press (GOTCHAS #225)
+        if CommandLine.arguments.count < 3 || "select-before-opening-focus".hasPrefix(CommandLine.arguments[2]) {
+            let box = DocBox(SwashDocument(text: "Plain beta gamma.", flavor: .github))
+            let host = NSHostingView(rootView: Root(box: box).environment(\.auditDocument, "select-before-opening-focus"))
+            let win = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 800, height: 500), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+            win.contentView = host
+            win.makeKeyAndOrderFront(nil)
+            host.layoutSubtreeIfNeeded()
+            func openingFocusPending() -> Bool { DocumentActivityModel.openDocuments.last?.wantsOpeningFocus == true }
+            if let tv = findTextView(in: host), openingFocusPending() {
+                let word = (tv.string as NSString).range(of: "beta")
+                win.makeFirstResponder(tv)
+                TestHooks.reset()
+                tv.setSelectedRange(word)
+                let deadline = Date().addingTimeInterval(5)
+                while Date() < deadline && (openingFocusPending() || TestHooks.onAction == nil) { pump(0.05) }
+                let state = pressState(of: tv, in: win)
+                if tv.selectedRange() != word { failures.append("select-before-opening-focus: the selection moved (\(state))") }
+                TestHooks.onAction?(.bold)
+                pump(0.3)
+                if box.doc.text != "Plain **beta** gamma." {
+                    failures.append("select-before-opening-focus: bold gave \(box.doc.text.debugDescription) (\(state))")
+                }
+            } else {
+                failures.append("select-before-opening-focus: couldn't select before the opening focus was taken, so nothing was checked")
+            }
             win.orderOut(nil)
             win.contentView = nil
             pump(0.05)

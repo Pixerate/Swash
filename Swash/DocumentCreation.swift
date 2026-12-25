@@ -133,11 +133,16 @@ enum DocumentOpenRequests {
 extension NSTextView {
     /// Gives a document that just opened for writing the keyboard: makes this view its window's
     /// first responder with the caret at the end of the text (of a seeded note, say), scrolled into
-    /// view. Returns false when the view isn't in a window yet, or isn't editable.
+    /// view. SwiftUI reports the window late on a busy Mac, so the person may have got there first:
+    /// text they selected, or a caret they moved in the focused editor, stays where it is.
+    /// Returns false when the view isn't in a window yet, or isn't editable.
     @discardableResult
     func takeFocusAsNewDocument() -> Bool {
         guard let window, isEditable else { return false }
-        if window.firstResponder !== self, !window.makeFirstResponder(self) { return false }
+        let wasFocused = window.firstResponder === self
+        if !wasFocused, !window.makeFirstResponder(self) { return false }
+        let selection = selectedRange()
+        if selection.length > 0 || (wasFocused && selection.location > 0) { return true }
         let end = NSRange(location: (string as NSString).length, length: 0)
         setSelectedRange(end)
         scrollRangeToVisible(end)
