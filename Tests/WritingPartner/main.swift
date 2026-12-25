@@ -988,7 +988,7 @@ do {
     let timedOutRes = try await timeoutSimulatingLeader.lead(request: testReq)
     check(timedOutRes == nil, "Timeout or refusal returns nil quietly (skips pause)")
 
-    // 7.4 Settings availability helper
+    // 7.4 Settings availability helper (Status × Pro × Device) (#270)
     let status = OnDeviceBandleaderAvailability.currentStatus
     let msg = OnDeviceBandleaderAvailability.statusMessage
     check(msg != nil, "Availability helper produces descriptive status message: \(msg ?? "")")
@@ -1000,6 +1000,82 @@ do {
         check(msg?.contains("macOS 26") == true, "Status message mentions macOS 26 or later")
         check(!OnDeviceBandleaderAvailability.isAvailable, "Pre-macOS 26 isAvailable is false")
     }
+
+    // Exhaustive matrix: Status × Pro × Device
+    var macStatusMessages = Set<String>()
+    for device in WritingPartnerDevice.allCases {
+        let instr = OnDeviceWritingBandleader.instructions(for: device)
+        check(instr.contains("on \(device.thisDevice)"),
+              "Bandleader instructions name \(device.thisDevice)")
+        if device != .mac {
+            check(!instr.contains("Mac") && !instr.contains("macOS"),
+                  "Bandleader instructions for \(device.rawValue) never mention Mac")
+        }
+
+        for avail in OnDeviceBandleaderAvailability.Status.allCases {
+            let statusMsg = OnDeviceBandleaderAvailability.statusMessage(for: avail, device: device)
+            check(!statusMsg.isEmpty, "statusMessage non-empty for \(avail) on \(device.rawValue)")
+            if device == .mac {
+                macStatusMessages.insert(statusMsg)
+            } else {
+                check(!statusMsg.contains("Mac") && !statusMsg.contains("macOS"),
+                      "statusMessage for \(avail) on \(device.rawValue) never mentions Mac")
+            }
+
+            if avail != .available {
+                let copyeditReason = OnDeviceBandleaderAvailability.copyeditUnavailableReason(for: avail, device: device)
+                check(!copyeditReason.isEmpty, "copyeditUnavailableReason non-empty for \(avail) on \(device.rawValue)")
+                check(copyeditReason.contains("Swash Pro"),
+                      "copyeditUnavailableReason mentions Swash Pro for \(avail) on \(device.rawValue)")
+                if device != .mac {
+                    check(!copyeditReason.contains("Mac") && !copyeditReason.contains("macOS") && !copyeditReason.contains("System Settings"),
+                          "copyeditUnavailableReason for \(avail) on \(device.rawValue) never mentions Mac or System Settings")
+                }
+            }
+
+            for isSubscribed in [false, true] {
+                let detail = OnDeviceBandleaderAvailability.statusDetail(for: avail, isSubscribed: isSubscribed, device: device)
+                let footer = OnDeviceBandleaderAvailability.settingsFooter(status: avail, isSubscribed: isSubscribed, device: device)
+
+                if avail == .available {
+                    check(detail.isEmpty, "statusDetail is empty when available on \(device.rawValue)")
+                } else {
+                    check(!detail.isEmpty, "statusDetail is non-empty for \(avail) (pro=\(isSubscribed)) on \(device.rawValue)")
+                    if !isSubscribed && avail != .modelNotReady {
+                        check(detail.contains("Swash Pro"),
+                              "statusDetail mentions Swash Pro when unsubscribed for \(avail) on \(device.rawValue)")
+                    }
+                }
+
+                if isSubscribed {
+                    if avail == .available {
+                        check(footer.contains("Offline") && footer.contains(device.thisDevice),
+                              "Pro footer promises offline fallback on \(device.thisDevice) only when available")
+                    } else {
+                        check(!footer.contains("Offline") && !footer.contains("offline") && !footer.contains("carries on"),
+                              "Pro footer does NOT promise offline fallback for \(avail) on \(device.rawValue)")
+                    }
+                } else {
+                    if avail == .available {
+                        check(footer.contains("Copyedit works on \(device.thisDevice)"),
+                              "Free footer confirms local Copyedit on \(device.thisDevice) when available")
+                    } else {
+                        check(!footer.contains("Copyedit works"),
+                              "Free footer does NOT claim Copyedit works locally for \(avail) on \(device.rawValue)")
+                    }
+                }
+
+                if device != .mac {
+                    check(!detail.contains("Mac") && !detail.contains("macOS") && !detail.contains("System Settings"),
+                          "statusDetail for \(avail) on \(device.rawValue) never mentions Mac or System Settings")
+                    check(!footer.contains("Mac") && !footer.contains("macOS") && !footer.contains("System Settings"),
+                          "settingsFooter for \(avail) on \(device.rawValue) never mentions Mac or System Settings")
+                }
+            }
+        }
+    }
+    check(macStatusMessages.count == OnDeviceBandleaderAvailability.Status.allCases.count,
+          "Every availability status has a distinct Mac statusMessage")
 }
 
 // 8. Eval Comparison Suite: Strip-and-Restore and Structural Suggestions (Pixerate vs OnDevice) (#102)
