@@ -146,12 +146,9 @@ struct SwashApp: App {
         .handlesExternalEvents(matching: ["*"])
         .commands {
             #if !APP_STORE
-            CommandGroup(after: .appInfo) {
-                Button("Check for Updates...") {
-                    sparkleUpdater.checkForUpdates()
-                }
-                .disabled(!sparkleUpdater.canCheckForUpdates)
-            }
+            AppInfoCommands(sparkleUpdater: sparkleUpdater)
+            #else
+            AppInfoCommands()
             #endif
             FormatMenuCommands()
             ViewModeCommands()
@@ -160,19 +157,7 @@ struct SwashApp: App {
             ExportCommands()
             WritingModeCommands()
             TypographyCommands()
-            OpenFolderCommands()
-            HelpCommands()
-            CommandGroup(after: .saveItem) {
-                Button("Grant Folder Access…") {
-                    if let keyWindow = NSApp.keyWindow {
-                        let docURL = keyWindow.representedURL ?? NSDocumentController.shared.document(for: keyWindow)?.fileURL
-                        if let docURL = docURL {
-                            let folderURL = docURL.hasDirectoryPath ? docURL : docURL.deletingLastPathComponent()
-                            FolderAccessManager.shared.promptForAccess(to: folderURL, window: keyWindow) { _ in }
-                        }
-                    }
-                }
-            }
+            SwashTrailingCommands()
         }
         
         WindowGroup("Folder", id: FolderWindowView.windowID, for: URL.self) { $folderURL in
@@ -199,6 +184,61 @@ struct SwashApp: App {
         } label: {
             Image("MenuBarIcon")
                 .accessibilityLabel("Swash")
+        }
+    }
+
+    fileprivate static var aboutCredits: NSAttributedString {
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.alignment = .center
+        return NSAttributedString(
+            string: "https://swash.pixerate.com",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+                .link: URL(string: "https://swash.pixerate.com")!,
+                .paragraphStyle: paragraphStyle,
+            ]
+        )
+    }
+}
+
+private struct AppInfoCommands: Commands {
+    #if !APP_STORE
+    @ObservedObject var sparkleUpdater: SparkleUpdater
+    #endif
+
+    var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("About Swash") {
+                NSApp.orderFrontStandardAboutPanel(options: [
+                    .credits: SwashApp.aboutCredits
+                ])
+            }
+        }
+        #if !APP_STORE
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates...") {
+                sparkleUpdater.checkForUpdates()
+            }
+            .disabled(!sparkleUpdater.canCheckForUpdates)
+        }
+        #endif
+    }
+}
+
+private struct SwashTrailingCommands: Commands {
+    var body: some Commands {
+        OpenFolderCommands()
+        HelpCommands()
+        CommandGroup(after: .saveItem) {
+            Button("Grant Folder Access…") {
+                if let keyWindow = NSApp.keyWindow {
+                    let docURL = keyWindow.representedURL ?? NSDocumentController.shared.document(for: keyWindow)?.fileURL
+                    if let docURL = docURL {
+                        let folderURL = docURL.hasDirectoryPath ? docURL : docURL.deletingLastPathComponent()
+                        FolderAccessManager.shared.promptForAccess(to: folderURL, window: keyWindow) { _ in }
+                    }
+                }
+            }
         }
     }
 }
