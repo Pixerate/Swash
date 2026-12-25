@@ -177,12 +177,12 @@ final class SwashEditorController {
     /// Called when the find bar's search has matches it can't show (inside tables and images in
     /// Formatted) or Replace All skipped some; nil when there's nothing to say (#271).
     var onFindHintChange: ((EditorFindHint?) -> Void)?
-    /// Whether the next editor shown opens the find bar ("Show in Source"), with Replace.
-    private var pendingFind: Bool?
+    /// Whether the next editor shown opens the find bar ("Show in Source"), with query and Replace.
+    private var pendingFind: (query: String, showingReplace: Bool)?
 
-    /// Opens the find bar, on the last search, in the editor shown next.
-    func presentFindInNextEditor(showingReplace: Bool) {
-        pendingFind = showingReplace
+    /// Opens the find bar, on `query`, in the editor shown next.
+    func presentFindInNextEditor(query: String, showingReplace: Bool) {
+        pendingFind = (query, showingReplace)
     }
 
     /// Focuses the live text view (without entering writing) and opens the find or replace bar.
@@ -191,20 +191,16 @@ final class SwashEditorController {
         guard let textView = textView as? SwashNSTextView else { return }
         // One search at a time: the toolbar's field closes as the bar opens
         inlineFind.end(focusEditor: false)
-        textView.window?.makeFirstResponder(textView)
-        textView.textFinder.performAction(showingReplace ? .showReplaceInterface : .showFindInterface)
-        textView.refreshFindHint()
+        textView.presentFindBar(showingReplace: showingReplace, selectFirstMatchFromTop: false)
     }
 
     /// Opens the find bar in `textView` if "Show in Source" asked for it and it's a new editor.
     fileprivate func showPendingFind(in textView: SwashNSTextView, isNewEditor: Bool) {
-        guard isNewEditor, let showingReplace = pendingFind else { return }
+        guard isNewEditor, let pending = pendingFind else { return }
         pendingFind = nil
         DispatchQueue.main.async { [weak textView] in
-            guard let textView, let window = textView.window else { return }
-            window.makeFirstResponder(textView)
-            textView.textFinder.performAction(showingReplace ? .showReplaceInterface : .showFindInterface)
-            textView.textFinder.performAction(.nextMatch)
+            guard let textView, textView.window != nil else { return }
+            textView.presentFindBar(showingReplace: pending.showingReplace, query: pending.query, selectFirstMatchFromTop: true)
         }
     }
     /// Agents' carets, selections and changed ranges, drawn over the text (#151, #152).
@@ -896,6 +892,46 @@ class SwashNSTextView: NSTextView {
                 }
             }
         }
+    }
+
+    /// Opens the find or replace bar, refreshing incremental match counts for any carried-over query.
+    func presentFindBar(showingReplace: Bool, query: String? = nil, selectFirstMatchFromTop: Bool = false) {
+        if let query { FindPasteboard.setQuery(query) }
+        textFinder.noteClientStringWillChange()
+        if selectFirstMatchFromTop {
+            setSelectedRange(NSRange(location: 0, length: 0))
+            // Run .nextMatch non-incrementally so AppKit selects match 1 in the text view before
+            // the incremental bar opens and highlights the active match.
+            textFinder.isIncrementalSearchingEnabled = false
+            textFinder.performAction(.nextMatch)
+            textFinder.isIncrementalSearchingEnabled = true
+        }
+        window?.makeFirstResponder(self)
+        textFinder.performAction(showingReplace ? .showReplaceInterface : .showFindInterface)
+        // NSTextFinder populates the bar's search field from the find pasteboard without firing an
+        // incremental search pass on a cold open, leaving incrementalMatchRanges empty (badge "0").
+        if textFinder.incrementalMatchRanges.isEmpty,
+           FindPasteboard.search() != nil,
+           let searchField = findBarSearchField() {
+            if showingReplace {
+                searchField.sendAction(searchField.action, to: searchField.target)
+            } else {
+                searchField.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: searchField))
+            }
+        }
+        refreshFindHint()
+    }
+
+    private func findBarSearchField() -> NSSearchField? {
+        guard let findBarView = enclosingScrollView?.findBarView else { return nil }
+        func search(in view: NSView) -> NSSearchField? {
+            if let field = view as? NSSearchField { return field }
+            for subview in view.subviews {
+                if let found = search(in: subview) { return found }
+            }
+            return nil
+        }
+        return search(in: findBarView)
     }
 
     /// Edit › Find's items (`TextFinderCommand`, GOTCHAS #123) and the find bar's own buttons.
@@ -1841,7 +1877,6 @@ struct SwashTextView: NSViewRepresentable {
         controller?.textView = textView
         controller?.coordinator = context.coordinator
         controller?.applyActivity()
-        controller?.showPendingFind(in: textView, isNewEditor: isNewEditor)
         if isNewEditor { controller?.inlineFind.targetDidChange() }
         if controller?.agentCarets != nil { controller?.attachAgentCarets() }
         
@@ -1932,6 +1967,7 @@ struct SwashTextView: NSViewRepresentable {
 
         
         context.coordinator.applyWritingOptions(writingOptions, in: textView)
+        controller?.showPendingFind(in: textView, isNewEditor: isNewEditor)
         context.coordinator.writingPartner.onPauseChange = onPartnerPauseChange
         context.coordinator.writingPartner.onRequestProPaywall = onRequestProPaywall
         context.coordinator.writingPartner.onMarksChange = { [weak controller] count in controller?.partnerMarksDidChange(count) }

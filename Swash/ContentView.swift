@@ -2208,7 +2208,7 @@ struct ContentView: View {
     /// editor's bar couldn't show (#271).
     private func showInSource(_ hint: EditorFindHint) {
         findHint = nil
-        editor.presentFindInNextEditor(showingReplace: hint.skipped > 0)
+        editor.presentFindInNextEditor(query: hint.query, showingReplace: hint.skipped > 0)
         viewMode = .edit
     }
 
