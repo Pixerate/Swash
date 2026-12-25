@@ -43,43 +43,47 @@ final class SettingsFooterAlignmentTests: XCTestCase {
         return rep
     }
 
-    private func saveSnapshot(_ rep: NSBitmapImageRep, to path: String) throws {
-        guard let png = rep.representation(using: .png, properties: [:]) else {
-            XCTFail("Failed to encode PNG for \(path)")
-            return
-        }
-        let url = URL(fileURLWithPath: path)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try png.write(to: url)
+    /// Keeps the render in the test result (the test host is sandboxed, so files would land in its container).
+    private func attachSnapshot(_ rep: NSBitmapImageRep, named name: String) throws {
+        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]), "Failed to encode \(name)")
+        let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
-    /// Returns true if any pixel in the given point rectangle is noticeably darker than the light form background.
-    private func hasDarkInk(in rep: NSBitmapImageRep, viewWidth: CGFloat, viewHeight: CGFloat, rect: CGRect) -> Bool {
-        let scaleX = CGFloat(rep.pixelsWide) / viewWidth
-        let scaleY = CGFloat(rep.pixelsHigh) / viewHeight
-        let minX = max(0, Int(rect.minX * scaleX))
-        let maxX = min(rep.pixelsWide - 1, Int(rect.maxX * scaleX))
-        let minY = max(0, Int(rect.minY * scaleY))
-        let maxY = min(rep.pixelsHigh - 1, Int(rect.maxY * scaleY))
-        guard minX <= maxX, minY <= maxY else { return false }
-
-        for y in minY...maxY {
-            for x in minX...maxX {
-                guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
-                let lum = 0.2126 * color.redComponent + 0.7152 * color.greenComponent + 0.0722 * color.blueComponent
-                if lum < 0.85 {
-                    return true
+    /// Where each line of a light render starts, in points: rows with dark text or controls, grouped
+    /// into bands, with the leftmost dark pixel of each. A gap under 2 pt stays in its band (it can
+    /// separate a descender from its line). The window's own edges are left out.
+    private func lineStarts(in rep: NSBitmapImageRep, viewWidth: CGFloat) -> [CGFloat] {
+        let scale = CGFloat(rep.pixelsWide) / viewWidth
+        let columns = stride(from: Int(10 * scale), to: rep.pixelsWide - Int(20 * scale), by: 2)
+        var starts: [CGFloat] = []
+        var band: Int?
+        var gap = 0
+        for y in 0..<rep.pixelsHigh {
+            let start = columns.first { x in
+                guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
+                return 0.2126 * color.redComponent + 0.7152 * color.greenComponent + 0.0722 * color.blueComponent < 0.6
+            }
+            if let start {
+                band = min(band ?? start, start)
+                gap = 0
+            } else if let finished = band {
+                gap += 1
+                if CGFloat(gap) >= 2 * scale {
+                    starts.append(CGFloat(finished) / scale)
+                    band = nil
                 }
             }
         }
-        return false
+        return starts
     }
 
     func testSettingsFootersAreLeftAlignedAndCaptureSnapshots() throws {
-        let snapshotDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("swash-settings-snapshots", isDirectory: true)
-            .path
-        print("SNAPSHOT_DIR=\(snapshotDir)")
+        // The host app's own defaults: put the person's last Settings tab back afterwards
+        let savedTab = UserDefaults.standard.object(forKey: WritingPartnerDefaults.settingsTabKey)
+        defer { UserDefaults.standard.set(savedTab, forKey: WritingPartnerDefaults.settingsTabKey) }
         let tabs = ["general", "appearance", "writing", "account"]
 
         for tab in tabs {
@@ -92,16 +96,14 @@ final class SettingsFooterAlignmentTests: XCTestCase {
                     continue
                 }
                 let mode = dark ? "dark" : "light"
-                try saveSnapshot(rep, to: "\(snapshotDir)/\(tab)-\(mode).png")
+                try attachSnapshot(rep, named: "\(tab)-\(mode)")
 
+                // Every row in General has a label at the leading edge, so a line that starts further in
+                // is the last line of a right-aligned footer.
                 if tab == "general" && !dark {
-                    // In GeneralSettingsView (500 pt wide), the Editor footer's second line sits at y ≈ 186..204 pt.
-                    // When right-aligned, x = 26..100 pt is empty background; when left-aligned, "previewing documents." starts at x ≈ 26 pt.
-                    let leadingLine2Rect = CGRect(x: 26, y: 186, width: 74, height: 18)
-                    XCTAssertTrue(
-                        hasDarkInk(in: rep, viewWidth: hosting.bounds.width, viewHeight: hosting.bounds.height, rect: leadingLine2Rect),
-                        "Expected Editor footer line 2 to be left-aligned at the leading margin"
-                    )
+                    let starts = lineStarts(in: rep, viewWidth: hosting.bounds.width)
+                    XCTAssertGreaterThan(starts.count, 5, "Expected General to render its rows")
+                    XCTAssertEqual(starts.filter { $0 > 100 }, [], "Footer lines start away from the leading edge")
                 }
             }
         }
