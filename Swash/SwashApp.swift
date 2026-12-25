@@ -161,18 +161,7 @@ struct SwashApp: App {
             WritingModeCommands()
             TypographyCommands()
             OpenFolderCommands()
-            HelpCommands()
-            CommandGroup(after: .saveItem) {
-                Button("Grant Folder Access…") {
-                    if let keyWindow = NSApp.keyWindow {
-                        let docURL = keyWindow.representedURL ?? NSDocumentController.shared.document(for: keyWindow)?.fileURL
-                        if let docURL = docURL {
-                            let folderURL = docURL.hasDirectoryPath ? docURL : docURL.deletingLastPathComponent()
-                            FolderAccessManager.shared.promptForAccess(to: folderURL, window: keyWindow) { _ in }
-                        }
-                    }
-                }
-            }
+            SwashUtilityCommands()
         }
         
         WindowGroup("Folder", id: FolderWindowView.windowID, for: URL.self) { $folderURL in
@@ -199,6 +188,25 @@ struct SwashApp: App {
         } label: {
             Image("MenuBarIcon")
                 .accessibilityLabel("Swash")
+        }
+    }
+}
+
+/// Groups Help and folder-access commands so `SwashApp.commands` stays within `@CommandsBuilder`'s
+/// 10-child limit on Xcode 26.x.
+private struct SwashUtilityCommands: Commands {
+    var body: some Commands {
+        HelpCommands()
+        CommandGroup(after: .saveItem) {
+            Button("Grant Folder Access…") {
+                if let keyWindow = NSApp.keyWindow {
+                    let docURL = keyWindow.representedURL ?? NSDocumentController.shared.document(for: keyWindow)?.fileURL
+                    if let docURL = docURL {
+                        let folderURL = docURL.hasDirectoryPath ? docURL : docURL.deletingLastPathComponent()
+                        FolderAccessManager.shared.promptForAccess(to: folderURL, window: keyWindow) { _ in }
+                    }
+                }
+            }
         }
     }
 }
