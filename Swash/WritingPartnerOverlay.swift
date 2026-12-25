@@ -1253,8 +1253,8 @@ final class PartnerIntroductionView: NSView {
     nonisolated static let privacyText = WritingPartnerCopy.privacy
     nonisolated static let signedInPrivacyText = WritingPartnerCopy.signedInPrivacy
 
-    nonisolated static func privacyText(signedIn: Bool) -> String {
-        WritingPartnerCopy.privacy(signedIn: signedIn)
+    static func privacyText(signedIn: Bool) -> String {
+        WritingPartnerCopy.introductionPrivacy(signedIn: signedIn)
     }
 
     static let preferredSize = NSSize(width: 420, height: 146)

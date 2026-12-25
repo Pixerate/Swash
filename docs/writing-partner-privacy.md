@@ -16,6 +16,8 @@ With Swash Pro, this tier reads the paragraph at the same time as Pixerate and a
 
 It also takes over when Pixerate can't be reached (for example, offline or when rate-limited): if a pause request gets no answer within a few seconds, the paragraph is read on your device instead, and nothing more is sent until the next pause.
 
+When Apple Intelligence isn't available — because it is turned off in Settings, the model is still downloading, your Mac, iPhone or iPad doesn't support it, or your Mac is on macOS 15 — Copyedit and Ghostwrite require Swash Pro, and there is no on-device offline fallback if Pixerate can't be reached.
+
 ## When you pause, through Pixerate (Swash Pro)
 
 Ghostwrite requires **Swash Pro** (it synthesizes and rewrites prose in place via Pixerate, and cannot be chosen without Pro). If you have already chosen Ghostwrite and Swash Pro lapses, Swash keeps your saved preference and runs as Copyedit locally until Swash Pro returns.

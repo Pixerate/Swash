@@ -82,7 +82,10 @@ struct IOSWritingPartnerModePicker: View {
         case .off:
             return nil
         case .copyedit:
-            return proBridge.canCopyedit ? nil : AttributedString(WritingPartnerMode.copyeditUnavailableReason)
+            let status = AppleIntelligenceMonitor.shared.status
+            return proBridge.canCopyedit
+                ? nil
+                : AttributedString(WritingPartnerMode.copyeditUnavailableReason(status: status, device: .currentOnMainActor))
         case .ghostwrite:
             if activeStoredMode == .ghostwrite && !proBridge.isSubscribed && proBridge.hasLoadedEntitlements {
                 return AttributedString("Ghostwrite comes back with Swash Pro.")
