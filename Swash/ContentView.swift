@@ -310,7 +310,7 @@ struct ContentView: View {
             ToolbarItem(id: "pixie", placement: .primaryAction) {
                 if Self.pixieInspector != nil {
                 Toggle(isOn: $showPixie) {
-                    Label("Pixie", systemImage: "sparkles")
+                    Label("Pixie", image: "pixie")
                 }
                 .help(showPixie ? "Hide Pixie" : "Ask Pixie to write or edit with you")
                 .disabled(distractionFree)
@@ -2552,6 +2552,38 @@ private struct WritingPartnerModeIntroductionModifier: ViewModifier {
 #Preview("macOS Editor - Read-Only") {
     @Previewable @State var document = SwashSampleDocument.standard
     ContentView(document: $document, isEditable: false)
+}
+
+#Preview("Pixie Toolbar Icon") {
+    @Previewable @State var showPixie = false
+    VStack(spacing: 16) {
+        HStack(spacing: 12) {
+            Image(systemName: "sidebar.left")
+            Toggle(isOn: $showPixie) {
+                Label("Pixie", image: "pixie")
+            }
+            .toggleStyle(.button)
+            Image("SwashPartnerCopyedit")
+            Image(systemName: "square.and.arrow.up")
+        }
+        .labelStyle(.iconOnly)
+        .padding()
+        .preferredColorScheme(.light)
+
+        HStack(spacing: 12) {
+            Image(systemName: "sidebar.left")
+            Toggle(isOn: .init(get: { true }, set: { _ in })) {
+                Label("Pixie", image: "pixie")
+            }
+            .toggleStyle(.button)
+            Image("SwashPartnerCopyedit")
+            Image(systemName: "square.and.arrow.up")
+        }
+        .labelStyle(.iconOnly)
+        .padding()
+        .background(.black.opacity(0.85))
+        .preferredColorScheme(.dark)
+    }
 }
 
 /// What the folder-access banner depends on.
