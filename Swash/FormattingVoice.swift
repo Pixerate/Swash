@@ -1288,16 +1288,12 @@ nonisolated enum FormattingVoice {
 
         let hostLineRange = lineSpan(of: caret, in: preNS)
         let hostLine = preNS.substring(with: hostLineRange)
-        let hostStruct = MarkdownFormatting.structure(of: hostLine)
-        let prefixLen = (hostStruct.quotePrefix as NSString).length
-        let indentLen = (hostStruct.indent as NSString).length
-        let markerLen = (hostStruct.marker as NSString).length
-        let contentOffset = prefixLen + indentLen + markerLen
+        let hostPrefix = CompoundPastePrefix.parse(hostLine)
         let caretInLine = pastedRange.location - hostLineRange.location
-        guard caretInLine >= contentOffset else { return [] }
+        guard caretInLine >= hostPrefix.contentOffset else { return [] }
 
-        let beforeContent = preNS.substring(with: NSRange(location: hostLineRange.location + contentOffset,
-                                                          length: caretInLine - contentOffset))
+        let beforeContent = preNS.substring(with: NSRange(location: hostLineRange.location + hostPrefix.contentOffset,
+                                                          length: caretInLine - hostPrefix.contentOffset))
         let suffixAfterPaste = preNS.substring(with: NSRange(location: pastedRange.location,
                                                              length: NSMaxRange(hostLineRange) - pastedRange.location))
         let pastedText = ns.substring(with: pastedRange)
@@ -1306,25 +1302,46 @@ nonisolated enum FormattingVoice {
             && preNS.character(at: NSMaxRange(hostLineRange)) == newline
 
         let rawLines = pastedText.components(separatedBy: "\n")
-        if let first = rawLines.first {
+        let beforeEmpty = beforeContent.trimmingCharacters(in: .whitespaces).isEmpty
+        let nonEmptyRawLines = rawLines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let skipSingleLineQuoteStrip = !beforeEmpty && nonEmptyRawLines.count <= 1
+        let commonQuoteDepth = (hostPrefix.totalQuoteDepth > 0 && !skipSingleLineQuoteStrip)
+            ? commonLeadingQuoteDepth(in: rawLines)
+            : 0
+        let stripDepth: Int
+        switch hostPrefix.format {
+        case .bulletList, .numberedList, .taskList:
+            stripDepth = commonQuoteDepth
+        case .quote:
+            stripDepth = min(commonQuoteDepth, hostPrefix.totalQuoteDepth)
+        case .heading:
+            stripDepth = min(commonQuoteDepth, hostPrefix.outerQuoteDepth)
+        case .paragraph:
+            stripDepth = 0
+        }
+        let strippedRawLines = stripDepth > 0
+            ? rawLines.map { stripQuoteMarkers($0, maxDepth: stripDepth) }
+            : rawLines
+
+        if let first = strippedRawLines.first {
             let trimmedFirst = first.trimmingCharacters(in: .whitespaces)
             if trimmedFirst.hasPrefix("```") || trimmedFirst.hasPrefix("~~~") || trimmedFirst.hasPrefix("|") {
                 return []
             }
         }
 
-        switch hostStruct.format {
+        switch hostPrefix.format {
         case .bulletList, .numberedList, .taskList:
             return pasteListEdits(
                 ns: ns,
                 preNS: preNS,
                 preDoc: preDoc,
                 hostLineRange: hostLineRange,
-                hostStruct: hostStruct,
+                hostPrefix: hostPrefix,
                 beforeContent: beforeContent,
                 suffixAfterPaste: suffixAfterPaste,
-                pastedText: pastedText,
-                rawLines: rawLines,
+                rawLines: strippedRawLines,
+                strippedQuoteDepth: stripDepth,
                 replaceSpan: replaceSpan,
                 hasNewlineAfterHostLine: hasNewlineAfterHostLine,
                 isActive: isActive
@@ -1333,11 +1350,10 @@ nonisolated enum FormattingVoice {
             guard isActive(.formatSpacing) else { return [] }
             return pasteQuoteEdits(
                 ns: ns,
-                hostStruct: hostStruct,
+                hostPrefix: hostPrefix,
                 beforeContent: beforeContent,
                 suffixAfterPaste: suffixAfterPaste,
-                pastedText: pastedText,
-                rawLines: rawLines,
+                rawLines: strippedRawLines,
                 replaceSpan: replaceSpan,
                 hasNewlineAfterHostLine: hasNewlineAfterHostLine
             )
@@ -1345,18 +1361,202 @@ nonisolated enum FormattingVoice {
             guard isActive(.formatHeadings) else { return [] }
             return pasteHeadingEdits(
                 ns: ns,
-                hostStruct: hostStruct,
+                hostPrefix: hostPrefix,
                 level: level,
                 beforeContent: beforeContent,
                 suffixAfterPaste: suffixAfterPaste,
-                pastedText: pastedText,
-                rawLines: rawLines,
+                rawLines: strippedRawLines,
                 replaceSpan: replaceSpan,
                 hasNewlineAfterHostLine: hasNewlineAfterHostLine
             )
         case .paragraph:
             return []
         }
+    }
+
+    private enum PasteLineFormat: Equatable {
+        case bulletList, numberedList, taskList, quote, heading(Int), paragraph
+    }
+
+    private enum PasteContainerLayer {
+        case quote(raw: String)
+        case list(indent: String, marker: String, format: PasteLineFormat)
+    }
+
+    private struct CompoundPastePrefix {
+        var line0OuterPrefix: String
+        var continuationOuterPrefix: String
+        var blankOuterPrefix: String
+        var outerQuoteDepth: Int
+        var totalQuoteDepth: Int
+        var innerIndent: String
+        var innerMarker: String
+        var format: PasteLineFormat
+        var markerOffset: Int
+        var contentOffset: Int
+
+        private static let taskRegex = try! NSRegularExpression(
+            pattern: "^([ \\t]*)([-*+][ \\t]+\\[[ xX]\\][ \\t]+)")
+        private static let bulletRegex = try! NSRegularExpression(
+            pattern: "^([ \\t]*)([-*+][ \\t]+)")
+        private static let orderedRegex = try! NSRegularExpression(
+            pattern: "^([ \\t]*)([0-9]{1,9}[.)][ \\t]+)")
+        private static let headingRegex = try! NSRegularExpression(
+            pattern: "^([ \\t]*)(#{1,6}[ \\t]+)")
+
+        static func parse(_ line: String) -> CompoundPastePrefix {
+            let ns = line as NSString
+            var pos = 0
+            var layers: [PasteContainerLayer] = []
+            var terminalHeading: (indent: String, marker: String, level: Int, markerOffset: Int, contentOffset: Int)?
+
+            while pos < ns.length {
+                let remainingRange = NSRange(location: pos, length: ns.length - pos)
+                if let m = pasteQuoteLineRegex.firstMatch(in: line, range: remainingRange), m.range.location == pos {
+                    let raw = ns.substring(with: m.range)
+                    layers.append(.quote(raw: raw))
+                    pos = NSMaxRange(m.range)
+                    continue
+                }
+                if let m = taskRegex.firstMatch(in: line, range: remainingRange), m.range.location == pos {
+                    let indent = ns.substring(with: m.range(at: 1))
+                    if columnIndentWidth(indent) < 4 {
+                        let marker = ns.substring(with: m.range(at: 2))
+                        layers.append(.list(indent: indent, marker: marker, format: .taskList))
+                        pos = NSMaxRange(m.range)
+                        continue
+                    }
+                }
+                if let m = bulletRegex.firstMatch(in: line, range: remainingRange), m.range.location == pos {
+                    let indent = ns.substring(with: m.range(at: 1))
+                    if columnIndentWidth(indent) < 4 {
+                        let marker = ns.substring(with: m.range(at: 2))
+                        layers.append(.list(indent: indent, marker: marker, format: .bulletList))
+                        pos = NSMaxRange(m.range)
+                        continue
+                    }
+                }
+                if let m = orderedRegex.firstMatch(in: line, range: remainingRange), m.range.location == pos {
+                    let indent = ns.substring(with: m.range(at: 1))
+                    if columnIndentWidth(indent) < 4 {
+                        let marker = ns.substring(with: m.range(at: 2))
+                        layers.append(.list(indent: indent, marker: marker, format: .numberedList))
+                        pos = NSMaxRange(m.range)
+                        continue
+                    }
+                }
+                if let m = headingRegex.firstMatch(in: line, range: remainingRange), m.range.location == pos {
+                    let indent = ns.substring(with: m.range(at: 1))
+                    if columnIndentWidth(indent) < 4 {
+                        let marker = ns.substring(with: m.range(at: 2))
+                        let level = marker.prefix(while: { $0 == "#" }).count
+                        terminalHeading = (indent, marker, level, pos + (indent as NSString).length, NSMaxRange(m.range))
+                    }
+                }
+                break
+            }
+
+            func buildOuter(_ outerLayers: ArraySlice<PasteContainerLayer>) -> (line0: String, cont: String, blank: String, quoteDepth: Int) {
+                var line0 = ""
+                var cont = ""
+                var quoteDepth = 0
+                for layer in outerLayers {
+                    switch layer {
+                    case .quote(let raw):
+                        line0 += raw
+                        cont += raw
+                        quoteDepth += 1
+                    case .list(let indent, let marker, _):
+                        line0 += indent + marker
+                        let width = columnIndentWidth(indent) + columnIndentWidth(marker)
+                        cont += String(repeating: " ", count: width)
+                    }
+                }
+                let blank = cont.replacingOccurrences(of: "[ \\t]+$", with: "", options: .regularExpression)
+                return (line0, cont, blank, quoteDepth)
+            }
+
+            if let heading = terminalHeading {
+                let outer = buildOuter(layers[...])
+                return CompoundPastePrefix(
+                    line0OuterPrefix: outer.line0,
+                    continuationOuterPrefix: outer.cont,
+                    blankOuterPrefix: outer.blank,
+                    outerQuoteDepth: outer.quoteDepth,
+                    totalQuoteDepth: outer.quoteDepth,
+                    innerIndent: heading.indent,
+                    innerMarker: heading.marker,
+                    format: .heading(heading.level),
+                    markerOffset: heading.markerOffset,
+                    contentOffset: heading.contentOffset
+                )
+            }
+
+            if let last = layers.last {
+                let outer = buildOuter(layers.dropLast())
+                switch last {
+                case .quote(let raw):
+                    return CompoundPastePrefix(
+                        line0OuterPrefix: outer.line0,
+                        continuationOuterPrefix: outer.cont,
+                        blankOuterPrefix: outer.blank,
+                        outerQuoteDepth: outer.quoteDepth,
+                        totalQuoteDepth: outer.quoteDepth + 1,
+                        innerIndent: "",
+                        innerMarker: raw,
+                        format: .quote,
+                        markerOffset: (outer.line0 as NSString).length,
+                        contentOffset: pos
+                    )
+                case .list(let indent, let marker, let format):
+                    let outerLen = (outer.line0 as NSString).length
+                    return CompoundPastePrefix(
+                        line0OuterPrefix: outer.line0,
+                        continuationOuterPrefix: outer.cont,
+                        blankOuterPrefix: outer.blank,
+                        outerQuoteDepth: outer.quoteDepth,
+                        totalQuoteDepth: outer.quoteDepth,
+                        innerIndent: indent,
+                        innerMarker: marker,
+                        format: format,
+                        markerOffset: outerLen + (indent as NSString).length,
+                        contentOffset: pos
+                    )
+                }
+            }
+
+            return CompoundPastePrefix(
+                line0OuterPrefix: "",
+                continuationOuterPrefix: "",
+                blankOuterPrefix: "",
+                outerQuoteDepth: 0,
+                totalQuoteDepth: 0,
+                innerIndent: "",
+                innerMarker: "",
+                format: .paragraph,
+                markerOffset: 0,
+                contentOffset: 0
+            )
+        }
+    }
+
+    private static func commonLeadingQuoteDepth(in lines: [String]) -> Int {
+        var minDepth: Int?
+        for line in lines where !line.trimmingCharacters(in: .whitespaces).isEmpty {
+            var remaining = line
+            var depth = 0
+            while true {
+                let ns = remaining as NSString
+                guard let m = pasteQuoteLineRegex.firstMatch(in: remaining, range: NSRange(location: 0, length: ns.length)) else {
+                    break
+                }
+                depth += 1
+                remaining = ns.substring(from: m.range.length)
+            }
+            minDepth = minDepth.map { min($0, depth) } ?? depth
+            if minDepth == 0 { return 0 }
+        }
+        return minDepth ?? 0
     }
 
     private static func isExcludedPasteLocation(_ location: Int, in document: MarkdownDocument, preNS: NSString) -> Bool {
@@ -1381,16 +1581,26 @@ nonisolated enum FormattingVoice {
 
         // Unclosed `$$` display-math block (not yet closed as a fenced codeBlock)
         let hostLineRange = lineSpan(of: NSRange(location: min(location, preNS.length), length: 0), in: preNS)
-        if preNS.substring(with: hostLineRange).trimmingCharacters(in: .whitespaces).hasPrefix("$$") {
+        let hostLineStr = preNS.substring(with: hostLineRange)
+        let hostQuoteDepth = CompoundPastePrefix.parse(hostLineStr).totalQuoteDepth
+        let hostStripped = stripQuoteMarkers(hostLineStr, maxDepth: hostQuoteDepth)
+        if hostStripped.trimmingCharacters(in: .whitespaces).hasPrefix("$$") {
             return true
         }
         var mathFences = 0
         var pos = 0
         while pos < hostLineRange.location {
             let line = lineSpan(of: NSRange(location: pos, length: 0), in: preNS)
-            let trimmed = preNS.substring(with: line).trimmingCharacters(in: .whitespaces)
-            if trimmed == "$$" || trimmed.hasPrefix("$$") && trimmed.dropFirst(2).trimmingCharacters(in: .whitespaces).isEmpty {
-                mathFences += 1
+            let lineStr = preNS.substring(with: line)
+            let lineQuoteDepth = CompoundPastePrefix.parse(lineStr).totalQuoteDepth
+            if lineQuoteDepth < hostQuoteDepth {
+                mathFences = 0
+            } else {
+                let stripped = stripQuoteMarkers(lineStr, maxDepth: hostQuoteDepth)
+                let trimmed = stripped.trimmingCharacters(in: .whitespaces)
+                if trimmed == "$$" || (trimmed.hasPrefix("$$") && trimmed.dropFirst(2).trimmingCharacters(in: .whitespaces).isEmpty) {
+                    mathFences += 1
+                }
             }
             pos = NSMaxRange(line) + 1
         }
@@ -1561,19 +1771,19 @@ nonisolated enum FormattingVoice {
         preNS: NSString,
         preDoc: MarkdownDocument,
         hostLineRange: NSRange,
-        hostStruct: MarkdownFormatting.LineStructure,
+        hostPrefix: CompoundPastePrefix,
         beforeContent: String,
         suffixAfterPaste: String,
-        pastedText: String,
         rawLines: [String],
+        strippedQuoteDepth: Int,
         replaceSpan: NSRange,
         hasNewlineAfterHostLine: Bool,
         isActive: (PunctuationRule) -> Bool
     ) -> [PunctuationEdit] {
-        let primaryRule: PunctuationRule = hostStruct.format == .taskList ? .formatTasks : .formatLists
+        let primaryRule: PunctuationRule = hostPrefix.format == .taskList ? .formatTasks : .formatLists
         guard isActive(primaryRule) else { return [] }
 
-        let trimmedMarker = hostStruct.marker.trimmingCharacters(in: .whitespaces)
+        let trimmedMarker = hostPrefix.innerMarker.trimmingCharacters(in: .whitespaces)
         let hostBullet = String(trimmedMarker.first ?? "-")
         let hostDigits = String(trimmedMarker.prefix(while: { $0.isNumber }))
         let hostNumber = Int(hostDigits) ?? 1
@@ -1585,17 +1795,25 @@ nonisolated enum FormattingVoice {
         }()
         let hostTaskChecked = trimmedMarker.contains("x") || trimmedMarker.contains("X")
 
-        let enclosingList = enclosingListNode(at: hostLineRange.location, in: preDoc)
+        let enclosingList = enclosingListNode(at: hostLineRange.location + hostPrefix.markerOffset, in: preDoc)
         let hostIsTight: Bool = {
             guard let enclosingList, case .list(_, _, _, _, let tight) = enclosingList.kind else { return true }
             return tight
         }()
         let isDeliberateSameOrdered: Bool = {
-            guard hostStruct.format == .numberedList, let enclosingList else { return false }
-            let markers = itemMarkers(enclosingList, ns: preNS)
-            guard markers.count >= 2 else { return false }
-            let numbers = markers.compactMap { Int(preNS.substring(with: NSRange(location: $0.marker.location, length: $0.marker.length - 1))) }
-            return numbers.count == markers.count && Set(numbers).count == 1
+            guard hostPrefix.format == .numberedList, let enclosingList else { return false }
+            var numbers: [Int] = []
+            for child in enclosingList.children {
+                guard case .listItem = child.kind else { continue }
+                let itemLineRange = lineSpan(of: NSRange(location: child.range.location, length: 0), in: preNS)
+                let itemLine = preNS.substring(with: itemLineRange)
+                let itemPrefix = CompoundPastePrefix.parse(itemLine)
+                guard itemPrefix.format == .numberedList else { return false }
+                let digits = itemPrefix.innerMarker.trimmingCharacters(in: .whitespaces).prefix(while: { $0.isNumber })
+                guard let num = Int(digits) else { return false }
+                numbers.append(num)
+            }
+            return numbers.count >= 2 && Set(numbers).count == 1
         }()
 
         var lines = rawLines
@@ -1617,37 +1835,40 @@ nonisolated enum FormattingVoice {
         let hostEmpty = beforeEmpty && suffixEmpty
 
         func hostMarkerString(checkedOverride: Bool? = nil, forceTask: Bool = false) -> String {
-            if hostStruct.format == .taskList || forceTask {
+            if hostPrefix.format == .taskList || forceTask {
                 let checked = checkedOverride ?? hostTaskChecked
                 return "\(hostBullet) [\(checked ? "x" : " ")] "
             }
-            if hostStruct.format == .numberedList {
+            if hostPrefix.format == .numberedList {
                 return "\(hostNumber)\(hostDelim) "
             }
             return "\(hostBullet) "
         }
 
-        // Single-line paste: strip duplicate marker or return [] for plain prose
+        // Single-line paste: strip duplicate marker (or stripped quote prefix) or return [] for plain prose
         if parsed.count == 1 {
             let line0 = parsed[0]
-            guard let marker0 = line0.marker else { return [] }
-            if !hostEmpty, case .ordered(_, let digitsCount, _) = marker0, digitsCount >= 3 {
+            if line0.marker == nil && strippedQuoteDepth == 0 {
+                return []
+            }
+            if let marker0 = line0.marker, !hostEmpty, case .ordered(_, let digitsCount, _) = marker0, digitsCount >= 3 {
                 return []
             }
             var rules = [primaryRule]
             var promoteToTask = false
             var checkedOverride: Bool?
-            if hostEmpty, case .task(let checked) = marker0 {
-                if hostStruct.format == .taskList {
+            if hostEmpty, let marker0 = line0.marker, case .task(let checked) = marker0 {
+                if hostPrefix.format == .taskList {
                     checkedOverride = checked
-                } else if hostStruct.format == .bulletList && isActive(.formatTasks) {
+                } else if hostPrefix.format == .bulletList && isActive(.formatTasks) {
                     promoteToTask = true
                     checkedOverride = checked
                     if !rules.contains(.formatTasks) { rules.append(.formatTasks) }
                 }
             }
             let effectiveHostMarker = hostMarkerString(checkedOverride: checkedOverride, forceTask: promoteToTask)
-            var replacement = hostStruct.quotePrefix + hostStruct.indent + effectiveHostMarker + beforeContent + line0.body
+            let line0Body = line0.marker != nil ? line0.body : line0.rawLine
+            var replacement = hostPrefix.line0OuterPrefix + hostPrefix.innerIndent + effectiveHostMarker + beforeContent + line0Body
             if droppedTrailingNewline && !hasNewlineAfterHostLine {
                 replacement += "\n"
             }
@@ -1668,7 +1889,7 @@ nonisolated enum FormattingVoice {
 
         var editRules = [primaryRule]
         let topLevelMarkedTasks = parsed.filter { $0.marker != nil && $0.indentWidth == minMarkedIndent }
-        let shouldPromoteHostToTask = hostEmpty && hostStruct.format == .bulletList && isActive(.formatTasks)
+        let shouldPromoteHostToTask = hostEmpty && hostPrefix.format == .bulletList && isActive(.formatTasks)
             && !topLevelMarkedTasks.isEmpty && topLevelMarkedTasks.allSatisfy { $0.marker?.isTask == true }
         if shouldPromoteHostToTask && !editRules.contains(.formatTasks) {
             editRules.append(.formatTasks)
@@ -1676,15 +1897,16 @@ nonisolated enum FormattingVoice {
 
         var line0CheckedOverride: Bool?
         if hostEmpty, let marker0 = parsed[0].marker, case .task(let checked) = marker0 {
-            if hostStruct.format == .taskList || shouldPromoteHostToTask {
+            if hostPrefix.format == .taskList || shouldPromoteHostToTask {
                 line0CheckedOverride = checked
             }
         }
         let effectiveHostMarker = hostMarkerString(checkedOverride: line0CheckedOverride, forceTask: shouldPromoteHostToTask)
         let line0Body = parsed[0].marker != nil ? parsed[0].body : parsed[0].rawLine
-        var outLines = [hostStruct.quotePrefix + hostStruct.indent + effectiveHostMarker + beforeContent + line0Body]
+        var outLines = [hostPrefix.line0OuterPrefix + hostPrefix.innerIndent + effectiveHostMarker + beforeContent + line0Body]
 
-        let blankQuotePrefix = hostStruct.quotePrefix.replacingOccurrences(of: "[ \\t]+$", with: "", options: .regularExpression)
+        let contLinePrefix = hostPrefix.continuationOuterPrefix + hostPrefix.innerIndent
+        let blankQuotePrefix = hostPrefix.blankOuterPrefix
         let continuationIndentPad = String(repeating: " ", count: (effectiveHostMarker as NSString).length)
         var topLevelAddedCount = 0
         var nestedOrderedCounters: [Int: Int] = [:]
@@ -1692,7 +1914,12 @@ nonisolated enum FormattingVoice {
 
         for (offset, item) in parsed.dropFirst().enumerated() {
             if item.isInsideProtectedBlock {
-                outLines.append(hostStruct.quotePrefix + hostStruct.indent + continuationIndentPad + item.rawLine)
+                if isMarkedPaste && item.indentWidth - minMarkedIndent >= continuationIndentPad.count {
+                    let dropCount = min(item.rawLine.count, minMarkedIndent)
+                    outLines.append(contLinePrefix + String(item.rawLine.dropFirst(dropCount)))
+                } else {
+                    outLines.append(contLinePrefix + continuationIndentPad + item.rawLine)
+                }
                 lastWasBlank = false
                 continue
             }
@@ -1719,13 +1946,13 @@ nonisolated enum FormattingVoice {
                         switch marker {
                         case .bullet(let b):
                             nestedOrderedCounters.removeValue(forKey: relativeIndent)
-                            nestedMarker = hostStruct.format == .bulletList ? "\(hostBullet) " : "\(b) "
+                            nestedMarker = hostPrefix.format == .bulletList ? "\(hostBullet) " : "\(b) "
                         case .unicodeBullet:
                             nestedOrderedCounters.removeValue(forKey: relativeIndent)
-                            nestedMarker = hostStruct.format == .bulletList ? "\(hostBullet) " : "- "
+                            nestedMarker = hostPrefix.format == .bulletList ? "\(hostBullet) " : "- "
                         case .task(let checked):
                             nestedOrderedCounters.removeValue(forKey: relativeIndent)
-                            let taskBullet = hostStruct.format == .bulletList || hostStruct.format == .taskList ? hostBullet : "-"
+                            let taskBullet = hostPrefix.format == .bulletList || hostPrefix.format == .taskList ? hostBullet : "-"
                             nestedMarker = "\(taskBullet) [\(checked ? "x" : " ")] "
                             if isActive(.formatTasks) && !editRules.contains(.formatTasks) { editRules.append(.formatTasks) }
                         case .ordered(_, _, let delim):
@@ -1733,15 +1960,15 @@ nonisolated enum FormattingVoice {
                             nestedOrderedCounters[relativeIndent] = nextNum
                             nestedMarker = "\(nextNum)\(delim) "
                         }
-                        outLines.append(hostStruct.quotePrefix + hostStruct.indent + indentSpaces + nestedMarker + item.body)
+                        outLines.append(contLinePrefix + indentSpaces + nestedMarker + item.body)
                     } else {
                         nestedOrderedCounters.removeAll()
                         topLevelAddedCount += 1
                         let topMarker: String
-                        if hostStruct.format == .numberedList {
+                        if hostPrefix.format == .numberedList {
                             let num = isDeliberateSameOrdered ? hostNumber : hostNumber + topLevelAddedCount
                             topMarker = "\(num)\(hostDelim) "
-                        } else if hostStruct.format == .taskList || shouldPromoteHostToTask {
+                        } else if hostPrefix.format == .taskList || shouldPromoteHostToTask {
                             let checked = if case .task(let c) = marker { c } else { false }
                             topMarker = "\(hostBullet) [\(checked ? "x" : " ")] "
                         } else if case .task(let checked) = marker, isActive(.formatTasks) {
@@ -1750,27 +1977,27 @@ nonisolated enum FormattingVoice {
                         } else {
                             topMarker = "\(hostBullet) "
                         }
-                        outLines.append(hostStruct.quotePrefix + hostStruct.indent + topMarker + item.body)
+                        outLines.append(contLinePrefix + topMarker + item.body)
                     }
                 } else {
                     // Unmarked continuation line inside a marked paste
                     let relativeIndent = item.indentWidth - minMarkedIndent
                     if relativeIndent >= 2 {
                         let indentSpaces = String(repeating: " ", count: relativeIndent)
-                        outLines.append(hostStruct.quotePrefix + hostStruct.indent + indentSpaces + trimmed)
+                        outLines.append(contLinePrefix + indentSpaces + trimmed)
                     } else {
                         nestedOrderedCounters.removeAll()
                         topLevelAddedCount += 1
                         let topMarker: String
-                        if hostStruct.format == .numberedList {
+                        if hostPrefix.format == .numberedList {
                             let num = isDeliberateSameOrdered ? hostNumber : hostNumber + topLevelAddedCount
                             topMarker = "\(num)\(hostDelim) "
-                        } else if hostStruct.format == .taskList || shouldPromoteHostToTask {
+                        } else if hostPrefix.format == .taskList || shouldPromoteHostToTask {
                             topMarker = "\(hostBullet) [ ] "
                         } else {
                             topMarker = "\(hostBullet) "
                         }
-                        outLines.append(hostStruct.quotePrefix + hostStruct.indent + topMarker + trimmed)
+                        outLines.append(contLinePrefix + topMarker + trimmed)
                     }
                 }
             } else {
@@ -1786,15 +2013,15 @@ nonisolated enum FormattingVoice {
                     body = trimmed
                 }
                 let topMarker: String
-                if hostStruct.format == .numberedList {
+                if hostPrefix.format == .numberedList {
                     let num = isDeliberateSameOrdered ? hostNumber : hostNumber + topLevelAddedCount
                     topMarker = "\(num)\(hostDelim) "
-                } else if hostStruct.format == .taskList {
+                } else if hostPrefix.format == .taskList {
                     topMarker = "\(hostBullet) [ ] "
                 } else {
                     topMarker = "\(hostBullet) "
                 }
-                outLines.append(hostStruct.quotePrefix + hostStruct.indent + topMarker + body)
+                outLines.append(contLinePrefix + topMarker + body)
             }
         }
 
@@ -1813,35 +2040,40 @@ nonisolated enum FormattingVoice {
         }
 
         // Renumber trailing sibling items in an ordered list (unless deliberate 1. 1. 1.)
-        if hostStruct.format == .numberedList, !isDeliberateSameOrdered, topLevelAddedCount > 0,
+        if hostPrefix.format == .numberedList, !isDeliberateSameOrdered, topLevelAddedCount > 0,
            NSMaxRange(replaceSpan) < ns.length, ns.character(at: NSMaxRange(replaceSpan)) == newline {
-            let targetPrefix = hostStruct.quotePrefix + hostStruct.indent
+            let targetPrefix = hostPrefix.continuationOuterPrefix + hostPrefix.innerIndent
             var expectedNext = hostNumber + topLevelAddedCount + 1
             var scan = NSMaxRange(replaceSpan) + 1
             while scan < ns.length {
                 let lineRange = lineSpan(of: NSRange(location: scan, length: 0), in: ns)
                 let lineStr = ns.substring(with: lineRange)
-                let s = MarkdownFormatting.structure(of: lineStr)
-                let linePrefix = s.quotePrefix + s.indent
-                if linePrefix == targetPrefix && s.format == .numberedList {
-                    let markerTrimmed = s.marker.trimmingCharacters(in: .whitespaces)
+                let candidate = CompoundPastePrefix.parse(lineStr)
+                let candidatePrefix = candidate.continuationOuterPrefix + candidate.innerIndent
+                if candidatePrefix == targetPrefix && candidate.format == .numberedList {
+                    let markerTrimmed = candidate.innerMarker.trimmingCharacters(in: .whitespaces)
                     let digits = String(markerTrimmed.prefix(while: { $0.isNumber }))
                     let wanted = String(expectedNext)
                     if !digits.isEmpty && digits != wanted {
-                        let digitsRange = NSRange(location: lineRange.location + (linePrefix as NSString).length,
+                        let digitsRange = NSRange(location: lineRange.location + candidate.markerOffset,
                                                   length: (digits as NSString).length)
                         edits.append(PunctuationEdit(range: digitsRange, replacement: wanted, rules: [.formatLists]))
                     }
                     expectedNext += 1
-                } else if linePrefix.count > targetPrefix.count && !lineStr.trimmingCharacters(in: .whitespaces).isEmpty {
+                } else if candidate.outerQuoteDepth >= hostPrefix.outerQuoteDepth,
+                          !lineStr.trimmingCharacters(in: .whitespaces).isEmpty,
+                          (candidate.outerQuoteDepth > hostPrefix.outerQuoteDepth || candidatePrefix.count > targetPrefix.count) {
                     // Nested content under the previous item
-                } else if !hostIsTight && lineStr.trimmingCharacters(in: CharacterSet(charactersIn: " \t>")).isEmpty {
+                } else if !hostIsTight,
+                          candidate.totalQuoteDepth == hostPrefix.outerQuoteDepth,
+                          lineStr.trimmingCharacters(in: CharacterSet(charactersIn: " \t>")).isEmpty {
                     // Loose list blank line: check next line if still in the same ordered list
                     let nextScan = NSMaxRange(lineRange) + 1
                     if nextScan < ns.length {
                         let peekLine = ns.substring(with: lineSpan(of: NSRange(location: nextScan, length: 0), in: ns))
-                        let peekStruct = MarkdownFormatting.structure(of: peekLine)
-                        if peekStruct.quotePrefix + peekStruct.indent != targetPrefix || peekStruct.format != .numberedList {
+                        let peekCandidate = CompoundPastePrefix.parse(peekLine)
+                        if peekCandidate.continuationOuterPrefix + peekCandidate.innerIndent != targetPrefix
+                            || peekCandidate.format != .numberedList {
                             break
                         }
                     } else {
@@ -1871,20 +2103,21 @@ nonisolated enum FormattingVoice {
 
     private static func pasteQuoteEdits(
         ns: NSString,
-        hostStruct: MarkdownFormatting.LineStructure,
+        hostPrefix: CompoundPastePrefix,
         beforeContent: String,
         suffixAfterPaste: String,
-        pastedText: String,
         rawLines: [String],
         replaceSpan: NSRange,
         hasNewlineAfterHostLine: Bool
     ) -> [PunctuationEdit] {
-        let hostDepth = hostStruct.quotePrefix.filter { $0 == ">" }.count
-        guard hostDepth > 0 else { return [] }
-        let nonBlankPrefix = hostStruct.quotePrefix.hasSuffix(" ") || hostStruct.quotePrefix.hasSuffix("\t")
-            ? hostStruct.quotePrefix
-            : hostStruct.quotePrefix + " "
-        let blankPrefix = nonBlankPrefix.replacingOccurrences(of: "[ \\t]+$", with: "", options: .regularExpression)
+        guard hostPrefix.totalQuoteDepth > 0 else { return [] }
+        let nonBlankInner = hostPrefix.innerMarker.hasSuffix(" ") || hostPrefix.innerMarker.hasSuffix("\t")
+            ? hostPrefix.innerMarker
+            : hostPrefix.innerMarker + " "
+        let blankInner = nonBlankInner.replacingOccurrences(of: "[ \\t]+$", with: "", options: .regularExpression)
+        let line0Prefix = hostPrefix.line0OuterPrefix + nonBlankInner
+        let contPrefix = hostPrefix.continuationOuterPrefix + nonBlankInner
+        let blankPrefix = hostPrefix.continuationOuterPrefix + blankInner
 
         var lines = rawLines
         var droppedTrailingNewline = false
@@ -1894,14 +2127,16 @@ nonisolated enum FormattingVoice {
         }
         guard !lines.isEmpty else { return [] }
 
-        let line0Body = stripQuoteMarkers(lines[0], maxDepth: hostDepth)
-        var outLines = [nonBlankPrefix + beforeContent + line0Body]
-        for line in lines.dropFirst() {
-            let stripped = stripQuoteMarkers(line, maxDepth: hostDepth)
-            if stripped.trimmingCharacters(in: .whitespaces).isEmpty {
+        let suffixEmpty = suffixAfterPaste.trimmingCharacters(in: .whitespaces).isEmpty
+        var outLines = [line0Prefix + beforeContent + lines[0]]
+        for (offset, line) in lines.dropFirst().enumerated() {
+            let isTrailingSyntheticEmpty = !suffixEmpty && offset == lines.count - 2 && line == ""
+            if isTrailingSyntheticEmpty {
+                outLines.append(contPrefix)
+            } else if line.trimmingCharacters(in: .whitespaces).isEmpty {
                 outLines.append(blankPrefix)
             } else {
-                outLines.append(nonBlankPrefix + stripped)
+                outLines.append(contPrefix + line)
             }
         }
 
@@ -1915,16 +2150,15 @@ nonisolated enum FormattingVoice {
 
     private static func pasteHeadingEdits(
         ns: NSString,
-        hostStruct: MarkdownFormatting.LineStructure,
+        hostPrefix: CompoundPastePrefix,
         level: Int,
         beforeContent: String,
         suffixAfterPaste: String,
-        pastedText: String,
         rawLines: [String],
         replaceSpan: NSRange,
         hasNewlineAfterHostLine: Bool
     ) -> [PunctuationEdit] {
-        guard hostStruct.indent.count <= 3,
+        guard columnIndentWidth(hostPrefix.innerIndent) <= 3,
               beforeContent.trimmingCharacters(in: .whitespaces).isEmpty,
               suffixAfterPaste.trimmingCharacters(in: .whitespaces).isEmpty else {
             return []
@@ -1953,8 +2187,9 @@ nonisolated enum FormattingVoice {
         guard !line0.isEmpty else { return [] }
 
         let hashes = String(repeating: "#", count: level)
-        let headingLine = hostStruct.quotePrefix + hostStruct.indent + hashes + " " + line0
-        let blankQuotePrefix = hostStruct.quotePrefix.replacingOccurrences(of: "[ \\t]+$", with: "", options: .regularExpression)
+        let headingLine = hostPrefix.line0OuterPrefix + hostPrefix.innerIndent + hashes + " " + line0
+        let contPrefix = hostPrefix.continuationOuterPrefix
+        let blankPrefix = hostPrefix.blankOuterPrefix
 
         var rest = Array(lines.dropFirst())
         while rest.first?.trimmingCharacters(in: .whitespaces).isEmpty == true {
@@ -1963,7 +2198,14 @@ nonisolated enum FormattingVoice {
 
         var replacement = headingLine
         if !rest.isEmpty {
-            replacement += "\n" + blankQuotePrefix + "\n" + rest.joined(separator: "\n")
+            replacement += "\n" + blankPrefix
+            for bodyLine in rest {
+                if bodyLine.trimmingCharacters(in: .whitespaces).isEmpty {
+                    replacement += "\n" + blankPrefix
+                } else {
+                    replacement += "\n" + contPrefix + bodyLine
+                }
+            }
         }
         if droppedTrailingNewline && !hasNewlineAfterHostLine {
             replacement += "\n"
@@ -1977,9 +2219,11 @@ nonisolated enum FormattingVoice {
         if rest.isEmpty, NSMaxRange(replaceSpan) + 1 < ns.length,
            ns.character(at: NSMaxRange(replaceSpan)) == newline {
             let nextLineRange = lineSpan(of: NSRange(location: NSMaxRange(replaceSpan) + 1, length: 0), in: ns)
-            if !isBlank(nextLineRange, in: ns) {
+            let nextLine = ns.substring(with: nextLineRange)
+            let nextAfterQuotes = stripQuoteMarkers(nextLine, maxDepth: hostPrefix.outerQuoteDepth)
+            if !nextAfterQuotes.trimmingCharacters(in: .whitespaces).isEmpty {
                 edits.append(PunctuationEdit(range: NSRange(location: NSMaxRange(replaceSpan) + 1, length: 0),
-                                             replacement: blankQuotePrefix + "\n", rules: [.formatHeadings]))
+                                             replacement: blankPrefix + "\n", rules: [.formatHeadings]))
             }
         }
         return edits
