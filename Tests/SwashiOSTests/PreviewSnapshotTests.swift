@@ -80,6 +80,48 @@ final class PreviewSnapshotTests: XCTestCase {
             PreviewCase(name: "iOS-InsertPanel-Dark", style: .dark, size: CGSize(width: 393, height: 260)) {
                 AnyView(InsertPanelView(onSelect: { _ in }, close: {}))
             },
+            PreviewCase(name: "iOS-InsertPanel-Keyboard-Light", style: .light, size: CGSize(width: 393, height: 260)) {
+                AnyView(InsertPanelView(navigator: InsertPanelNavigator(selectedGridIndex: 0), onSelect: { _ in }, close: {}))
+            },
+            PreviewCase(name: "iOS-InsertPanel-Keyboard-Dark", style: .dark, size: CGSize(width: 393, height: 260)) {
+                AnyView(InsertPanelView(navigator: InsertPanelNavigator(selectedGridIndex: 0), onSelect: { _ in }, close: {}))
+            },
+            PreviewCase(name: "iOS-InsertPanel-CalloutSubmenu-Light", style: .light, size: CGSize(width: 393, height: 260)) {
+                AnyView(InsertPanelView(navigator: InsertPanelNavigator(page: .calloutSubmenu, selectedGridIndex: 1, selectedSubmenuIndex: 0), onSelect: { _ in }, close: {}))
+            },
+            PreviewCase(name: "iOS-InsertPanel-CalloutSubmenu-Dark", style: .dark, size: CGSize(width: 393, height: 260)) {
+                AnyView(InsertPanelView(navigator: InsertPanelNavigator(page: .calloutSubmenu, selectedGridIndex: 1, selectedSubmenuIndex: 0), onSelect: { _ in }, close: {}))
+            },
+            PreviewCase(name: "iOS-InsertPanel-ImageSubmenu-Light", style: .light, size: CGSize(width: 393, height: 260)) {
+                AnyView(InsertPanelView(navigator: InsertPanelNavigator(page: .imageSubmenu, selectedGridIndex: 5, selectedSubmenuIndex: 0), onSelect: { _ in }, close: {}))
+            },
+            PreviewCase(name: "iOS-InsertPanel-ImageSubmenu-Dark", style: .dark, size: CGSize(width: 393, height: 260)) {
+                AnyView(InsertPanelView(navigator: InsertPanelNavigator(page: .imageSubmenu, selectedGridIndex: 5, selectedSubmenuIndex: 0), onSelect: { _ in }, close: {}))
+            },
+            PreviewCase(name: "iPad-InsertPanel-Light", style: .light, size: CGSize(width: 360, height: 260)) {
+                AnyView(InsertPanelView(onSelect: { _ in }, close: {}))
+            },
+            PreviewCase(name: "iPad-InsertPanel-Dark", style: .dark, size: CGSize(width: 360, height: 260)) {
+                AnyView(InsertPanelView(onSelect: { _ in }, close: {}))
+            },
+            PreviewCase(name: "iPad-InsertPanel-Keyboard-Light", style: .light, size: CGSize(width: 360, height: 260)) {
+                AnyView(InsertPanelView(navigator: InsertPanelNavigator(selectedGridIndex: 0), onSelect: { _ in }, close: {}))
+            },
+            PreviewCase(name: "iPad-InsertPanel-Keyboard-Dark", style: .dark, size: CGSize(width: 360, height: 260)) {
+                AnyView(InsertPanelView(navigator: InsertPanelNavigator(selectedGridIndex: 0), onSelect: { _ in }, close: {}))
+            },
+            PreviewCase(name: "iPad-InsertPanel-CalloutSubmenu-Light", style: .light, size: CGSize(width: 360, height: 260)) {
+                AnyView(InsertPanelView(navigator: InsertPanelNavigator(page: .calloutSubmenu, selectedGridIndex: 1, selectedSubmenuIndex: 0), onSelect: { _ in }, close: {}))
+            },
+            PreviewCase(name: "iPad-InsertPanel-CalloutSubmenu-Dark", style: .dark, size: CGSize(width: 360, height: 260)) {
+                AnyView(InsertPanelView(navigator: InsertPanelNavigator(page: .calloutSubmenu, selectedGridIndex: 1, selectedSubmenuIndex: 0), onSelect: { _ in }, close: {}))
+            },
+            PreviewCase(name: "iPad-InsertPanel-ImageSubmenu-Light", style: .light, size: CGSize(width: 360, height: 260)) {
+                AnyView(InsertPanelView(navigator: InsertPanelNavigator(page: .imageSubmenu, selectedGridIndex: 5, selectedSubmenuIndex: 0), onSelect: { _ in }, close: {}))
+            },
+            PreviewCase(name: "iPad-InsertPanel-ImageSubmenu-Dark", style: .dark, size: CGSize(width: 360, height: 260)) {
+                AnyView(InsertPanelView(navigator: InsertPanelNavigator(page: .imageSubmenu, selectedGridIndex: 5, selectedSubmenuIndex: 0), onSelect: { _ in }, close: {}))
+            },
             PreviewCase(name: "iOS-OutlineList-Light", style: .light) {
                 AnyView(
                     NavigationStack {
