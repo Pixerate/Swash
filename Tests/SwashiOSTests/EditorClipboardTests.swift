@@ -302,7 +302,7 @@ final class EditorClipboardTests: XCTestCase {
         )
         XCTAssertEqual(sampleTable.tsvString(for: bodyRect), "Eng\t10\nDesign\t20")
         let md = try XCTUnwrap(sampleTable.markdownSubtable(for: bodyRect))
-        XCTAssertEqual(md, "| Eng    | Score |\n| :----: | ----: |\n| Design | 20    |".replacingOccurrences(of: "Score |", with: "10    |"))
+        XCTAssertEqual(md, "| Eng    | 10  |\n| :----: | --: |\n| Design | 20  |")
     }
 
     func testPartialTableTSVEscapingAndClipboardFormats() throws {
