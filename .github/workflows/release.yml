@@ -344,16 +344,71 @@ jobs:
 
           PLUGINS="$ARCHIVE_PATH/Products/Applications/Swash.app/PlugIns"
           ls "$PLUGINS"
-          # The sticker pack is embedded only when the real stickers package was injected (#62)
-          if [ "$HAS_PIXERATE_PACKAGES_TOKEN" = "true" ] && [ ! -d "$PLUGINS/SwashStickers.appex" ]; then
-            echo "::error::The stickers package was injected, but SwashStickers.appex is missing from the iOS app."
+          # The sticker pack is embedded only when the real stickers package was injected (#62).
+          if [ "$HAS_PIXERATE_PACKAGES_TOKEN" = "true" ]; then
+            scripts/verify_ios_ipa.sh --app "$ARCHIVE_PATH/Products/Applications/Swash.app" --expect-stickers
+          else
+            scripts/verify_ios_ipa.sh --app "$ARCHIVE_PATH/Products/Applications/Swash.app" --no-stickers
+          fi
+
+      - name: Export & Verify iOS IPA
+        id: ios_verify
+        continue-on-error: true
+        if: (steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch') && env.HAS_APP_STORE_CONNECT == 'true' && steps.ios_archive.outcome == 'success'
+        env:
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions-export.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>export</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          PLIST
+          EXPORT_DIR="build/Swash-iOS-export-check"
+          rm -rf "$EXPORT_DIR"
+          if ! xcodebuild -exportArchive \
+            -archivePath build/Swash-iOS.xcarchive \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions-export.plist" \
+            -exportPath "$EXPORT_DIR" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$API_KEY_PATH" \
+            -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" \
+            -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"; then
+            for distlog in $(find "$RUNNER_TEMP" build /tmp -name '*.xcdistributionlogs' 2>/dev/null); do
+              echo "=== $distlog ==="
+              grep -rn -iE "error|fail|SwashStickers|provisioning|sign" "$distlog" | head -n 40 || true
+            done
+            rm -rf "$EXPORT_DIR"
             exit 1
           fi
+
+          IPA_FILE="$(find "$EXPORT_DIR" -maxdepth 1 -name '*.ipa' | head -n 1)"
+          if [ -z "$IPA_FILE" ]; then
+            echo "::error::No .ipa produced by xcodebuild -exportArchive in $EXPORT_DIR"
+            rm -rf "$EXPORT_DIR"
+            exit 1
+          fi
+
+          if [ "$HAS_PIXERATE_PACKAGES_TOKEN" = "true" ]; then
+            scripts/verify_ios_ipa.sh --ipa "$IPA_FILE" --expect-stickers --require-signed
+          else
+            scripts/verify_ios_ipa.sh --ipa "$IPA_FILE" --no-stickers
+          fi
+          rm -rf "$EXPORT_DIR"
 
       - name: Upload iOS App to TestFlight
         id: ios_upload
         continue-on-error: true
-        if: (steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch') && env.HAS_APP_STORE_CONNECT == 'true' && steps.ios_archive.outcome == 'success'
+        if: (steps.changeset_check.outputs.count > 0 || github.event_name == 'workflow_dispatch') && env.HAS_APP_STORE_CONNECT == 'true' && steps.ios_archive.outcome == 'success' && steps.ios_verify.outcome == 'success'
         env:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -467,9 +522,9 @@ jobs:
           echo "Uploaded Swash v${{ env.VERSION }} (${{ github.run_number }}) for the Mac App Store."
 
       - name: Fail If iOS Didn't Ship
-        if: ${{ !cancelled() && (steps.ios_stickers.outcome == 'failure' || steps.ios_archive.outcome == 'failure' || steps.ios_upload.outcome == 'failure') }}
+        if: ${{ !cancelled() && (steps.ios_stickers.outcome == 'failure' || steps.ios_archive.outcome == 'failure' || steps.ios_verify.outcome == 'failure' || steps.ios_upload.outcome == 'failure') }}
         run: |
-          echo "::error::The iOS build didn't ship (stickers: ${{ steps.ios_stickers.outcome }}, archive: ${{ steps.ios_archive.outcome }}, TestFlight upload: ${{ steps.ios_upload.outcome }}). The Mac steps ran regardless; see their own results above."
+          echo "::error::The iOS build didn't ship (stickers: ${{ steps.ios_stickers.outcome }}, archive: ${{ steps.ios_archive.outcome }}, IPA verify: ${{ steps.ios_verify.outcome }}, TestFlight upload: ${{ steps.ios_upload.outcome }}). The Mac steps ran regardless; see their own results above."
           exit 1
 
       # Automatic signing created an "Apple Development: Created via API" certificate for this
