@@ -2711,6 +2711,29 @@ struct InteractionRunner {
         do { let b = TextBox(""); let tv = makeEditor(b, styled: false)
              typeEach("```", into: tv); typeEach("-[] a", into: tv)
              log("shortcuts-off-in-source-mode", "", b.text, expect: "```-[] a") }
+        do { let md = "| Name | Role | Score |\n| :--- | :---: | ---: |\n| Alice | Eng | 10 |\n| Bob | Design | 20 |"
+             let b = TextBox(md); let tv = makeEditor(b); pump(0.2)
+             tv.isEditable = false
+             var cell: TableAttachmentCell?
+             tv.textStorage?.enumerateAttribute(.attachment, in: NSRange(location: 0, length: tv.textStorage?.length ?? 0)) { value, _, _ in
+                 if let table = value as? TableTextAttachment { cell = table.cell }
+             }
+             if let cell {
+                 cell.selectedCells = MarkdownTableData.columnCells(2, rowCount: cell.tableData.rows.count)
+                 tv.setSelectedRange(NSRange(location: 0, length: 0))
+                 NSPasteboard.general.clearContents()
+                 tv.copy(nil); pump()
+                 let copiedMD = NSPasteboard.general.string(forType: .string) ?? "-"
+                 let copiedTSV = NSPasteboard.general.string(forType: .tabularText) ?? "-"
+                 let hasHTML = NSPasteboard.general.string(forType: .html)?.contains("<table>") ?? false
+                 let stayedReading = !tv.isEditable && b.text == md
+                 tv.cancelOperation(nil)
+                 log("partial-table-copy", md, "md=\(copiedMD == "| Score |\n| ----: |\n| 10    |\n| 20    |") tsv=\(copiedTSV == "Score\n10\n20") html=\(hasHTML) cleared=\(cell.selectedCells.isEmpty) reading=\(stayedReading)",
+                     "copying a partial table selection writes a Markdown subtable, TSV, and HTML, works while reading, and Escape clears the selection",
+                     expect: "md=true tsv=true html=true cleared=true reading=true")
+             } else {
+                 log("partial-table-copy", md, "no table cell", expect: "md=true tsv=true html=true cleared=true reading=true")
+             } }
 
         try? out.write(toFile: CommandLine.arguments[1], atomically: true, encoding: .utf8)
         print(out)

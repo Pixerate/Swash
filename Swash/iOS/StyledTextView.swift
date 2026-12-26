@@ -1609,8 +1609,23 @@ final class StyledUITextView: MarkdownEditingTextView {
 
     // MARK: Clipboard
 
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(copy(_:)), selectedRange.length == 0, activeTableSelectionAttachment() != nil {
+            return true
+        }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
     override func copy(_ sender: Any?) {
+        if selectedRange.length == 0, let table = activeTableSelectionAttachment() {
+            _ = TableClipboard.copy(table.selectedCells, from: table.tableData, flavor: table.flavor)
+            return
+        }
         EditorClipboard.copy(selectedRange, from: textStorage, flavor: flavor, folder: baseURL)
+    }
+
+    private func activeTableSelectionAttachment() -> TableTextAttachment? {
+        placedTables.values.first { !$0.selectedCells.isEmpty }
     }
 
     override func cut(_ sender: Any?) {
@@ -1700,6 +1715,11 @@ final class StyledUITextView: MarkdownEditingTextView {
         // Only while the menu is actually showing: a popover dismissed by tapping outside it
         // leaves `blockMenuChoice` set until the next "/".
         guard blockMenuChoice != nil, blockMenuPopover != nil || inputAccessoryView is BlockMenuBar else {
+            if activeTableSelectionAttachment() != nil {
+                let esc = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(handleTableSelectionEscape(_:)))
+                esc.wantsPriorityOverSystemBehavior = true
+                return (super.keyCommands ?? []) + [esc]
+            }
             return super.keyCommands
         }
         let esc = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(handleBlockMenuEscape(_:)))
@@ -1736,6 +1756,13 @@ final class StyledUITextView: MarkdownEditingTextView {
 
     @objc func handleBlockMenuEscape(_ command: UIKeyCommand) {
         dismissBlockMenu()
+    }
+
+    @objc func handleTableSelectionEscape(_ command: UIKeyCommand) {
+        for table in placedTables.values {
+            table.selectedCells = []
+        }
+        NotificationCenter.default.post(name: .tableCellSelectionDidChange, object: nil, userInfo: [:])
     }
 
     /// Offers the block types: a popover at the caret where there is room (iPad), otherwise a bar
@@ -1944,7 +1971,8 @@ final class StyledUITextView: MarkdownEditingTextView {
             fontSize: coordinator?.parent.typography.tableFontSize ?? CellTextField.defaultFontSize,
             onChange: { [weak table] data in table?.onUpdate?(data) },
             // A cell tapped while reading enters writing as it takes focus
-            onRequestEditing: { [weak self] in self?.enterWriting(.tableCell, focus: false) ?? false })
+            onRequestEditing: { [weak self] in self?.enterWriting(.tableCell, focus: false) ?? false },
+            onSelectionChange: { [weak table] cells in table?.selectedCells = cells })
     }
 
     /// Reading has no insert affordance and read-only tables. A new root view keeps the hosted

@@ -270,4 +270,67 @@ final class EditorClipboardTests: XCTestCase {
         XCTAssertEqual(e.text, "Keep ")
         XCTAssertEqual(general.data(forPasteboardType: EditorClipboard.swashMarkdownType).flatMap { String(data: $0, encoding: .utf8) }, "![img](x.png) drop")
     }
+
+    // MARK: Partial Table Selection
+
+    private let sampleTable = MarkdownTableData(
+        headers: ["Name", "Role", "Score"],
+        alignments: [.left, .center, .right],
+        rows: [
+            ["Alice", "Eng", "10"],
+            ["Bob", "Design", "20"]
+        ]
+    )
+
+    func testPartialTableColumnSelectionToMarkdownAndTSV() throws {
+        let col2 = MarkdownTableData.columnCells(2, rowCount: sampleTable.rows.count)
+        let md = try XCTUnwrap(sampleTable.markdownSubtable(for: col2))
+        XCTAssertEqual(md, "| Score |\n| ----: |\n| 10    |\n| 20    |")
+        XCTAssertEqual(sampleTable.tsvString(for: col2), "Score\n10\n20")
+
+        let cols0And2 = MarkdownTableData.columnCells(0, rowCount: sampleTable.rows.count)
+            .union(MarkdownTableData.columnCells(2, rowCount: sampleTable.rows.count))
+        let md2 = try XCTUnwrap(sampleTable.markdownSubtable(for: cols0And2))
+        XCTAssertEqual(md2, "| Name  | Score |\n| :---- | ----: |\n| Alice | 10    |\n| Bob   | 20    |")
+        XCTAssertEqual(sampleTable.tsvString(for: cols0And2), "Name\tScore\nAlice\t10\nBob\t20")
+    }
+
+    func testPartialTableBodyCellsSelectionToMarkdownAndTSV() throws {
+        let bodyRect = MarkdownTableData.rectangularCells(
+            from: InteractiveTableView.CellIndex(row: 0, col: 1),
+            to: InteractiveTableView.CellIndex(row: 1, col: 2)
+        )
+        XCTAssertEqual(sampleTable.tsvString(for: bodyRect), "Eng\t10\nDesign\t20")
+        let md = try XCTUnwrap(sampleTable.markdownSubtable(for: bodyRect))
+        XCTAssertEqual(md, "| Eng    | 10  |\n| :----: | --: |\n| Design | 20  |")
+    }
+
+    func testPartialTableTSVEscapingAndClipboardFormats() throws {
+        let tricky = MarkdownTableData(
+            headers: ["Col A", "Col B"],
+            alignments: [.left, .left],
+            rows: [["a\tb", "say \"hi\""], ["line1\nline2", "plain"]]
+        )
+        let all = MarkdownTableData.rectangularCells(
+            from: InteractiveTableView.CellIndex(row: -1, col: 0),
+            to: InteractiveTableView.CellIndex(row: 1, col: 1)
+        )
+        XCTAssertEqual(tricky.tsvString(for: all), "Col A\tCol B\n\"a\tb\"\t\"say \"\"hi\"\"\"\n\"line1\nline2\"\tplain")
+
+        let sub = MarkdownTableData.rectangularCells(
+            from: InteractiveTableView.CellIndex(row: -1, col: 0),
+            to: InteractiveTableView.CellIndex(row: 1, col: 1)
+        )
+        XCTAssertTrue(TableClipboard.copy(sub, from: sampleTable, to: pasteboard))
+        XCTAssertEqual(string(EditorClipboard.swashMarkdownType), "| Name  | Role   |\n| :---- | :----: |\n| Alice | Eng    |\n| Bob   | Design |")
+        XCTAssertEqual(pasteboard.string, "| Name  | Role   |\n| :---- | :----: |\n| Alice | Eng    |\n| Bob   | Design |")
+        XCTAssertEqual(string(UTType.tabSeparatedText.identifier), "Name\tRole\nAlice\tEng\nBob\tDesign")
+        let html = try XCTUnwrap(string(UTType.html.identifier))
+        XCTAssertTrue(html.contains("<table>"))
+
+        let single: Set<InteractiveTableView.CellIndex> = [InteractiveTableView.CellIndex(row: 0, col: 1)]
+        XCTAssertTrue(TableClipboard.copy(single, from: sampleTable, to: pasteboard))
+        XCTAssertEqual(string(UTType.tabSeparatedText.identifier), "Eng")
+        XCTAssertEqual(pasteboard.string, "| Eng |\n| :-: |")
+    }
 }
