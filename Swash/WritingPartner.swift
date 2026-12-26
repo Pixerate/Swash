@@ -364,6 +364,19 @@ nonisolated enum EnglishDialect: String, CaseIterable, Identifiable, Sendable {
         return availableLanguages.first { $0.hasPrefix(docCode) } ?? fallback
     }
 
+    /// Resolves the English checker identifier from `UserDefaults` for native spell-check hooks
+    /// (e.g. `SwashTextView.textView(_:willCheckTextIn:options:types:)`), returning `nil` when
+    /// no regional dialect is resolved.
+    static func resolvedEnglishCheckerLanguage(
+        availableLanguages: [String],
+        defaults: UserDefaults = .standard
+    ) -> String? {
+        let dialect = WritingPartnerDefaults.englishDialect(defaults)
+        guard let target = dialect.resolvedDialect()?.checkerIdentifier else { return nil }
+        if availableLanguages.contains(target) { return target }
+        return availableLanguages.first { $0.hasPrefix("en") }
+    }
+
     private static func matchLanguageTag(_ tag: String) -> EnglishDialect? {
         let parts = tag
             .replacingOccurrences(of: "_", with: "-")

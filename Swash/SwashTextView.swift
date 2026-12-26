@@ -9,6 +9,7 @@
 import SwiftUI
 import MacAppKitExtras
 import AppKit
+import NaturalLanguage
 import PixerateCore
 import PixerateMarkdown
 
@@ -2963,7 +2964,9 @@ struct SwashTextView: NSViewRepresentable {
             }
             if types.pointee != 0,
                WritingPartnerActiveVoice.shared.documentLanguage == .english,
-               let language = WritingPartnerMacHost.resolvedEnglishCheckerLanguage() {
+               let language = EnglishDialect.resolvedEnglishCheckerLanguage(
+                   availableLanguages: NSSpellChecker.shared.availableLanguages
+               ) {
                 var updated = options
                 updated[.orthography] = NSOrthography.defaultOrthography(forLanguage: language)
                 return updated

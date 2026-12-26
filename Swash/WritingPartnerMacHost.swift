@@ -130,17 +130,6 @@ final class MacWritingPartnerHost: WritingPartnerHost {
         }
     }
 
-    static func resolvedEnglishCheckerLanguage(
-        for checker: NSSpellChecker = .shared,
-        defaults: UserDefaults = .standard
-    ) -> String? {
-        let dialect = WritingPartnerDefaults.englishDialect(defaults)
-        guard let target = dialect.resolvedDialect()?.checkerIdentifier else { return nil }
-        let available = checker.availableLanguages
-        if available.contains(target) { return target }
-        return available.first { $0.hasPrefix("en") }
-    }
-
     private func checkerLanguage(for checker: NSSpellChecker) -> String {
         WritingPartnerDefaults.englishDialect().resolvedCheckerLanguage(
             documentLanguage: WritingPartnerActiveVoice.shared.documentLanguage,

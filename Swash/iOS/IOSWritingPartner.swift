@@ -232,13 +232,14 @@ final class IOSWritingPartnerHost: WritingPartnerHost {
     static func checkerLanguage(
         defaults: UserDefaults,
         availableLanguages: [String] = UITextChecker.availableLanguages,
-        documentLanguage: NLLanguage = WritingPartnerActiveVoice.shared.documentLanguage,
+        documentLanguage: NLLanguage? = nil,
         preferredLanguages: [String] = Locale.preferredLanguages,
         regionIdentifier: String? = Locale.current.region?.identifier
     ) -> String {
+        let docLang = documentLanguage ?? WritingPartnerActiveVoice.shared.documentLanguage
         let fallback = availableLanguages.first { $0.hasPrefix("en") } ?? availableLanguages.first ?? "en_US"
         return WritingPartnerDefaults.englishDialect(defaults).resolvedCheckerLanguage(
-            documentLanguage: documentLanguage,
+            documentLanguage: docLang,
             availableLanguages: availableLanguages,
             preferredLanguages: preferredLanguages,
             regionIdentifier: regionIdentifier,
