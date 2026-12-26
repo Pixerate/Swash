@@ -61,6 +61,15 @@ enum EditorClipboard {
         if let rtfData = DocumentExporter.rtfData(from: html) {
             item[UTType.rtf.identifier] = rtfData
         }
+        if range.length == 1, let table = storage.attribute(.attachment, at: range.location, effectiveRange: nil) as? TableTextAttachment {
+            let allCells = MarkdownTableData.rectangularCells(
+                from: InteractiveTableView.CellIndex(row: -1, col: 0),
+                to: InteractiveTableView.CellIndex(row: table.tableData.rows.count - 1, col: max(0, table.tableData.headers.count - 1))
+            )
+            if let tsv = table.tableData.tsvString(for: allCells) {
+                item[UTType.tabSeparatedText.identifier] = tsv
+            }
+        }
         pasteboard.setItems([item])
     }
 }

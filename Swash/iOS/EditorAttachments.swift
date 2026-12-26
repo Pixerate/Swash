@@ -56,6 +56,8 @@ final class TableTextAttachment: NSTextAttachment, RawMarkdownAttachment {
     var host: UIHostingController<InteractiveTableView>?
     /// Height of the hosted table at the last measured width; an estimate until then.
     var measuredHeight: CGFloat?
+    /// Currently selected cells in this table, for hardware-keyboard ⌘C and Escape.
+    var selectedCells: Set<InteractiveTableView.CellIndex> = []
 
     var rawMarkdown: String {
         if let original = originalMarkdown, tableData == originalTableData {
