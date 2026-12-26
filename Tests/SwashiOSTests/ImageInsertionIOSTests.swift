@@ -15,15 +15,8 @@ import PixerateMarkdown
 
 @MainActor
 final class ImageInsertionIOSTests: XCTestCase {
-    private var savedPasteboardItems: [[String: Any]] = []
-
-    override func setUp() {
-        super.setUp()
-        savedPasteboardItems = UIPasteboard.general.items
-    }
-
     override func tearDown() {
-        UIPasteboard.general.items = savedPasteboardItems
+        UIPasteboard.general.items = []
         super.tearDown()
     }
 
@@ -59,6 +52,24 @@ final class ImageInsertionIOSTests: XCTestCase {
             throw NSError(domain: "ImageInsertionIOSTests", code: 3)
         }
         return mutable as Data
+    }
+
+    private func captureWindow(_ window: UIWindow, name: String) {
+        guard let dir = ProcessInfo.processInfo.environment["SWASH_SCREENSHOT_DIR"] else { return }
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        let folder = URL(fileURLWithPath: dir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let windows = (window.windowScene?.windows ?? [window]).filter { !$0.isHidden && $0.alpha > 0 }
+        let bounds = windows.first?.bounds ?? window.bounds
+        let renderer = UIGraphicsImageRenderer(bounds: bounds)
+        let image = renderer.image { _ in
+            for w in windows {
+                w.drawHierarchy(in: w.bounds, afterScreenUpdates: false)
+            }
+        }
+        if let data = image.pngData() {
+            try? data.write(to: folder.appendingPathComponent("\(device)-\(name).png"))
+        }
     }
 
     private func makeTempDocumentURL() throws -> (dir: URL, docURL: URL) {
@@ -188,7 +199,11 @@ final class ImageInsertionIOSTests: XCTestCase {
         UIPasteboard.general.setData(makePNGData(), forPasteboardType: UTType.png.identifier)
 
         harness.textView.paste(nil)
-        harness.pump(0.4)
+        let deadline = Date().addingTimeInterval(3.0)
+        while !harness.text.contains("assets/"), Date() < deadline {
+            harness.pump(0.05)
+        }
+        harness.pump(0.1)
 
         XCTAssertTrue(harness.text.contains("assets/"), "Expected pasted image to be saved to assets/, got: \(harness.text)")
         let assetsDir = dir.appendingPathComponent("assets", isDirectory: true)
@@ -203,6 +218,7 @@ final class ImageInsertionIOSTests: XCTestCase {
         }
         XCTAssertTrue(foundAttachment, "Expected pasted image to render as an ImageTextAttachment")
         XCTAssertTrue(harness.textView.undoManager?.canUndo ?? false)
+        captureWindow(harness.window, name: "pasted")
     }
 
     func testSourceTextViewPasteImageSavesToAssetsAndUndoesCleanly() throws {
@@ -220,7 +236,10 @@ final class ImageInsertionIOSTests: XCTestCase {
 
         XCTAssertTrue(textView.canPerformAction(#selector(UIResponderStandardEditActions.paste(_:)), withSender: nil))
         textView.paste(nil)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        let deadline = Date().addingTimeInterval(3.0)
+        while !box.text.contains("assets/"), Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
 
         XCTAssertTrue(box.text.contains("assets/"), "Expected pasted image to be saved to assets/, got: \(box.text)")
         let assetsDir = dir.appendingPathComponent("assets", isDirectory: true)
@@ -274,10 +293,15 @@ final class ImageInsertionIOSTests: XCTestCase {
         p2.suggestedName = "drop-two"
 
         harness.textView.handleImageDrop(providers: [p1, p2], atRawOffset: rawOffset)
-        harness.pump(0.5)
+        let deadline = Date().addingTimeInterval(3.0)
+        while !harness.text.contains("drop-two"), Date() < deadline {
+            harness.pump(0.05)
+        }
+        harness.pump(0.1)
 
         XCTAssertTrue(harness.text.hasPrefix("![first](first.png)\n![drop-one](assets/drop-one.png)\n![drop-two](assets/drop-two.png)Tail"),
                       "Unexpected text after drop: \(harness.text)")
+        captureWindow(harness.window, name: "dropped")
     }
 
     func testSourceTextViewDropImageSavesToAssetsAndUndoesCleanly() throws {
@@ -293,7 +317,10 @@ final class ImageInsertionIOSTests: XCTestCase {
         let provider = NSItemProvider(item: makePNGData() as NSData, typeIdentifier: UTType.png.identifier)
         provider.suggestedName = "dropped"
         textView.handleImageDrop(providers: [provider], atRawOffset: 5)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        let deadline = Date().addingTimeInterval(3.0)
+        while !box.text.contains("assets/"), Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
 
         XCTAssertEqual(box.text, "Start![dropped](assets/dropped.png)End")
 
@@ -310,7 +337,11 @@ final class ImageInsertionIOSTests: XCTestCase {
         UIPasteboard.general.setData(makePNGData(), forPasteboardType: UTType.png.identifier)
 
         harness.textView.paste(nil)
-        harness.pump(0.3)
+        let deadline = Date().addingTimeInterval(3.0)
+        while !(harness.host.presentedViewController is UIAlertController), Date() < deadline {
+            harness.pump(0.05)
+        }
+        harness.pump(0.2)
 
         XCTAssertEqual(harness.text, "Keep me")
         XCTAssertEqual(harness.textView.selectedRange, NSRange(location: 4, length: 3))
@@ -319,5 +350,6 @@ final class ImageInsertionIOSTests: XCTestCase {
         XCTAssertNotNil(alert, "Expected alert to be presented for untitled document")
         XCTAssertEqual(alert?.title, "The image couldn’t be added.")
         XCTAssertEqual(alert?.message, "Save the document first, so the image can be stored beside it.")
+        captureWindow(harness.window, name: "alert")
     }
 }
