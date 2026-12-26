@@ -120,6 +120,39 @@ enum IOSImageInsertion {
 
     // MARK: Drag-and-Drop & Item Providers
 
+    /// Maps `originalOffset` in `oldText` to the matching insertion offset in `newText` if the
+    /// document was edited while an asynchronous drop was loading, without overwriting new text.
+    nonisolated static func adjustedOffset(_ originalOffset: Int, from oldText: String, to newText: String) -> Int {
+        if oldText == newText { return originalOffset }
+        let oldNS = oldText as NSString
+        let newNS = newText as NSString
+        let minLength = min(oldNS.length, newNS.length)
+        var prefix = 0
+        while prefix < minLength && oldNS.character(at: prefix) == newNS.character(at: prefix) {
+            prefix += 1
+        }
+        if prefix > 0 && CFStringIsSurrogateHighCharacter(oldNS.character(at: prefix - 1)) {
+            prefix -= 1
+        }
+        var suffix = 0
+        while suffix < minLength - prefix &&
+              oldNS.character(at: oldNS.length - 1 - suffix) == newNS.character(at: newNS.length - 1 - suffix) {
+            suffix += 1
+        }
+        if suffix > 0 && CFStringIsSurrogateLowCharacter(oldNS.character(at: oldNS.length - suffix)) {
+            suffix -= 1
+        }
+
+        let clamped = max(0, min(originalOffset, oldNS.length))
+        if clamped <= prefix {
+            return clamped
+        }
+        if clamped >= oldNS.length - suffix {
+            return clamped + (newNS.length - oldNS.length)
+        }
+        return max(prefix, min(clamped, newNS.length - suffix))
+    }
+
     /// True when `session` carries at least one item and every item is an image (not a text drag).
     static func isImageDrop(_ session: UIDropSession) -> Bool {
         guard !session.items.isEmpty else { return false }

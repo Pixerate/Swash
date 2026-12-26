@@ -231,4 +231,93 @@ final class ImageInsertionIOSTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         XCTAssertEqual(box.text, "Hello ")
     }
+
+    // MARK: - Drag-and-Drop
+
+    func testAdjustedOffsetPreservesDropPositionWhenDocumentChanges() {
+        // Typing before the drop shifts the drop offset forward.
+        XCTAssertEqual(
+            IOSImageInsertion.adjustedOffset(6, from: "Hello world", to: "Hi! Hello world"),
+            10
+        )
+        // Typing after the drop leaves the drop offset unchanged.
+        XCTAssertEqual(
+            IOSImageInsertion.adjustedOffset(5, from: "Hello world", to: "Hello world!"),
+            5
+        )
+        // Typing at the drop offset does not overwrite newly typed text.
+        XCTAssertEqual(
+            IOSImageInsertion.adjustedOffset(6, from: "Hello world", to: "Hello typed world"),
+            6
+        )
+    }
+
+    func testStyledTextViewDropImagesMapsRawOffsetAfterAttachment() throws {
+        let (dir, docURL) = try makeTempDocumentURL()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let firstImg = dir.appendingPathComponent("first.png")
+        try makePNGData().write(to: firstImg)
+
+        let initial = "![first](first.png)\nTail"
+        let harness = try EditorHarness(initial, baseURL: docURL)
+        defer { harness.tearDown() }
+
+        // In storage, "![first](first.png)" is collapsed to 1 attachment char, so storage offset 2
+        // ("Tail" starts at storage index 2) maps to raw offset 20 ("![first](first.png)\n").
+        let rawOffset = harness.textView.rawOffset(forStorageOffset: 2)
+        XCTAssertEqual(rawOffset, ("![first](first.png)\n" as NSString).length)
+
+        let p1 = NSItemProvider(item: makePNGData() as NSData, typeIdentifier: UTType.png.identifier)
+        p1.suggestedName = "drop-one"
+        let p2 = NSItemProvider(item: makePNGData() as NSData, typeIdentifier: UTType.png.identifier)
+        p2.suggestedName = "drop-two"
+
+        harness.textView.handleImageDrop(providers: [p1, p2], atRawOffset: rawOffset)
+        harness.pump(0.5)
+
+        XCTAssertTrue(harness.text.hasPrefix("![first](first.png)\n![drop-one](assets/drop-one.png)\n![drop-two](assets/drop-two.png)Tail"),
+                      "Unexpected text after drop: \(harness.text)")
+    }
+
+    func testSourceTextViewDropImageSavesToAssetsAndUndoesCleanly() throws {
+        let (dir, docURL) = try makeTempDocumentURL()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let (window, textView, box) = try makeSourceHarness("StartEnd", baseURL: docURL)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let provider = NSItemProvider(item: makePNGData() as NSData, typeIdentifier: UTType.png.identifier)
+        provider.suggestedName = "dropped"
+        textView.handleImageDrop(providers: [provider], atRawOffset: 5)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+
+        XCTAssertEqual(box.text, "Start![dropped](assets/dropped.png)End")
+
+        textView.undoManager?.undo()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(box.text, "StartEnd")
+    }
+
+    func testUntitledDocumentShowsAlertAndLeavesDocumentUntouched() throws {
+        let harness = try EditorHarness("Keep me", baseURL: nil)
+        defer { harness.tearDown() }
+
+        harness.textView.selectedRange = NSRange(location: 4, length: 3)
+        UIPasteboard.general.setData(makePNGData(), forPasteboardType: UTType.png.identifier)
+
+        harness.textView.paste(nil)
+        harness.pump(0.3)
+
+        XCTAssertEqual(harness.text, "Keep me")
+        XCTAssertEqual(harness.textView.selectedRange, NSRange(location: 4, length: 3))
+
+        let alert = harness.host.presentedViewController as? UIAlertController
+        XCTAssertNotNil(alert, "Expected alert to be presented for untitled document")
+        XCTAssertEqual(alert?.title, "The image couldn’t be added.")
+        XCTAssertEqual(alert?.message, "Save the document first, so the image can be stored beside it.")
+    }
 }

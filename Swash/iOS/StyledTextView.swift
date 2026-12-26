@@ -1636,6 +1636,10 @@ final class StyledUITextView: MarkdownEditingTextView {
         coordinator?.rawRange(forStorage: range, in: self) ?? range
     }
 
+    override func currentRawText() -> String {
+        swashRawMarkdown(from: textStorage)
+    }
+
     override func insertPastedOrDroppedMarkdown(_ markdown: String, atRawRange rawRange: NSRange?, actionName: String) {
         guard let coordinator else { return }
         let target = rawRange ?? coordinator.rawRange(forStorage: selectedRange, in: self)

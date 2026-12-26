@@ -783,6 +783,9 @@ class MarkdownEditingTextView: UITextView {
     /// Maps a text-storage range to a raw-Markdown range (overridden by `StyledUITextView`).
     func rawRange(forStorageRange range: NSRange) -> NSRange { range }
 
+    /// The current raw Markdown text in the editor (overridden by `StyledUITextView`).
+    func currentRawText() -> String { text ?? "" }
+
     var presenterViewController: UIViewController? {
         var responder: UIResponder? = self
         while let next = responder?.next {
@@ -830,6 +833,24 @@ class MarkdownEditingTextView: UITextView {
             }
         }
         return true
+    }
+
+    /// Loads dropped image `NSItemProvider`s off the main thread, saves them beside `baseURL`,
+    /// and inserts their Markdown links at the position matching `rawOffset`.
+    func handleImageDrop(providers: [NSItemProvider], atRawOffset rawOffset: Int) {
+        guard !providers.isEmpty else { return }
+        let documentURL = baseURL
+        let snapshotText = currentRawText()
+        Task { @MainActor [weak self] in
+            let items = await IOSImageInsertion.loadItems(from: providers)
+            guard !items.isEmpty, let self else { return }
+            let actionName = items.count == 1 ? "Add Image" : "Add Images"
+            IOSImageInsertion.storeAndFormat(items, documentURL: documentURL, presenter: self.presenterViewController) { [weak self] markdown in
+                guard let self, let markdown else { return }
+                let adjusted = IOSImageInsertion.adjustedOffset(rawOffset, from: snapshotText, to: self.currentRawText())
+                self.insertPastedOrDroppedMarkdown(markdown, atRawRange: NSRange(location: adjusted, length: 0), actionName: actionName)
+            }
+        }
     }
 
     override func paste(_ sender: Any?) {
@@ -1481,6 +1502,10 @@ class MarkdownEditingTextView: UITextView {
         partnerTap.delegate = partnerTapFilter
         addGestureRecognizer(partnerTap)
         partnerTapRecognizer = partnerTap
+        let pasteConfig = pasteConfiguration ?? UIPasteConfiguration()
+        pasteConfig.addTypeIdentifiers(forAccepting: NSString.self)
+        pasteConfig.addTypeIdentifiers(forAccepting: UIImage.self)
+        pasteConfiguration = pasteConfig
         textDropDelegate = writingTriggerFilter
         // A hardware keyboard connected while reading: take its keys, so typing enters writing
         keyboardObserver = NotificationCenter.default.addObserver(forName: .GCKeyboardDidConnect, object: nil, queue: .main) { [weak self] _ in
@@ -2924,8 +2949,30 @@ private final class ReadingTapFilter: NSObject, UIGestureRecognizerDelegate, UIT
         return textView.controller?.activity?.canWrite == true ? .temporary : .no
     }
 
+    func textDroppableView(_ textDroppableView: UIView & UITextDroppable,
+                           proposalForDrop drop: UITextDropRequest) -> UITextDropProposal {
+        guard IOSImageInsertion.isImageDrop(drop.dropSession) else {
+            let operation: UIDropOperation = drop.isSameView ? .move : .copy
+            let proposal = UITextDropProposal(operation: operation)
+            proposal.dropPerformer = .view
+            return proposal
+        }
+        guard let textView, textView.isEditable || textView.controller?.activity?.canWrite == true else {
+            return UITextDropProposal(operation: .forbidden)
+        }
+        let proposal = UITextDropProposal(operation: .copy)
+        proposal.dropAction = .insert
+        proposal.dropPerformer = .delegate
+        return proposal
+    }
+
     func textDroppableView(_ textDroppableView: UIView & UITextDroppable, willPerformDrop drop: UITextDropRequest) {
         textView?.enterWriting(.drop, focus: false)
+        guard let textView, IOSImageInsertion.isImageDrop(drop.dropSession) else { return }
+        let storageOffset = textView.offset(from: textView.beginningOfDocument, to: drop.dropPosition)
+        let rawOffset = textView.rawOffset(forStorageOffset: storageOffset)
+        let providers = drop.dropSession.items.map(\.itemProvider)
+        textView.handleImageDrop(providers: providers, atRawOffset: rawOffset)
     }
 
     /// `.temporary` puts the view back to read-only after the drop: it's being written now.
