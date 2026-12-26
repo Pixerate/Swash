@@ -75,6 +75,7 @@ final class IOSEditorController {
     /// Called when the partner pauses or resumes itself (the undo reminder's Pause button).
     var onPartnerPauseChange: ((Bool) -> Void)?
     var onRequestProPaywall: (() -> Void)?
+    var onNoHeadingsForTOC: (() -> Void)?
 
     func setPartnerPaused(_ paused: Bool) {
         partnerPaused = paused
@@ -1194,8 +1195,56 @@ class MarkdownEditingTextView: UITextView {
             ])
             actions.insert(langMenu, at: 0)
         }
-        if let menu = formattingMenu(for: range, suggestedActions: actions) { return menu }
+        if let menu = formattingMenu(for: range, suggestedActions: actions) {
+            if let insert = insertMenu() {
+                return UIMenu(children: menu.children + [insert])
+            }
+            return menu
+        }
+        if let insert = insertMenu() {
+            actions.append(insert)
+        }
         return actions.count == suggestedActions.count ? nil : UIMenu(children: actions)
+    }
+
+    /// The edit menu's Insert submenu, matching the Insert panel's blocks plus Footnote and
+    /// Table of Contents, in both Formatted (Edit Text) and Source modes.
+    func insertMenu() -> UIMenu? {
+        guard !isReading, controller?.activity?.canWrite ?? true else { return nil }
+        let blockItems: [UIMenuElement] = BlockInsertKind.allCases.map { kind in
+            switch kind {
+            case .callout:
+                let items = AlertType.allCases.map { alertType in
+                    UIAction(title: alertType.title, image: UIImage(systemName: alertType.symbolName)) { [weak self] _ in
+                        self?.handleInsertCallout(alertType)
+                    }
+                }
+                return UIMenu(title: kind.title, image: UIImage(systemName: kind.symbolName), children: items)
+            case .image:
+                let items = ImageInsertSource.allCases.map { source in
+                    UIAction(title: source.title, image: UIImage(systemName: source.symbolName)) { [weak self] _ in
+                        self?.handleInsertImageSource(source)
+                    }
+                }
+                return UIMenu(title: kind.title, image: UIImage(systemName: kind.symbolName), children: items)
+            default:
+                return UIAction(title: kind.title, image: UIImage(systemName: kind.symbolName)) { [weak self] _ in
+                    self?.handleInsertBlock(kind)
+                }
+            }
+        }
+        let referenceItems: [UIMenuElement] = [
+            UIAction(title: "Footnote", image: UIImage(systemName: "textformat.superscript")) { [weak self] _ in
+                self?.handleInsertFootnote()
+            },
+            UIAction(title: "Table of Contents", image: UIImage(systemName: "list.bullet.indent")) { [weak self] _ in
+                self?.handleInsertTableOfContents()
+            },
+        ]
+        return UIMenu(title: "Insert", image: UIImage(systemName: "plus"), children: [
+            UIMenu(options: .displayInline, children: blockItems),
+            UIMenu(options: .displayInline, children: referenceItems),
+        ])
     }
 
     /// The Markdown note in the document's folder that a relative link or `[[wiki]]` link at
@@ -1775,8 +1824,9 @@ class MarkdownEditingTextView: UITextView {
         }
     }
 
-    /// Handles block insertion selection from the Insert panel.
+    /// Handles block insertion selection from the Insert panel or menu.
     func handleInsertBlock(_ kind: BlockInsertKind) {
+        guard enterWriting(.command, focus: true) else { return }
         let location = targetedInsertLocation ?? markdownSelection.location
         if kind == .image {
             handleInsertImageSource(.photoLibrary, at: location)
@@ -1814,6 +1864,7 @@ class MarkdownEditingTextView: UITextView {
 
     /// Inserts a callout block with an explicit GitHub alert type.
     func handleInsertCallout(_ alertType: AlertType) {
+        guard enterWriting(.command, focus: true) else { return }
         let location = targetedInsertLocation ?? markdownSelection.location
         dismissInsertPanel(restoreFocus: true)
         let edit = MarkdownEditingCommands.insertBlock(.callout, calloutType: alertType, text: markdownText, at: location)
@@ -1821,8 +1872,31 @@ class MarkdownEditingTextView: UITextView {
         applyMarkdownEdit(edit, actionName: actionName)
     }
 
+    /// Inserts a footnote reference at the selection and its definition at the end of the document.
+    func handleInsertFootnote() {
+        guard enterWriting(.command, focus: true) else { return }
+        let selection = markdownSelection
+        let currentFlavor = controller?.flavor ?? flavor
+        let formatting = MarkdownFormatting(text: markdownText, flavor: currentFlavor)
+        guard let edit = formatting.insertFootnote(selection: selection) else { return }
+        applyMarkdownEdit(edit, actionName: "Insert Footnote")
+    }
+
+    /// Inserts a table of contents at the selection, or notifies the host when there are no headings.
+    func handleInsertTableOfContents() {
+        guard enterWriting(.command, focus: true) else { return }
+        let selection = markdownSelection
+        let currentFlavor = controller?.flavor ?? flavor
+        guard let edit = MarkdownEditingCommands.insertTableOfContents(text: markdownText, selection: selection, flavor: currentFlavor) else {
+            controller?.onNoHeadingsForTOC?()
+            return
+        }
+        applyMarkdownEdit(edit, actionName: "Insert Table of Contents")
+    }
+
     /// Handles image insertion from the photo library, file picker, or markdown template fallback.
     func handleInsertImageSource(_ source: ImageInsertSource, at explicitLocation: Int? = nil) {
+        guard enterWriting(.command, focus: true) else { return }
         let location = explicitLocation ?? targetedInsertLocation ?? markdownSelection.location
         dismissInsertPanel(restoreFocus: source == .markdownTemplate)
 
