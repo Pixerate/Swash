@@ -144,6 +144,18 @@ Searches note titles and full-text contents, lets you pick from matching notes, 
 | `convert html to markdown` | direct parameter (`text`, HTML), `from url` (`text`, optional) | `text` | Converts HTML to Markdown (with optional source link). |
 | `count words` | direct parameter (`text`) | `text` | Returns `"<words> words, <chars> characters, <lines> lines"`. |
 | `format markdown` | direct parameter (`text`), `as style` (`"code block"` \| `"quote block"` \| `"header"`, optional) | `text` | Formats plain text as a Markdown code block, quote block, or header. |
+| `select` | `heading` (`text`, optional), `matching` (`text`, optional), `in` (`document` or `window`, optional) | `{location, length}` | Jumps to a heading or selects the first matching text in an open document or folder window. |
+
+### Open Window & Document Selection
+
+Swash includes Cocoa's Standard Suite (`document`, `window`, `open`, `close`, `save`, `count`, `exists`) and extends `document` and `window` (including Folder Windows, which have no `NSDocument`) with:
+
+- **`selection`** (`{location, length}` list of integers, read/write): 0-based UTF-16 character range in the raw Markdown source (matching `NSRange` and Swash's MCP tools). Positive out-of-bounds ranges clamp to the document bounds without splitting emoji/grapheme clusters; negative values or non-2-element lists return an error.
+- **`selected text`** (`text`, read-only): the raw Markdown substring for the current selection.
+
+Setting `selection` or running `select` scrolls the range into view and makes the editor first responder within its window (without activating Swash). It does **not** count as an edit, so a document in reading mode stays in reading mode and is not marked as edited.
+
+> **Note on `AXSelectedTextRange`:** `SwashNSTextView` supports native `NSAccessibility` `AXSelectedTextRange` reads and writes in both reading and writing modes. However, System Events' AppleScript/JXA bridge cannot coerce a list or JS array into `kAXValueCFRangeType`, so `osascript` scripts should use Swash's `selection` property or `select` command instead.
 
 ```applescript
 tell application "Swash"
@@ -154,5 +166,12 @@ tell application "Swash"
     set matchingPaths to find notes "Agenda"
     set stats to count words "Hello Swash world"
     set md to convert html to markdown "<p>Hello <strong>Swash</strong></p>" from url "https://swash.pixerate.com"
+
+    -- Read or move the selection in an open document or folder window
+    set selection of front document to {80, 0}
+    set currentRange to get selection of front document
+    set currentSnippet to get selected text of front document
+    select heading "Agenda" in front document
+    select matching "checklist" in front window
 end tell
 ```

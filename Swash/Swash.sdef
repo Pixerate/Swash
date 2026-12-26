@@ -1,13 +1,47 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
-<dictionary title="Swash Terminology">
+<dictionary title="Swash Terminology" xmlns:xi="http://www.w3.org/2003/XInclude">
+    <xi:include href="file:///System/Library/ScriptingDefinitions/CocoaStandard.sdef" xpointer="xpointer(/dictionary/suite)"/>
     <suite name="Swash Suite" code="Swsh" description="Commands for creating, querying, editing, and converting Markdown notes in Swash.">
+        <class-extension extends="document" description="An open Markdown document in Swash.">
+            <property name="selection" code="SelR" description="The selected character range {location, length} in the raw Markdown source (0-based UTF-16 offsets).">
+                <type type="integer" list="yes"/>
+                <cocoa key="swashSelection"/>
+            </property>
+            <property name="selected text" code="SelT" type="text" access="r" description="The currently selected raw Markdown text.">
+                <cocoa key="swashSelectedText"/>
+            </property>
+        </class-extension>
+        <class-extension extends="window" description="A Swash document or folder window.">
+            <property name="selection" code="SelR" description="The selected character range {location, length} in the raw Markdown source (0-based UTF-16 offsets).">
+                <type type="integer" list="yes"/>
+                <cocoa key="swashSelection"/>
+            </property>
+            <property name="selected text" code="SelT" type="text" access="r" description="The currently selected raw Markdown text.">
+                <cocoa key="swashSelectedText"/>
+            </property>
+        </class-extension>
+        <command name="select" code="SwshSlct" description="Jump to a heading or select matching text in an open Swash document or window.">
+            <cocoa class="SwashSelectCommand"/>
+            <parameter name="heading" code="SHea" type="text" optional="yes" description="Heading title to jump to.">
+                <cocoa key="heading"/>
+            </parameter>
+            <parameter name="matching" code="STxt" type="text" optional="yes" description="Text to search for and select.">
+                <cocoa key="matching"/>
+            </parameter>
+            <parameter name="in" code="SDoc" type="specifier" optional="yes" description="Target document or window (defaults to the front document or window).">
+                <cocoa key="target"/>
+            </parameter>
+            <result description="The resulting {location, length} range in raw Markdown UTF-16 offsets.">
+                <type type="integer" list="yes"/>
+            </result>
+        </command>
         <command name="create note" code="SwshNewN" description="Create and open a new Markdown document in Swash.">
             <cocoa class="SwashCreateNoteCommand"/>
-            <parameter name="titled" code="SwshTitl" type="text" optional="yes" description="Title for the new Markdown document (defaults to 'Untitled Note').">
+            <parameter name="titled" code="Titl" type="text" optional="yes" description="Title for the new Markdown document (defaults to 'Untitled Note').">
                 <cocoa key="title"/>
             </parameter>
-            <parameter name="with content" code="SwshCont" type="text" optional="yes" description="Initial Markdown body content.">
+            <parameter name="with content" code="Cont" type="text" optional="yes" description="Initial Markdown body content.">
                 <cocoa key="content"/>
             </parameter>
             <result type="text" description="File path of the created Markdown document."/>
@@ -23,7 +57,7 @@
         <command name="format markdown" code="SwshFmtM" description="Format plain text as a Markdown code block, quote block, or header.">
             <cocoa class="SwashFormatMarkdownCommand"/>
             <direct-parameter type="text" description="Plain text to format."/>
-            <parameter name="as style" code="SwshStyl" type="text" optional="yes" description="Style: 'code block' (default), 'quote block', or 'header'.">
+            <parameter name="as style" code="Styl" type="text" optional="yes" description="Style: 'code block' (default), 'quote block', or 'header'.">
                 <cocoa key="style"/>
             </parameter>
             <result type="text" description="Formatted Markdown text."/>
@@ -31,13 +65,13 @@
         <command name="append to note" code="SwshApnd" description="Append or insert text into a Markdown note (creating it if needed).">
             <cocoa class="SwashAppendToNoteCommand"/>
             <direct-parameter type="text" description="Text to append."/>
-            <parameter name="at path" code="SwshPath" type="text" description="Path or title of the note.">
+            <parameter name="at path" code="Path" type="text" description="Path or title of the note.">
                 <cocoa key="path"/>
             </parameter>
-            <parameter name="under heading" code="SwshHead" type="text" optional="yes" description="Heading title to insert under.">
+            <parameter name="under heading" code="Head" type="text" optional="yes" description="Heading title to insert under.">
                 <cocoa key="heading"/>
             </parameter>
-            <parameter name="as style" code="SwshASty" type="text" optional="yes" description="Entry style: 'plain', 'bullet', 'todo', 'timestamped bullet', or 'timestamped todo'.">
+            <parameter name="as style" code="ASty" type="text" optional="yes" description="Entry style: 'plain', 'bullet', 'todo', 'timestamped bullet', or 'timestamped todo'.">
                 <cocoa key="style"/>
             </parameter>
             <result type="text" description="File path of the updated Markdown document."/>
@@ -45,7 +79,7 @@
         <command name="get note contents" code="SwshGetC" description="Read a Markdown note's contents as Markdown, plain text, or HTML.">
             <cocoa class="SwashGetNoteContentsCommand"/>
             <direct-parameter type="text" description="Path or title of the Markdown note."/>
-            <parameter name="as format" code="SwshCFmt" type="text" optional="yes" description="Format: 'markdown' (default), 'plain text', 'html', or 'standalone html'.">
+            <parameter name="as format" code="CFmt" type="text" optional="yes" description="Format: 'markdown' (default), 'plain text', 'html', or 'standalone html'.">
                 <cocoa key="format"/>
             </parameter>
             <result type="text" description="Document contents in the requested format."/>
@@ -53,17 +87,17 @@
         <command name="find notes" code="SwshFndN" description="Search Swash Markdown notes by filename and content.">
             <cocoa class="SwashFindNotesCommand"/>
             <direct-parameter type="text" description="Search query."/>
-            <parameter name="in folder" code="SwshFldr" type="text" optional="yes" description="Optional folder path to search within.">
+            <parameter name="in folder" code="Fldr" type="text" optional="yes" description="Optional folder path to search within.">
                 <cocoa key="folder"/>
             </parameter>
             <result type="text" description="Newline-separated file paths of matching notes."/>
         </command>
         <command name="get todos" code="SwshTodo" description="Extract Markdown task items (- [ ] / - [x]) from a note or folder.">
             <cocoa class="SwashGetTodosCommand"/>
-            <parameter name="in path" code="SwshTPth" type="text" optional="yes" description="Optional note or folder path.">
+            <parameter name="in path" code="TPth" type="text" optional="yes" description="Optional note or folder path.">
                 <cocoa key="path"/>
             </parameter>
-            <parameter name="with status" code="SwshTSts" type="text" optional="yes" description="Status filter: 'open' (default), 'completed', or 'all'.">
+            <parameter name="with status" code="TSts" type="text" optional="yes" description="Status filter: 'open' (default), 'completed', or 'all'.">
                 <cocoa key="status"/>
             </parameter>
             <result type="text" description="Newline-separated task descriptions."/>
@@ -71,7 +105,7 @@
         <command name="convert html to markdown" code="SwshHtMd" description="Convert HTML markup to Markdown.">
             <cocoa class="SwashConvertHTMLCommand"/>
             <direct-parameter type="text" description="HTML source to convert."/>
-            <parameter name="from url" code="SwshSUrl" type="text" optional="yes" description="Optional source URL to resolve links and append a source reference.">
+            <parameter name="from url" code="SUrl" type="text" optional="yes" description="Optional source URL to resolve links and append a source reference.">
                 <cocoa key="sourceURL"/>
             </parameter>
             <result type="text" description="Converted Markdown text."/>

@@ -6,6 +6,7 @@
 #if os(macOS)
 import AppKit
 import Foundation
+import PixerateMarkdown
 
 @objc(SwashCreateNoteCommand)
 final class SwashCreateNoteCommand: NSScriptCommand {
@@ -179,6 +180,190 @@ final class SwashConvertHTMLCommand: NSScriptCommand {
         let urlString = evaluatedArguments?["sourceURL"] as? String
         let sourceURL = urlString.flatMap { URL(string: $0) }
         return SwashShortcutsEngine.convertHTMLToMarkdown(html, sourceURL: sourceURL, includeSourceLink: sourceURL != nil)
+    }
+}
+
+@objc(SwashSelectCommand)
+final class SwashSelectCommand: NSScriptCommand {
+    override func performDefaultImplementation() -> Any? {
+        MainActor.assumeIsolated {
+            performOnMain()
+        }
+    }
+
+    @MainActor
+    private func performOnMain() -> Any? {
+        guard let editor = resolveTargetEditor() else {
+            scriptErrorNumber = NSReceiverEvaluationScriptError
+            scriptErrorString = "No open Markdown editor window found."
+            return nil
+        }
+
+        let heading = (evaluatedArguments?["heading"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matching = evaluatedArguments?["matching"] as? String
+        let hasHeading = heading.map { !$0.isEmpty } ?? false
+        let hasMatching = matching.map { !$0.isEmpty } ?? false
+
+        guard hasHeading || hasMatching else {
+            scriptErrorNumber = NSRequiredArgumentsMissingScriptError
+            scriptErrorString = "Provide either 'heading' or 'matching' to select."
+            return nil
+        }
+
+        let rawText = editor.currentRawText ?? ""
+        let targetRange: NSRange
+
+        if let heading, !heading.isEmpty {
+            let headings = editor.outline(for: rawText).headings
+            let match = headings.first {
+                $0.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .localizedCaseInsensitiveCompare(heading) == .orderedSame
+            } ?? headings.first {
+                $0.title.localizedCaseInsensitiveContains(heading)
+            }
+            guard let match else {
+                scriptErrorNumber = NSInternalScriptError
+                scriptErrorString = "Heading \"\(heading)\" was not found."
+                return nil
+            }
+            targetRange = NSRange(location: match.range.location, length: 0)
+        } else if let matching, !matching.isEmpty {
+            let found = (rawText as NSString).range(of: matching)
+            guard found.location != NSNotFound else {
+                scriptErrorNumber = NSInternalScriptError
+                scriptErrorString = "Text \"\(matching)\" was not found."
+                return nil
+            }
+            targetRange = found
+        } else {
+            return nil
+        }
+
+        guard let applied = editor.setScriptingSelection(rawRange: targetRange) else {
+            scriptErrorNumber = NSReceiverEvaluationScriptError
+            scriptErrorString = "This window has no active Markdown editor."
+            return nil
+        }
+        return [NSNumber(value: applied.location), NSNumber(value: applied.length)]
+    }
+
+    @MainActor
+    private func resolveTargetEditor() -> SwashEditorController? {
+        if let rawTarget = evaluatedArguments?["target"] {
+            let resolved: Any? = (rawTarget as? NSScriptObjectSpecifier)?.objectsByEvaluatingSpecifier ?? rawTarget
+            if let doc = resolved as? NSDocument {
+                return SwashEditorWindowRegistry.editor(for: doc)
+            }
+            if let win = resolved as? NSWindow {
+                return SwashEditorWindowRegistry.editor(for: win)
+            }
+        }
+        for doc in NSApp.orderedDocuments {
+            if let editor = SwashEditorWindowRegistry.editor(for: doc) {
+                return editor
+            }
+        }
+        for win in NSApp.orderedWindows {
+            if let editor = SwashEditorWindowRegistry.editor(for: win) {
+                return editor
+            }
+        }
+        return nil
+    }
+}
+
+// MARK: - Window & Document Selection (SWA-180)
+
+@MainActor
+private enum SwashScriptingSelectionBridge {
+    static func selection(for editor: SwashEditorController?) -> [NSNumber] {
+        guard let range = editor?.scriptingSelection else {
+            reportNoEditor()
+            return []
+        }
+        return [NSNumber(value: range.location), NSNumber(value: range.length)]
+    }
+
+    static func setSelection(_ value: [NSNumber], for editor: SwashEditorController?) {
+        guard let editor else {
+            reportNoEditor()
+            return
+        }
+        guard value.count == 2 else {
+            reportInvalidRange()
+            return
+        }
+        let location = value[0].intValue
+        let length = value[1].intValue
+        guard location >= 0, length >= 0 else {
+            reportInvalidRange()
+            return
+        }
+        _ = editor.setScriptingSelection(rawRange: NSRange(location: location, length: length))
+    }
+
+    static func selectedText(for editor: SwashEditorController?) -> String {
+        guard let text = editor?.scriptingSelectedText else {
+            reportNoEditor()
+            return ""
+        }
+        return text
+    }
+
+    private static func reportInvalidRange() {
+        if let command = NSScriptCommand.current() {
+            command.scriptErrorNumber = NSArgumentsWrongScriptError
+            command.scriptErrorString = "selection must be a list of two non-negative integers {location, length}."
+        }
+    }
+
+    private static func reportNoEditor() {
+        if let command = NSScriptCommand.current() {
+            command.scriptErrorNumber = NSReceiverEvaluationScriptError
+            command.scriptErrorString = "This window has no active Markdown editor."
+        }
+    }
+}
+
+extension NSDocument {
+    @objc var swashSelection: [NSNumber] {
+        get {
+            MainActor.assumeIsolated {
+                SwashScriptingSelectionBridge.selection(for: SwashEditorWindowRegistry.editor(for: self))
+            }
+        }
+        set {
+            MainActor.assumeIsolated {
+                SwashScriptingSelectionBridge.setSelection(newValue, for: SwashEditorWindowRegistry.editor(for: self))
+            }
+        }
+    }
+
+    @objc var swashSelectedText: String {
+        MainActor.assumeIsolated {
+            SwashScriptingSelectionBridge.selectedText(for: SwashEditorWindowRegistry.editor(for: self))
+        }
+    }
+}
+
+extension NSWindow {
+    @objc var swashSelection: [NSNumber] {
+        get {
+            MainActor.assumeIsolated {
+                SwashScriptingSelectionBridge.selection(for: SwashEditorWindowRegistry.editor(for: self))
+            }
+        }
+        set {
+            MainActor.assumeIsolated {
+                SwashScriptingSelectionBridge.setSelection(newValue, for: SwashEditorWindowRegistry.editor(for: self))
+            }
+        }
+    }
+
+    @objc var swashSelectedText: String {
+        MainActor.assumeIsolated {
+            SwashScriptingSelectionBridge.selectedText(for: SwashEditorWindowRegistry.editor(for: self))
+        }
     }
 }
 #endif

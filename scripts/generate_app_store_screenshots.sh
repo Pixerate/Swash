@@ -36,14 +36,14 @@ fi
 
 # Sizes the window to 1280×800 points (2560×1600 pixels on a Retina display), scrolls to the top,
 # and optionally shows the outline and turns on Focus Mode with the caret in the first body
-# paragraph. Toggles go through the launched copy's own View menu; keys are sent only while that
-# copy is confirmed frontmost, so they can never land in another app. JavaScript for Automation,
-# because it can reach the text area to give it the keyboard.
+# paragraph via AppleScript's `selection` property. Toggles go through the launched copy's own
+# View menu. JavaScript for Automation, targeting the launched $APP bundle explicitly.
 DRIVE="$(mktemp -t swash-drive).js"
 cat > "$DRIVE" <<'EOF'
-function run([pid, wantOutline, wantFocus]) {
+function run([pid, appPath, wantOutline, wantFocus]) {
   const se = Application('System Events');
   const p = se.processes.whose({ unixId: Number(pid) })[0];
+  const swash = Application(appPath);
   const front = (what) => { if (!p.frontmost()) throw new Error(`Swash isn't in front; not ${what}.`); };
   const viewItem = (name) => p.menuBars[0].menus.byName('View').menuItems.byName(name).click();
   p.frontmost = true;
@@ -54,21 +54,9 @@ function run([pid, wantOutline, wantFocus]) {
   w.size = [1280, 800];
   delay(1);
   if (wantOutline === 'yes') viewItem('Show Outline');
-  // A document opens with the caret at its end and its text view without the keyboard. Give the
-  // text view the keyboard through accessibility (System Events' "click at" presses an element,
-  // it isn't a mouse click, and Swash ignores a selection set through accessibility).
-  const text = w.entireContents().find((e) => { try { return e.role() === 'AXTextArea'; } catch (x) { return false; } });
-  if (!text) throw new Error('No text area in the document window.');
-  text.attributes['AXFocused'].value = true;
-  delay(0.5);
-  front('sending keys');
-  se.keyCode(126, { using: 'command down' }); // to the top
+  swash.documents[0].selection = wantFocus === 'yes' ? [80, 0] : [0, 0];
   delay(0.5);
   if (wantFocus === 'yes') {
-    // Down to the first body paragraph ("Most of the work…" in Field Notes), paced so no move
-    // is dropped; otherwise everything visible is dimmed.
-    for (let i = 0; i < 6; i++) { front('sending keys'); se.keyCode(125); delay(0.2); }
-    delay(0.5);
     viewItem('Focus Mode');
   }
 }
@@ -87,7 +75,7 @@ capture() {
     sleep 7
     local pid id
     pid="$(pgrep -n -f "$APP/Contents/MacOS/Swash")"
-    osascript -l JavaScript "$DRIVE" "$pid" "$outline" "$focus" >/dev/null
+    osascript -l JavaScript "$DRIVE" "$pid" "$APP" "$outline" "$focus" >/dev/null
     sleep 3
     id="$(swift "$ROOT/scripts/get_window_id.swift" "$pid")"
     screencapture -o -l "$id" "$RAW/$name.png"
