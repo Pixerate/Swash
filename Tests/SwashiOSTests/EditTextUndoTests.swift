@@ -234,4 +234,165 @@ final class EditTextUndoTests: XCTestCase {
         harness.pumpUntilStyled()
         XCTAssertEqual(harness.text, "I saw teh", "the next Undo takes back the last keystroke")
     }
+
+    func testUIKitPreservesAttachmentOnPreCollapsedReplaceUndoRedo() throws {
+        let harness = try editor("Intro\n\nOutro", partner: .off)
+        let tv = StyledUITextView()
+        tv.text = "Intro\n\nOutro"
+        harness.textView.window?.addSubview(tv)
+        defer { tv.removeFromSuperview() }
+        _ = tv.becomeFirstResponder()
+
+        let tableMarkdown = "| Column 1 | Column 2 |\n| --- | --- |\n|  |  |"
+        let tableData = MarkdownTableData(headers: ["Column 1", "Column 2"], alignments: [.left, .left], rows: [["", ""]])
+        let attachment = TableTextAttachment(tableData: tableData, flavor: .github, originalMarkdown: tableMarkdown, onUpdate: nil)
+
+        // Insert pre-collapsed U+FFFC through UITextInput, then attach TableTextAttachment via setAttributes
+        tv.replaceUndoably(NSRange(location: 7, length: 0), with: "\u{FFFC}\n\n", actionName: "Insert Table")
+        tv.textStorage.setAttributes([.attachment: attachment], range: NSRange(location: 7, length: 1))
+
+        XCTAssertEqual(swashRawMarkdown(from: tv.textStorage), "Intro\n\n\(tableMarkdown)\n\nOutro")
+        XCTAssertTrue(tv.undoManager?.canUndo ?? false)
+
+        tv.undoManager?.undo()
+        XCTAssertEqual(swashRawMarkdown(from: tv.textStorage), "Intro\n\nOutro")
+        XCTAssertTrue(tv.undoManager?.canRedo ?? false)
+
+        tv.undoManager?.redo()
+        let redoneAttachment = tv.textStorage.attribute(.attachment, at: 7, effectiveRange: nil) as? TableTextAttachment
+        XCTAssertNotNil(redoneAttachment, "UIKit must retain .attachment across undo/redo")
+        XCTAssertEqual(redoneAttachment?.originalMarkdown, tableMarkdown)
+        XCTAssertEqual(swashRawMarkdown(from: tv.textStorage), "Intro\n\n\(tableMarkdown)\n\nOutro")
+    }
+
+    // MARK: Programmatic attachment inserts and replacements (SWA-150)
+
+    func testSlashMenuInsertTableAndImageUndoBackToSlashAndRedo() throws {
+        let tableHarness = try editor("Intro\n\n", partner: .off)
+        tableHarness.caret(after: "\n\n")
+        typeUndoably("/", in: tableHarness)
+        XCTAssertEqual(tableHarness.text, "Intro\n\n/")
+
+        tableHarness.coordinator.insertBlock(.table, slashLocation: 7, in: tableHarness.textView)
+        tableHarness.pumpUntilStyled()
+        let expectedTable = "Intro\n\n| Column 1 | Column 2 |\n| --- | --- |\n|  |  |\n\n"
+        XCTAssertEqual(tableHarness.text, expectedTable)
+        XCTAssertEqual(tableHarness.attachments().compactMap { $0.attachment as? TableTextAttachment }.count, 1)
+
+        // First Undo reverts the table back to the typed "/" as its own step
+        undoManager.undo()
+        tableHarness.pumpUntilStyled()
+        XCTAssertEqual(tableHarness.text, "Intro\n\n/")
+        XCTAssertEqual(tableHarness.attachments().count, 0)
+        XCTAssertTrue(undoManager.canRedo)
+
+        undoManager.redo()
+        tableHarness.pumpUntilStyled()
+        XCTAssertEqual(tableHarness.text, expectedTable)
+        XCTAssertEqual(tableHarness.attachments().compactMap { $0.attachment as? TableTextAttachment }.count, 1)
+
+        // Image via Insert panel / programmatic image insert
+        let imageHarness = try editor("Note\n\n", partner: .off)
+        imageHarness.textView.presentsImagePickerOnInsert = false
+        imageHarness.textView.targetedInsertLocation = 6
+        imageHarness.textView.handleInsertBlock(.image)
+        imageHarness.pumpUntilStyled()
+        XCTAssertEqual(imageHarness.text, "Note\n\n![Image]()")
+        XCTAssertEqual(imageHarness.attachments().compactMap { $0.attachment as? ImageTextAttachment }.count, 1)
+
+        undoManager.undo()
+        imageHarness.pumpUntilStyled()
+        XCTAssertEqual(imageHarness.text, "Note\n\n")
+        XCTAssertEqual(imageHarness.attachments().count, 0)
+
+        undoManager.redo()
+        imageHarness.pumpUntilStyled()
+        XCTAssertEqual(imageHarness.text, "Note\n\n![Image]()")
+        XCTAssertEqual(imageHarness.attachments().compactMap { $0.attachment as? ImageTextAttachment }.count, 1)
+    }
+
+    func testMixedTypingAndTableInsertUndoRedoStack() throws {
+        let harness = try editor("Start", partner: .off)
+        harness.caret(after: "Start")
+        typeUndoably("\n\nOutro", in: harness)
+
+        harness.textView.targetedInsertLocation = 6
+        harness.textView.handleInsertBlock(.table)
+        harness.pumpUntilStyled()
+        let withTable = "Start\n\n| Column 1 | Column 2 |\n| --- | --- |\n|  |  |\n\nOutro"
+        XCTAssertEqual(harness.text, withTable)
+        XCTAssertEqual(harness.attachments().compactMap { $0.attachment as? TableTextAttachment }.count, 1)
+
+        harness.caret(after: "Outro")
+        typeUndoably("!", in: harness)
+        XCTAssertEqual(harness.text, withTable + "!")
+
+        // Step 1 undo: removes "!", keeps table
+        undoManager.undo()
+        harness.pumpUntilStyled()
+        XCTAssertEqual(harness.text, withTable)
+        XCTAssertEqual(harness.attachments().compactMap { $0.attachment as? TableTextAttachment }.count, 1)
+        XCTAssertTrue(undoManager.canUndo)
+        XCTAssertTrue(undoManager.canRedo)
+
+        // Step 2 undo: removes table, keeps "Start\n\nOutro"
+        undoManager.undo()
+        harness.pumpUntilStyled()
+        XCTAssertEqual(harness.text, "Start\n\nOutro")
+        XCTAssertEqual(harness.attachments().count, 0)
+        XCTAssertTrue(undoManager.canUndo)
+        XCTAssertTrue(undoManager.canRedo)
+
+        // Remaining undos: remove "\n\nOutro" back to "Start"
+        while undoManager.canUndo {
+            undoManager.undo()
+            harness.pumpUntilStyled()
+        }
+        XCTAssertEqual(harness.text, "Start")
+        XCTAssertFalse(undoManager.canUndo)
+        XCTAssertTrue(undoManager.canRedo)
+
+        // Redo all steps back to withTable + "!"
+        while harness.text != withTable && undoManager.canRedo {
+            undoManager.redo()
+            harness.pumpUntilStyled()
+        }
+        XCTAssertEqual(harness.text, withTable)
+        XCTAssertEqual(harness.attachments().compactMap { $0.attachment as? TableTextAttachment }.count, 1)
+
+        undoManager.redo()
+        harness.pumpUntilStyled()
+        XCTAssertEqual(harness.text, withTable + "!")
+        XCTAssertEqual(harness.attachments().compactMap { $0.attachment as? TableTextAttachment }.count, 1)
+        XCTAssertFalse(undoManager.canRedo)
+    }
+
+    func testReplacingAttachmentWithAttachmentIsUndoableAndRedoable() throws {
+        let initial = "Before ![old](a.png) after"
+        let replaced = "Before ![new](b.png) after"
+        let harness = try editor(initial, partner: .off)
+        XCTAssertEqual(harness.attachments().count, 1)
+
+        harness.coordinator.applyEdit(
+            in: harness.textView,
+            newRawText: replaced,
+            rawSelection: NSRange(location: (replaced as NSString).length, length: 0),
+            actionName: "Update Image"
+        )
+        harness.pumpUntilStyled()
+        XCTAssertEqual(harness.text, replaced)
+        XCTAssertEqual(harness.attachments().count, 1)
+        XCTAssertTrue(undoManager.canUndo)
+
+        undoManager.undo()
+        harness.pumpUntilStyled()
+        XCTAssertEqual(harness.text, initial)
+        XCTAssertEqual(harness.attachments().count, 1)
+        XCTAssertTrue(undoManager.canRedo)
+
+        undoManager.redo()
+        harness.pumpUntilStyled()
+        XCTAssertEqual(harness.text, replaced)
+        XCTAssertEqual(harness.attachments().count, 1)
+    }
 }
