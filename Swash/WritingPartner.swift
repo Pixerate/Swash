@@ -270,10 +270,131 @@ nonisolated enum WritingPartnerVoice: String, CaseIterable, Identifiable, Sendab
     }
 }
 
+/// Regional English spelling variant (#SWA-182) for local spell checking and on-device
+/// Copyedit. Stored in `UserDefaults` under `WritingPartnerDefaults.englishDialect`.
+nonisolated enum EnglishDialect: String, CaseIterable, Identifiable, Sendable {
+    case automatic = "auto"
+    case british = "en-GB"
+    case american = "en-US"
+    case canadian = "en-CA"
+    case australian = "en-AU"
+
+    var id: String { rawValue }
+
+    /// Short choice label used in the "English Spelling" picker.
+    var title: String {
+        switch self {
+        case .automatic: return "Automatic"
+        case .british: return "British"
+        case .american: return "American"
+        case .canadian: return "Canadian"
+        case .australian: return "Australian"
+        }
+    }
+
+    /// BCP-47 tag for explicit regional dialects (`nil` for `.automatic`).
+    var bcp47Tag: String? {
+        self == .automatic ? nil : rawValue
+    }
+
+    /// `NSSpellChecker` / `UITextChecker` language identifier (`en_GB`, `en_US`, `en_CA`, `en_AU`).
+    var checkerIdentifier: String? {
+        bcp47Tag?.replacingOccurrences(of: "-", with: "_")
+    }
+
+    /// Resolves `.automatic` from `preferredLanguages` and `regionIdentifier` (injectable for
+    /// tests). Returns `nil` when no supported regional English dialect matches.
+    func resolvedDialect(
+        preferredLanguages: [String] = Locale.preferredLanguages,
+        regionIdentifier: String? = Locale.current.region?.identifier
+    ) -> EnglishDialect? {
+        if self != .automatic { return self }
+        for tag in preferredLanguages {
+            if let matched = Self.matchLanguageTag(tag) {
+                return matched
+            }
+        }
+        if let region = regionIdentifier?.uppercased(),
+           let matched = Self.matchRegion(region) {
+            return matched
+        }
+        return nil
+    }
+
+    /// Label for Settings display: `"Automatic (British)"` when resolved, or `"Automatic"`.
+    func pickerTitle(
+        preferredLanguages: [String] = Locale.preferredLanguages,
+        regionIdentifier: String? = Locale.current.region?.identifier
+    ) -> String {
+        guard self == .automatic else { return title }
+        if let resolved = resolvedDialect(preferredLanguages: preferredLanguages, regionIdentifier: regionIdentifier) {
+            return "Automatic (\(resolved.title))"
+        }
+        return "Automatic"
+    }
+
+    /// Resolves the `NSSpellChecker` / `UITextChecker` language string for `documentLanguage`.
+    /// When `documentLanguage == .english`, honours the dialect's `checkerIdentifier` if present in
+    /// `availableLanguages`; otherwise falls back cleanly. Non-English documents ignore the
+    /// English dialect setting.
+    func resolvedCheckerLanguage(
+        documentLanguage: NLLanguage,
+        availableLanguages: [String],
+        preferredLanguages: [String] = Locale.preferredLanguages,
+        regionIdentifier: String? = Locale.current.region?.identifier,
+        fallback: String
+    ) -> String {
+        if documentLanguage == .english {
+            if let target = resolvedDialect(preferredLanguages: preferredLanguages, regionIdentifier: regionIdentifier)?.checkerIdentifier {
+                if availableLanguages.contains(target) {
+                    return target
+                }
+                let prefix = target.prefix(2)
+                if let match = availableLanguages.first(where: { $0.hasPrefix(prefix) }) {
+                    return match
+                }
+            }
+            return fallback
+        }
+        let docCode = documentLanguage.rawValue
+        let normalizedPreferred = preferredLanguages.map { $0.replacingOccurrences(of: "-", with: "_") }
+        for candidate in normalizedPreferred where candidate.hasPrefix(docCode) {
+            if availableLanguages.contains(candidate) { return candidate }
+        }
+        return availableLanguages.first { $0.hasPrefix(docCode) } ?? fallback
+    }
+
+    private static func matchLanguageTag(_ tag: String) -> EnglishDialect? {
+        let parts = tag
+            .replacingOccurrences(of: "_", with: "-")
+            .split(separator: "-")
+            .map { $0.lowercased() }
+        guard parts.first == "en" else { return nil }
+        for part in parts.dropFirst() {
+            if let matched = matchRegion(part.uppercased()) {
+                return matched
+            }
+        }
+        return nil
+    }
+
+    private static func matchRegion(_ region: String) -> EnglishDialect? {
+        switch region {
+        case "GB", "UK": return .british
+        case "US": return .american
+        case "CA": return .canadian
+        case "AU": return .australian
+        default: return nil
+        }
+    }
+}
+
 nonisolated enum WritingPartnerDefaults {
     static let mode = "writingPartnerMode"
     /// Optional writing-craft style brief sent to Pixerate during Ghostwrite (#511).
     static let ghostwriteStyle = "writingPartnerGhostwriteStyle"
+    /// Regional English spelling variant (local spell checker + on-device Copyedit).
+    static let englishDialect = "writingPartnerEnglishDialect"
     static let stats = "writingPartnerStats"
     static let chatStats = "writingPartnerChatStats"
     /// The switch Spelling had before #229. Spelling is now always on while the partner is, and
@@ -323,6 +444,14 @@ nonisolated enum WritingPartnerDefaults {
         guard let raw = defaults.string(forKey: ghostwriteStyle),
               let parsed = JazzGhostwriteStyle(rawValue: raw) else {
             return .general
+        }
+        return parsed
+    }
+
+    static func englishDialect(_ defaults: UserDefaults = .standard) -> EnglishDialect {
+        guard let raw = defaults.string(forKey: englishDialect),
+              let parsed = EnglishDialect(rawValue: raw) else {
+            return .automatic
         }
         return parsed
     }

@@ -2954,10 +2954,19 @@ struct SwashTextView: NSViewRepresentable {
             return MarkdownMath.completions(for: (storage.string as NSString).substring(with: charRange))
         }
         
-        // Disable spellcheck inside code blocks
+        // Disable spellcheck inside code blocks, and apply the configured English spelling dialect
+        // for native continuous spell checking when the document language is English.
         func textView(_ textView: NSTextView, willCheckTextIn range: NSRange, options: [NSSpellChecker.OptionKey : Any], types: UnsafeMutablePointer<NSTextCheckingTypes>) -> [NSSpellChecker.OptionKey : Any] {
             if MarkdownParser.CodeRanges.anyIntersects(cachedStorageCodeBlocks, range) {
                 types.pointee = 0
+                return options
+            }
+            if types.pointee != 0,
+               WritingPartnerActiveVoice.shared.documentLanguage == .english,
+               let language = WritingPartnerMacHost.resolvedEnglishCheckerLanguage() {
+                var updated = options
+                updated[.orthography] = NSOrthography.defaultOrthography(forLanguage: language)
+                return updated
             }
             return options
         }

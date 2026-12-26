@@ -130,10 +130,29 @@ final class MacWritingPartnerHost: WritingPartnerHost {
         }
     }
 
+    static func resolvedEnglishCheckerLanguage(
+        for checker: NSSpellChecker = .shared,
+        defaults: UserDefaults = .standard
+    ) -> String? {
+        let dialect = WritingPartnerDefaults.englishDialect(defaults)
+        guard let target = dialect.resolvedDialect()?.checkerIdentifier else { return nil }
+        let available = checker.availableLanguages
+        if available.contains(target) { return target }
+        return available.first { $0.hasPrefix("en") }
+    }
+
+    private func checkerLanguage(for checker: NSSpellChecker) -> String {
+        WritingPartnerDefaults.englishDialect().resolvedCheckerLanguage(
+            documentLanguage: WritingPartnerActiveVoice.shared.documentLanguage,
+            availableLanguages: checker.availableLanguages,
+            fallback: checker.language()
+        )
+    }
+
     func partnerSpellingCorrection(forWordRange range: NSRange, in text: String) -> String? {
         guard let textView else { return nil }
         let checker = NSSpellChecker.shared
-        return checker.correction(forWordRange: range, in: text, language: checker.language(),
+        return checker.correction(forWordRange: range, in: text, language: checkerLanguage(for: checker),
                                   inSpellDocumentWithTag: textView.spellCheckerDocumentTag)
     }
 
@@ -141,7 +160,7 @@ final class MacWritingPartnerHost: WritingPartnerHost {
         guard let textView else { return [] }
         let checker = NSSpellChecker.shared
         let tag = textView.spellCheckerDocumentTag
-        let language = checker.language()
+        let language = checkerLanguage(for: checker)
         let ns = text as NSString
         let end = min(NSMaxRange(range), ns.length)
         var found: [(range: NSRange, guesses: [String])] = []

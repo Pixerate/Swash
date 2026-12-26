@@ -310,6 +310,7 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
     private let timeoutNanoseconds: UInt64
     private let sessionLock = NSLock()
     private var sessionBox: Any? = nil
+    private var sessionDialect: String? = nil
     private var lastPrewarmDate: Date? = nil
     private var _prewarmCount = 0
 
@@ -368,6 +369,7 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
         sessionLock.lock()
         defer { sessionLock.unlock() }
         sessionBox = nil
+        sessionDialect = nil
         sessionTurns = 0
         lastPrewarmDate = nil
     }
@@ -437,10 +439,10 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
     /// cancelled request that hasn't unwound yet): `LanguageModelSession` refuses overlapping
     /// requests, so the new pause must not wait on, or collide with, the old one.
     @available(macOS 26.0, iOS 26.0, *)
-    private func currentOrNewSession() -> (session: LanguageModelSession, isShared: Bool) {
+    private func currentOrNewSession(for dialect: String?) -> (session: LanguageModelSession, isShared: Bool) {
         sessionLock.lock()
         defer { sessionLock.unlock() }
-        if let existing = sessionBox as? LanguageModelSession {
+        if sessionDialect == dialect, let existing = sessionBox as? LanguageModelSession {
             if existing.isResponding {
                 return (Self.makeSession(), false)
             }
@@ -451,6 +453,7 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
         }
         let newSession = Self.makeSession()
         sessionBox = newSession
+        sessionDialect = dialect
         sessionTurns = 1
         return (newSession, true)
     }
@@ -467,6 +470,7 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
         defer { sessionLock.unlock() }
         if let existing = sessionBox as? LanguageModelSession, existing === session {
             sessionBox = nil
+            sessionDialect = nil
             sessionTurns = 0
             lastPrewarmDate = nil
         }
@@ -512,9 +516,10 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
 
     @available(macOS 26.0, iOS 26.0, *)
     private func performGeneration(request: JazzTextLeadRequest, isRetry: Bool = false) async throws -> JazzTextLeadResponse? {
-        let (session, isShared) = currentOrNewSession()
+        let dialect = request.language.flatMap { EnglishDialect(rawValue: $0)?.bcp47Tag }
+        let (session, isShared) = currentOrNewSession(for: dialect)
         do {
-            let prompt = buildPrompt(for: request)
+            let prompt = Self.buildPrompt(for: request)
             let response = try await session.respond(
                 to: prompt,
                 generating: OnDeviceLeadResponse.self
@@ -539,7 +544,7 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
         }
     }
 
-    private func buildPrompt(for request: JazzTextLeadRequest) -> String {
+    static func buildPrompt(for request: JazzTextLeadRequest) -> String {
         var parts: [String] = []
 
         if let before = request.before, !before.isEmpty {
@@ -559,6 +564,10 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
         }
 
         parts.append("Markdown flavor: \(request.flavor.rawValue)")
+
+        if let lang = request.language, let dialect = EnglishDialect(rawValue: lang), dialect != .automatic {
+            parts.append("English spelling: \(dialect.title) (\(dialect.rawValue)). Keep valid spellings for this English variant and do not convert them to another variant.")
+        }
 
         return parts.joined(separator: "\n\n")
     }
