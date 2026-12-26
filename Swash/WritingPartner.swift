@@ -2007,6 +2007,52 @@ nonisolated extension PunctuateVoice {
         ) {
             out.append(edit)
         }
+        if let edit = wellContraction(
+            ns: ns,
+            boundary: boundary,
+            document: document,
+            priorEdits: priorEdits + out,
+            tagger: tagger
+        ) {
+            out.append(edit)
+        }
+        if let edit = wereContraction(
+            ns: ns,
+            boundary: boundary,
+            document: document,
+            enterEndedLine: enterEndedLine,
+            priorEdits: priorEdits + out,
+            tagger: tagger
+        ) {
+            out.append(edit)
+        }
+        if let edit = shellContraction(
+            ns: ns,
+            boundary: boundary,
+            document: document,
+            priorEdits: priorEdits + out,
+            tagger: tagger
+        ) {
+            out.append(edit)
+        }
+        if let edit = hellContraction(
+            ns: ns,
+            boundary: boundary,
+            document: document,
+            priorEdits: priorEdits + out,
+            tagger: tagger
+        ) {
+            out.append(edit)
+        }
+        if let edit = wedContraction(
+            ns: ns,
+            boundary: boundary,
+            document: document,
+            priorEdits: priorEdits + out,
+            tagger: tagger
+        ) {
+            out.append(edit)
+        }
         return out
     }
 
@@ -2234,6 +2280,476 @@ nonisolated extension PunctuateVoice {
         return nil
     }
 
+    private static let wellOpeningFollowers: Set<String> = [
+        "i", "i'm", "i've", "i'll", "i'd", "im", "we", "we're", "we'll", "we'd", "we've",
+        "you", "you're", "you'll", "you'd", "you've", "he", "he's", "he'll", "he'd",
+        "she", "she's", "she'll", "she'd", "it", "it's", "it'll", "it'd", "its",
+        "they", "they're", "they'll", "they'd", "they've", "that", "that's", "thats",
+        "this", "there", "there's", "theres",
+        "actually", "yes", "no", "maybe", "perhaps", "probably", "obviously", "clearly",
+        "frankly", "honestly", "let's", "lets", "what", "how", "why", "when", "where",
+        "who", "if", "then", "so", "thanks", "thank",
+    ]
+
+    private static let wellBlockedFollowers: Set<String> = purePrepositionsForIts.union([
+        "up", "enough", "worth", "aware", "that", "as", "like", "before", "after", "since",
+        "until", "till", "while", "when", "where", "than", "off", "out", "down", "back",
+        "away", "along", "together", "apart", "soon", "then", "now",
+    ])
+
+    private static let wellInvariantVerbs: Set<String> = [
+        "put", "read", "run", "set", "cut", "hit", "hurt", "shut", "cast", "spread", "beat",
+        "come", "become",
+    ]
+
+    private static let wellInvariantObjectFollowers: Set<String> = [
+        "it", "them", "him", "her", "us", "me", "you", "this", "that", "these", "those",
+        "the", "a", "an", "my", "your", "his", "its", "our", "their", "some", "any", "all",
+        "more", "most", "up", "down", "out", "in", "on", "back", "off", "over", "through",
+        "away", "together",
+    ]
+
+    private static let modalInterveningAdverbs: Set<String> = [
+        "just", "never", "not", "also", "always", "still", "soon", "definitely", "certainly",
+        "likely", "quickly", "gladly", "happily", "barely", "nearly", "almost", "already",
+        "probably", "easily",
+    ]
+
+    private static let werePostCopulaAdverbs: Set<String> = [
+        "not", "never", "still", "just", "already", "almost", "currently", "always", "really",
+        "very", "quite", "pretty", "definitely", "probably", "mostly", "basically", "actually",
+        "finally", "nearly", "barely", "simply", "actively",
+    ]
+
+    private static let werePredicateWords: Set<String> = [
+        "ok", "okay", "here", "back", "home", "done", "ready", "stuck",
+    ]
+
+    private static let wereInterveningAdverbs: Set<String> = [
+        "all", "also", "only", "even", "both", "now", "here", "back", "out", "off",
+    ]
+
+    private static let shellNounCollocations: Set<String> = [
+        "script", "scripts", "command", "commands", "prompt", "prompts", "access",
+        "escape", "escapes", "check", "checks", "shock", "game", "games",
+        "company", "companies", "code", "snippet", "snippets", "session", "sessions",
+        "history", "output", "input", "pipe", "pipes", "alias", "aliases",
+        "profile", "config", "syntax", "wrapper", "tool", "tools", "mode",
+        "process", "path", "hook", "hooks", "init", "env", "environment",
+        "variable", "variables", "builtin", "extension", "integration", "completion",
+        "fish", "out", "peas", "nuts", "eggs", "beans",
+    ]
+
+    private static let hellCollocations: Set<String> = [
+        "yeah", "yes", "no", "naw", "of", "on", "for", "or", "bent", "hath",
+        "hole", "hound", "raiser", "freezes", "broke",
+    ]
+
+    private static let wedCalendarCollocations: Set<String> = [
+        "morning", "afternoon", "evening", "night", "noon", "midnight",
+        "meeting", "standup", "sync", "call", "release", "deploy", "launch",
+        "review", "demo", "retro",
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+        "mon", "tue", "tues", "thu", "thur", "thurs", "fri", "sat", "sun",
+    ]
+
+    private static let wedPastParticiples: Set<String> = [
+        "been", "had", "done", "seen", "gone", "made", "taken", "given", "known", "gotten",
+        "written", "spoken", "broken", "chosen", "driven", "eaten", "fallen", "forgotten",
+        "frozen", "hidden", "shown", "stolen", "thrown", "worn", "begun", "drunk", "sung",
+        "built", "sent", "spent", "kept", "left", "found", "met", "felt", "meant", "paid",
+        "laid", "fed", "led", "lit", "lost", "won", "heard", "held", "told", "sold", "stood",
+        "thought", "brought", "bought", "caught", "taught", "said", "read", "put", "run",
+        "set", "cut", "hit", "hurt", "shut", "cast", "spread", "beat", "come", "become",
+    ]
+
+    private static let irregularPastAndParticipleForms: Set<String> = [
+        "done", "said", "made", "known", "built", "written", "gone", "been", "went", "saw",
+        "came", "took", "gave", "got", "left", "found", "kept", "sent", "spent", "met",
+        "felt", "meant", "paid", "laid", "fed", "led", "lit", "lost", "won", "heard",
+        "held", "told", "sold", "stood", "thought", "brought", "bought", "caught", "taught",
+        "taken", "given", "seen", "chosen", "broken", "broke", "spoken", "spoke", "driven",
+        "drove", "eaten", "ate", "fallen", "fell", "forgotten", "forgot", "frozen", "froze",
+        "gotten", "hidden", "hid", "shown", "stolen", "stole", "thrown", "threw", "worn",
+        "wore", "begun", "began", "drunk", "drank", "sung", "sang", "bent", "dug", "stuck",
+        "struck", "swung", "hung", "sat", "shot", "ran", "blew", "blown", "drew", "drawn",
+        "flew", "flown", "grew", "grown", "knew", "rode", "ridden", "rang", "rung", "rose",
+        "risen", "shook", "shaken", "sank", "sunk", "slept", "slid", "swam", "swum", "tore",
+        "torn", "woke", "woken", "wrote", "bled", "bred", "fled", "sped", "wept", "swept",
+        "crept", "knelt", "leapt", "burnt", "dealt", "dreamt", "lent", "fought", "sought",
+        "understood",
+    ]
+
+    /// Restores `well` → `we'll` at a subject-clause start before a bare infinitive (1-word
+    /// lookback), an intervening adverb + bare infinitive, or an invariant verb + object/particle.
+    private static func wellContraction(
+        ns: NSString,
+        boundary: Int,
+        document: MarkdownDocument,
+        priorEdits: [PunctuationEdit],
+        tagger: TextMechanicsTagger
+    ) -> PunctuationEdit? {
+        guard let wordB = wordEnding(at: boundary, in: ns) else { return nil }
+
+        // 1. One-word lookback: `well <verb>`
+        if let wordA = previousWordBefore(wordB.range.location, in: ns),
+           let fixed = wellReplacement(for: wordA.text),
+           isValidContractionPair(wordA.range, wordB.range, in: ns, document: document, priorEdits: priorEdits),
+           isSubjectClauseStart(before: wordA.range.location, ns: ns, excludingPreceders: ["as", "how", "well"]),
+           !wellOpeningFollowers.contains(wordB.lower),
+           !wellBlockedFollowers.contains(wordB.lower),
+           !wellInvariantVerbs.contains(wordB.lower),
+           isBareInfinitiveCandidate(wordB.text, allowAllCaps: wordA.text == "WELL") {
+            let lineStart = lineStartLocation(before: wordA.range.location, in: ns)
+            let candidate = candidateLine(
+                ns: ns,
+                lineStart: lineStart,
+                lineEnd: NSMaxRange(wordB.range),
+                replacing: wordA.range,
+                with: fixed
+            )
+            let tags = tagger(candidate.line)
+            guard !tags.isEmpty else { return nil }
+            if tagAtOffset(wordB.range.location - lineStart + candidate.delta, in: tags) == .verb {
+                return PunctuationEdit(range: wordA.range, replacement: fixed, rules: [.contraction])
+            }
+            return nil
+        }
+
+        // 2. Two-word lookback: `well <adv> <verb>` or `well <invariant-verb> <object/particle>`
+        guard let word1 = previousWordBefore(wordB.range.location, in: ns),
+              let word0 = previousWordBefore(word1.range.location, in: ns),
+              let fixed = wellReplacement(for: word0.text),
+              isValidContractionPair(word0.range, wordB.range, in: ns, document: document, priorEdits: priorEdits),
+              isProseWord(word1.range, in: ns, document: document),
+              isSubjectClauseStart(before: word0.range.location, ns: ns, excludingPreceders: ["as", "how", "well"]) else {
+            return nil
+        }
+
+        let allowAllCaps = word0.text == "WELL"
+        let isAdverbVerb = modalInterveningAdverbs.contains(word1.lower) &&
+            !wellOpeningFollowers.contains(word1.lower) &&
+            isBareInfinitiveCandidate(wordB.text, allowAllCaps: allowAllCaps)
+        let isInvariantWithFollower = wellInvariantVerbs.contains(word1.lower) &&
+            (word1.text == word1.lower || (allowAllCaps && word1.text == word1.text.uppercased())) &&
+            wellInvariantObjectFollowers.contains(wordB.lower)
+
+        guard isAdverbVerb || isInvariantWithFollower else { return nil }
+
+        let lineStart = lineStartLocation(before: word0.range.location, in: ns)
+        let candidate = candidateLine(
+            ns: ns,
+            lineStart: lineStart,
+            lineEnd: NSMaxRange(wordB.range),
+            replacing: word0.range,
+            with: fixed
+        )
+        let tags = tagger(candidate.line)
+        guard !tags.isEmpty else { return nil }
+
+        if isAdverbVerb, tagAtOffset(wordB.range.location - lineStart + candidate.delta, in: tags) == .verb {
+            return PunctuationEdit(range: word0.range, replacement: fixed, rules: [.contraction])
+        }
+        if isInvariantWithFollower, tagAtOffset(word1.range.location - lineStart + candidate.delta, in: tags) == .verb {
+            return PunctuationEdit(range: word0.range, replacement: fixed, rules: [.contraction])
+        }
+        return nil
+    }
+
+    /// Restores `were` → `we're` at a subject-clause start before `-ing` participles, unambiguous
+    /// post-copula adverbs, or predicate adjectives/locatives, while blocking coordinated VPs and
+    /// inverted questions.
+    private static func wereContraction(
+        ns: NSString,
+        boundary: Int,
+        document: MarkdownDocument,
+        enterEndedLine: Bool?,
+        priorEdits: [PunctuationEdit],
+        tagger: TextMechanicsTagger
+    ) -> PunctuationEdit? {
+        guard let wordB = wordEnding(at: boundary, in: ns) else { return nil }
+        let typed = ns.character(at: boundary)
+        let atClauseStop = isClauseStop(typed, boundary: boundary, ns: ns, enterEndedLine: enterEndedLine)
+        let excludedLeft: Set<String> = ["and", "but", "or", "yet", "that", "as", "than", "who", "which"]
+
+        // 1. One-word lookback: `were <V-ing>`, `were <post-copula-adv>`, or `were <adj/loc><stop>`
+        if let wordA = previousWordBefore(wordB.range.location, in: ns),
+           let fixed = wereReplacement(for: wordA.text),
+           isValidContractionPair(wordA.range, wordB.range, in: ns, document: document, priorEdits: priorEdits),
+           isSubjectClauseStart(before: wordA.range.location, ns: ns, excludingPreceders: excludedLeft) {
+            let lineStart = lineStartLocation(before: wordA.range.location, in: ns)
+            let candidate = candidateLine(
+                ns: ns,
+                lineStart: lineStart,
+                lineEnd: NSMaxRange(wordB.range),
+                replacing: wordA.range,
+                with: fixed
+            )
+            let tags = tagger(candidate.line)
+            guard !tags.isEmpty else { return nil }
+            let tagB = tagAtOffset(wordB.range.location - lineStart + candidate.delta, in: tags)
+
+            if wordB.lower.hasSuffix("ing") && wordB.lower.count > 4 && tagB == .verb {
+                return PunctuationEdit(range: wordA.range, replacement: fixed, rules: [.contraction])
+            }
+            if werePostCopulaAdverbs.contains(wordB.lower) && (tagB == .adverb || wordB.lower == "not") {
+                return PunctuationEdit(range: wordA.range, replacement: fixed, rules: [.contraction])
+            }
+            if atClauseStop && (tagB == .adjective || werePredicateWords.contains(wordB.lower)) {
+                return PunctuationEdit(range: wordA.range, replacement: fixed, rules: [.contraction])
+            }
+            return nil
+        }
+
+        // 2. Two-word lookback: `were <adj/loc> <non-noun>` or `were <intervening-adv> <V-ing>`
+        guard let word1 = previousWordBefore(wordB.range.location, in: ns),
+              let word0 = previousWordBefore(word1.range.location, in: ns),
+              let fixed = wereReplacement(for: word0.text),
+              isValidContractionPair(word0.range, wordB.range, in: ns, document: document, priorEdits: priorEdits),
+              isProseWord(word1.range, in: ns, document: document),
+              isSubjectClauseStart(before: word0.range.location, ns: ns, excludingPreceders: excludedLeft) else {
+            return nil
+        }
+
+        let lineStart = lineStartLocation(before: word0.range.location, in: ns)
+        let candidate = candidateLine(
+            ns: ns,
+            lineStart: lineStart,
+            lineEnd: NSMaxRange(wordB.range),
+            replacing: word0.range,
+            with: fixed
+        )
+        let tags = tagger(candidate.line)
+        guard !tags.isEmpty else { return nil }
+
+        let tag1 = tagAtOffset(word1.range.location - lineStart + candidate.delta, in: tags)
+        let tag2 = tagAtOffset(wordB.range.location - lineStart + candidate.delta, in: tags)
+        let word2Lower = wordB.lower
+
+        if wereInterveningAdverbs.contains(word1.lower) &&
+            word2Lower.hasSuffix("ing") && word2Lower.count > 4 && tag2 == .verb {
+            return PunctuationEdit(range: word0.range, replacement: fixed, rules: [.contraction])
+        }
+
+        if word1.lower == "about" && word2Lower == "to" {
+            return PunctuationEdit(range: word0.range, replacement: fixed, rules: [.contraction])
+        }
+
+        guard tag1 == .adjective || werePredicateWords.contains(word1.lower) else { return nil }
+
+        if word2Lower == "to" ||
+            subordinatingConjunctionsForIts.contains(word2Lower) ||
+            nominativeSubjectPronouns.contains(word2Lower) ||
+            postPredicateAdverbs.contains(word2Lower) {
+            return PunctuationEdit(range: word0.range, replacement: fixed, rules: [.contraction])
+        }
+
+        if ["and", "or", "but"].contains(word2Lower) { return nil }
+        if tag2 == .noun || tag2 == .verb || tag2 == .adjective { return nil }
+        guard tag2 == .preposition else { return nil }
+        return PunctuationEdit(range: word0.range, replacement: fixed, rules: [.contraction])
+    }
+
+    /// Restores `shell` → `she'll` at a subject-clause start before a bare infinitive (or
+    /// intervening adverb + bare infinitive), excluding computing and common-noun compounds.
+    private static func shellContraction(
+        ns: NSString,
+        boundary: Int,
+        document: MarkdownDocument,
+        priorEdits: [PunctuationEdit],
+        tagger: TextMechanicsTagger
+    ) -> PunctuationEdit? {
+        guard let wordB = wordEnding(at: boundary, in: ns) else { return nil }
+
+        // 1. One-word lookback: `shell <verb>`
+        if let wordA = previousWordBefore(wordB.range.location, in: ns),
+           let fixed = shellReplacement(for: wordA.text),
+           isValidContractionPair(wordA.range, wordB.range, in: ns, document: document, priorEdits: priorEdits),
+           isSubjectClauseStart(before: wordA.range.location, ns: ns, excludingPreceders: []),
+           !shellNounCollocations.contains(wordB.lower),
+           isBareInfinitiveCandidate(wordB.text, allowAllCaps: wordA.text == "SHELL") {
+            let lineStart = lineStartLocation(before: wordA.range.location, in: ns)
+            let candidate = candidateLine(
+                ns: ns,
+                lineStart: lineStart,
+                lineEnd: NSMaxRange(wordB.range),
+                replacing: wordA.range,
+                with: fixed
+            )
+            let tags = tagger(candidate.line)
+            guard !tags.isEmpty else { return nil }
+            if tagAtOffset(wordB.range.location - lineStart + candidate.delta, in: tags) == .verb {
+                return PunctuationEdit(range: wordA.range, replacement: fixed, rules: [.contraction])
+            }
+            return nil
+        }
+
+        // 2. Two-word lookback: `shell <adv> <verb>`
+        guard let word1 = previousWordBefore(wordB.range.location, in: ns),
+              modalInterveningAdverbs.contains(word1.lower),
+              let word0 = previousWordBefore(word1.range.location, in: ns),
+              let fixed = shellReplacement(for: word0.text),
+              isValidContractionPair(word0.range, wordB.range, in: ns, document: document, priorEdits: priorEdits),
+              isProseWord(word1.range, in: ns, document: document),
+              isSubjectClauseStart(before: word0.range.location, ns: ns, excludingPreceders: []),
+              !shellNounCollocations.contains(wordB.lower),
+              isBareInfinitiveCandidate(wordB.text, allowAllCaps: word0.text == "SHELL") else {
+            return nil
+        }
+
+        let lineStart = lineStartLocation(before: word0.range.location, in: ns)
+        let candidate = candidateLine(
+            ns: ns,
+            lineStart: lineStart,
+            lineEnd: NSMaxRange(wordB.range),
+            replacing: word0.range,
+            with: fixed
+        )
+        let tags = tagger(candidate.line)
+        guard !tags.isEmpty else { return nil }
+        if tagAtOffset(wordB.range.location - lineStart + candidate.delta, in: tags) == .verb {
+            return PunctuationEdit(range: word0.range, replacement: fixed, rules: [.contraction])
+        }
+        return nil
+    }
+
+    /// Restores `hell` → `he'll` at a subject-clause start before a bare infinitive (or
+    /// intervening adverb + bare infinitive), excluding idioms and exclamations.
+    private static func hellContraction(
+        ns: NSString,
+        boundary: Int,
+        document: MarkdownDocument,
+        priorEdits: [PunctuationEdit],
+        tagger: TextMechanicsTagger
+    ) -> PunctuationEdit? {
+        guard let wordB = wordEnding(at: boundary, in: ns) else { return nil }
+
+        // 1. One-word lookback: `hell <verb>`
+        if let wordA = previousWordBefore(wordB.range.location, in: ns),
+           let fixed = hellReplacement(for: wordA.text),
+           isValidContractionPair(wordA.range, wordB.range, in: ns, document: document, priorEdits: priorEdits),
+           isSubjectClauseStart(before: wordA.range.location, ns: ns, excludingPreceders: ["oh"]),
+           !hellCollocations.contains(wordB.lower),
+           isBareInfinitiveCandidate(wordB.text, allowAllCaps: wordA.text == "HELL") {
+            let lineStart = lineStartLocation(before: wordA.range.location, in: ns)
+            let candidate = candidateLine(
+                ns: ns,
+                lineStart: lineStart,
+                lineEnd: NSMaxRange(wordB.range),
+                replacing: wordA.range,
+                with: fixed
+            )
+            let tags = tagger(candidate.line)
+            guard !tags.isEmpty else { return nil }
+            if tagAtOffset(wordB.range.location - lineStart + candidate.delta, in: tags) == .verb {
+                return PunctuationEdit(range: wordA.range, replacement: fixed, rules: [.contraction])
+            }
+            return nil
+        }
+
+        // 2. Two-word lookback: `hell <adv> <verb>`
+        guard let word1 = previousWordBefore(wordB.range.location, in: ns),
+              modalInterveningAdverbs.contains(word1.lower),
+              let word0 = previousWordBefore(word1.range.location, in: ns),
+              let fixed = hellReplacement(for: word0.text),
+              isValidContractionPair(word0.range, wordB.range, in: ns, document: document, priorEdits: priorEdits),
+              isProseWord(word1.range, in: ns, document: document),
+              isSubjectClauseStart(before: word0.range.location, ns: ns, excludingPreceders: ["oh"]),
+              !hellCollocations.contains(wordB.lower),
+              isBareInfinitiveCandidate(wordB.text, allowAllCaps: word0.text == "HELL") else {
+            return nil
+        }
+
+        let lineStart = lineStartLocation(before: word0.range.location, in: ns)
+        let candidate = candidateLine(
+            ns: ns,
+            lineStart: lineStart,
+            lineEnd: NSMaxRange(wordB.range),
+            replacing: word0.range,
+            with: fixed
+        )
+        let tags = tagger(candidate.line)
+        guard !tags.isEmpty else { return nil }
+        if tagAtOffset(wordB.range.location - lineStart + candidate.delta, in: tags) == .verb {
+            return PunctuationEdit(range: word0.range, replacement: fixed, rules: [.contraction])
+        }
+        return nil
+    }
+
+    /// Restores `wed` → `we'd` at a subject-clause start before `better`/`rather`, a bare
+    /// infinitive (`we would <V>`), or a past participle (`we had <V-en/-ed>`), while guarding
+    /// `Wed` calendar/weekday uses and the verb `to wed`.
+    private static func wedContraction(
+        ns: NSString,
+        boundary: Int,
+        document: MarkdownDocument,
+        priorEdits: [PunctuationEdit],
+        tagger: TextMechanicsTagger
+    ) -> PunctuationEdit? {
+        guard let wordB = wordEnding(at: boundary, in: ns) else { return nil }
+
+        // 1. One-word lookback: `wed <wordB>`
+        if let wordA = previousWordBefore(wordB.range.location, in: ns),
+           let fixed = wedReplacement(for: wordA.text),
+           isValidContractionPair(wordA.range, wordB.range, in: ns, document: document, priorEdits: priorEdits),
+           isSubjectClauseStart(before: wordA.range.location, ns: ns, excludingPreceders: []),
+           !wedCalendarCollocations.contains(wordB.lower) {
+            let allowAllCaps = wordA.text == "WED"
+            let isBetterOrRather = (wordB.lower == "better" || wordB.lower == "rather") &&
+                (wordB.text == wordB.lower || (allowAllCaps && wordB.text == wordB.text.uppercased()))
+            guard isBetterOrRather || isWedVerbFollowerCandidate(wordB.text, allowAllCaps: allowAllCaps) else {
+                return nil
+            }
+            let lineStart = lineStartLocation(before: wordA.range.location, in: ns)
+            let candidate = candidateLine(
+                ns: ns,
+                lineStart: lineStart,
+                lineEnd: NSMaxRange(wordB.range),
+                replacing: wordA.range,
+                with: fixed
+            )
+            let tags = tagger(candidate.line)
+            guard !tags.isEmpty else { return nil }
+            if isBetterOrRather || tagAtOffset(wordB.range.location - lineStart + candidate.delta, in: tags) == .verb {
+                return PunctuationEdit(range: wordA.range, replacement: fixed, rules: [.contraction])
+            }
+            return nil
+        }
+
+        // 2. Two-word lookback: `wed <adv> <verb>` or `wed like to`
+        guard let word1 = previousWordBefore(wordB.range.location, in: ns),
+              let word0 = previousWordBefore(word1.range.location, in: ns),
+              let fixed = wedReplacement(for: word0.text),
+              isValidContractionPair(word0.range, wordB.range, in: ns, document: document, priorEdits: priorEdits),
+              isProseWord(word1.range, in: ns, document: document),
+              isSubjectClauseStart(before: word0.range.location, ns: ns, excludingPreceders: []) else {
+            return nil
+        }
+
+        let isLikeTo = word1.lower == "like" && wordB.lower == "to" &&
+            (word1.text == word1.lower || (word0.text == "WED" && word1.text == word1.text.uppercased())) &&
+            (wordB.text == wordB.lower || (word0.text == "WED" && wordB.text == wordB.text.uppercased()))
+        let isAdverbVerb = (modalInterveningAdverbs.contains(word1.lower) || word1.lower == "only") &&
+            !wedCalendarCollocations.contains(wordB.lower) &&
+            isWedVerbFollowerCandidate(wordB.text, allowAllCaps: word0.text == "WED")
+        guard isLikeTo || isAdverbVerb else { return nil }
+
+        let lineStart = lineStartLocation(before: word0.range.location, in: ns)
+        let candidate = candidateLine(
+            ns: ns,
+            lineStart: lineStart,
+            lineEnd: NSMaxRange(wordB.range),
+            replacing: word0.range,
+            with: fixed
+        )
+        let tags = tagger(candidate.line)
+        guard !tags.isEmpty else { return nil }
+        if isLikeTo || tagAtOffset(wordB.range.location - lineStart + candidate.delta, in: tags) == .verb {
+            return PunctuationEdit(range: word0.range, replacement: fixed, rules: [.contraction])
+        }
+        return nil
+    }
+
     // MARK: Shared Contraction Helpers
 
     private static let itsPredicateNouns: Set<String> = [
@@ -2335,6 +2851,36 @@ nonisolated extension PunctuateVoice {
         case "IT'S", "IT’S": return "ITS"
         default: return nil
         }
+    }
+
+    private static func homographReplacement(for raw: String, lower: String, title: String, upper: String) -> String? {
+        let lowerRaw = raw.lowercased()
+        let expectedLower = lower.replacingOccurrences(of: "'", with: "")
+        guard lowerRaw == expectedLower else { return nil }
+        if raw == lowerRaw { return lower }
+        if raw == expectedLower.prefix(1).uppercased() + expectedLower.dropFirst() { return title }
+        if raw == expectedLower.uppercased() { return upper }
+        return nil
+    }
+
+    private static func wellReplacement(for raw: String) -> String? {
+        homographReplacement(for: raw, lower: "we'll", title: "We'll", upper: "WE'LL")
+    }
+
+    private static func wereReplacement(for raw: String) -> String? {
+        homographReplacement(for: raw, lower: "we're", title: "We're", upper: "WE'RE")
+    }
+
+    private static func shellReplacement(for raw: String) -> String? {
+        homographReplacement(for: raw, lower: "she'll", title: "She'll", upper: "SHE'LL")
+    }
+
+    private static func hellReplacement(for raw: String) -> String? {
+        homographReplacement(for: raw, lower: "he'll", title: "He'll", upper: "HE'LL")
+    }
+
+    private static func wedReplacement(for raw: String) -> String? {
+        homographReplacement(for: raw, lower: "we'd", title: "We'd", upper: "WE'D")
     }
 
     private static func itsReplacement(for raw: String) -> String? {
@@ -2439,7 +2985,10 @@ nonisolated extension PunctuateVoice {
     ) -> Bool {
         guard isProseWord(first, in: ns, document: document),
               isProseWord(last, in: ns, document: document),
-              !priorEdits.contains(where: { NSIntersectionRange($0.range, first).length > 0 }) else {
+              !priorEdits.contains(where: { edit in
+                  NSIntersectionRange(edit.range, first).length > 0 ||
+                  (edit.range.length == 0 && edit.range.location == NSMaxRange(first))
+              }) else {
             return false
         }
         let firstNode = GrammarVoice.node(at: first.location, in: document)
@@ -2467,6 +3016,14 @@ nonisolated extension PunctuateVoice {
     }
 
     private static func isClauseStartForIts(before location: Int, ns: NSString) -> Bool {
+        isSubjectClauseStart(before: location, ns: ns, excludingPreceders: [])
+    }
+
+    private static func isSubjectClauseStart(
+        before location: Int,
+        ns: NSString,
+        excludingPreceders: Set<String>
+    ) -> Bool {
         let lineStart = lineStartLocation(before: location, in: ns)
         var i = location
         while i > lineStart, ns.character(at: i - 1) == 0x20 || ns.character(at: i - 1) == 0x09 {
@@ -2480,6 +3037,7 @@ nonisolated extension PunctuateVoice {
             return true
         }
         guard let prevWord = wordEnding(at: i, in: ns) else { return false }
+        if excludingPreceders.contains(prevWord.lower) { return false }
         if purePrepositionsForIts.contains(prevWord.lower) { return false }
         return clauseStartersForIts.contains(prevWord.lower)
     }
@@ -2526,6 +3084,7 @@ nonisolated extension PunctuateVoice {
         guard word.unicodeScalars.allSatisfy({ CharacterSet.letters.contains($0) }) else { return false }
         let lower = word.lowercased()
         if nonBareInfinitiveFiniteForms.contains(lower) { return false }
+        if irregularPastAndParticipleForms.contains(lower) { return false }
         if lower.hasSuffix("ing") && lower.count > 4 && !["bring", "sing", "ring", "wing", "king", "ping", "fling", "sling", "sting", "swing", "wring", "cling", "spring", "string"].contains(lower) {
             return false
         }
@@ -2536,6 +3095,26 @@ nonisolated extension PunctuateVoice {
             return false
         }
         return true
+    }
+
+    private static func isWedVerbFollowerCandidate(_ word: String, allowAllCaps: Bool) -> Bool {
+        guard !word.isEmpty else { return false }
+        let isLower = word == word.lowercased()
+        let isUpper = allowAllCaps && word == word.uppercased()
+        guard isLower || isUpper else { return false }
+        guard word.unicodeScalars.allSatisfy({ CharacterSet.letters.contains($0) }) else { return false }
+        let lower = word.lowercased()
+        if ["is", "are", "am", "was", "were", "has", "does", "did"].contains(lower) { return false }
+        if lower.hasSuffix("ing") && lower.count > 4 && !["bring", "sing", "ring", "wing", "king", "ping", "fling", "sling", "sting", "swing", "wring", "cling", "spring", "string"].contains(lower) {
+            return false
+        }
+        if lower.hasSuffix("s") && !lower.hasSuffix("ss") && lower != "focus" {
+            return false
+        }
+        if wedPastParticiples.contains(lower) || (lower.hasSuffix("ed") && lower.count > 3) {
+            return true
+        }
+        return !irregularPastAndParticipleForms.contains(lower)
     }
 }
 
