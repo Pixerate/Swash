@@ -2022,6 +2022,13 @@ class MarkdownEditingTextView: UITextView {
         return cached.formatting.document
     }
 
+    /// Seeds `cachedFormatting` from an already-parsed `MarkdownDocument` so `activeFormats`
+    /// and `listIndentationState` do not re-parse the same revision.
+    func seedCachedFormatting(text: String, flavor: MarkdownFlavor, document: MarkdownDocument) {
+        if let cached = cachedFormatting, cached.flavor == flavor, cached.text == text { return }
+        cachedFormatting = (text, flavor, MarkdownFormatting(text: text, document: document))
+    }
+
     /// List indentation state at `markdownSelection`.
     var listIndentationState: ListIndentationState {
         let text = markdownText
@@ -2038,6 +2045,7 @@ class MarkdownEditingTextView: UITextView {
         if let cached = cachedFormatting, cached.flavor == flavor, cached.text == text {
             formatting = cached.formatting
         } else {
+            if TypingProfiler.enabled { TypingProfiler.activeFormatsParseCount += 1 }
             formatting = MarkdownFormatting(text: text, flavor: flavor)
             cachedFormatting = (text, flavor, formatting)
         }
@@ -2127,6 +2135,12 @@ class MarkdownEditingTextView: UITextView {
 
     /// Updates the selected state and active variant/list icon of the recent format buttons and the open format panel.
     func refreshFormattingBarState() {
+        let start = TypingProfiler.enabled ? CFAbsoluteTimeGetCurrent() : 0
+        defer {
+            if TypingProfiler.enabled {
+                TypingProfiler.refreshFormattingBarMs += (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+            }
+        }
         guard formattingBarEnabled == true else { return }
         let active = activeFormats
         applyActiveFormatsToBarButtons(active)
