@@ -1017,6 +1017,58 @@ final class WritingPartnerTests: XCTestCase {
         XCTAssertTrue(harness.coordinator.writingPartner.isIdle,
                       "Switching mode to Off cancels any pending pause request immediately")
     }
+
+    func testEnglishDialectCheckerLanguageAndUITextChecker() {
+        let suiteName = "com.pixerate.Swash.iOSDialectTests.\(UUID().uuidString)"
+        let suite = UserDefaults(suiteName: suiteName)!
+        defer { suite.removePersistentDomain(forName: suiteName) }
+
+        let available = ["en_US", "en_GB", "en_CA", "en_AU", "fr_FR"]
+        XCTAssertEqual(
+            IOSWritingPartnerHost.checkerLanguage(
+                defaults: suite,
+                availableLanguages: available,
+                documentLanguage: .english,
+                preferredLanguages: ["en-GB"],
+                regionIdentifier: "US"
+            ),
+            "en_GB"
+        )
+
+        suite.set(EnglishDialect.australian.rawValue, forKey: WritingPartnerDefaults.englishDialect)
+        XCTAssertEqual(
+            IOSWritingPartnerHost.checkerLanguage(
+                defaults: suite,
+                availableLanguages: available,
+                documentLanguage: .english,
+                preferredLanguages: ["en-US"],
+                regionIdentifier: "US"
+            ),
+            "en_AU"
+        )
+
+        XCTAssertEqual(
+            IOSWritingPartnerHost.checkerLanguage(
+                defaults: suite,
+                availableLanguages: available,
+                documentLanguage: .french,
+                preferredLanguages: ["fr-FR"],
+                regionIdentifier: "FR"
+            ),
+            "fr_FR"
+        )
+
+        let liveAvailable = UITextChecker.availableLanguages
+        if liveAvailable.contains("en_GB") && liveAvailable.contains("en_US") {
+            let checker = UITextChecker()
+            let sample = "colour"
+            let range = NSRange(location: 0, length: sample.utf16.count)
+            let gbMiss = checker.rangeOfMisspelledWord(in: sample, range: range, startingAt: 0, wrap: false, language: "en_GB")
+            let usMiss = checker.rangeOfMisspelledWord(in: sample, range: range, startingAt: 0, wrap: false, language: "en_US")
+            XCTAssertEqual(gbMiss.location, NSNotFound, "UITextChecker accepts 'colour' under en_GB")
+            XCTAssertNotEqual(usMiss.location, NSNotFound, "UITextChecker flags 'colour' under en_US")
+        }
+    }
 }
 
 /// Hosts `SourceTextView` in a `UIWindow` for Writing Partner coordinator tests.

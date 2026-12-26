@@ -50,6 +50,11 @@ nonisolated final class PixerateWritingBandleader: WritingBandleader, @unchecked
 
     func lead(request: JazzTextLeadRequest) async throws -> JazzTextLeadResponse? {
         var req = request
+        // English dialect is local-only for now (spell checker + Apple Intelligence): leave the
+        // English language field nil in requests to pixerate.com so no extra locale data leaves device.
+        if let lang = req.language, let dialect = EnglishDialect(rawValue: lang), dialect != .automatic {
+            req.language = nil
+        }
         // v1 POST /api/agent/text-lead must not include "feedback": the server routes any body
         // containing "feedback" to v2, which rejects v1 payloads with HTTP 400. Feedback is sent
         // separately to POST /api/agent/text-feedback via `reportFeedback(_:)`.
