@@ -401,7 +401,7 @@ final class BlockInsertionTests: XCTestCase {
 
         // Verify each block kind, callout, image template, footnote, and TOC in Source mode
         let cases: [(String, (MarkdownEditingTextView) -> Void, String, String)] = [
-            ("Table", { $0.handleInsertBlock(.table) }, "| Column 1 | Column 2 |", "| "),
+            ("Table", { $0.handleInsertBlock(.table) }, "| Column 1 | Column 2 |", "| --- | --- |\n| "),
             ("Callout", { $0.handleInsertCallout(.important) }, "> [!IMPORTANT]\n> ", "> [!IMPORTANT]\n> "),
             ("Code Block", { $0.handleInsertBlock(.codeBlock) }, "```\n\n```", "```\n"),
             ("Math", { $0.handleInsertBlock(.math) }, "$$\n\n$$", "$$\n"),
