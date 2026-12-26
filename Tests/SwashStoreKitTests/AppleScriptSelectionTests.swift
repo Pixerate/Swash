@@ -5,6 +5,7 @@
 
 #if os(macOS)
 import AppKit
+import PixerateMarkdown
 import SwiftUI
 import XCTest
 @testable import Swash
@@ -117,6 +118,38 @@ final class AppleScriptSelectionTests: XCTestCase {
         XCTAssertTrue(activity.isWriting)
         textView.setAccessibilitySelectedTextRange(NSRange(location: 0, length: 5))
         XCTAssertEqual(textView.accessibilitySelectedTextRange(), NSRange(location: 0, length: 5))
+    }
+
+    func testSelectCommandHeadingAndMatchingText() {
+        let sample = "# Intro\n\nFirst line.\n\n## Details\n\nSecond paragraph has details and more details.\n"
+        let (window, editor, _, activity) = makeEditorWindow(text: sample, startInWriting: false)
+        defer { SwashEditorWindowRegistry.unregister(window: window) }
+
+        // Select by heading
+        let headingRange = editor.outline(for: sample).headings.first { $0.title == "Details" }?.range
+        XCTAssertNotNil(headingRange)
+
+        let selectHeading = SwashSelectCommand()
+        selectHeading.arguments = ["heading": "details", "target": window]
+        let headingResult = selectHeading.performDefaultImplementation() as? [NSNumber]
+        XCTAssertEqual(headingResult?.map(\.intValue), [headingRange!.location, 0])
+        XCTAssertNil(selectHeading.scriptErrorNumber == 0 ? nil : selectHeading.scriptErrorString)
+        XCTAssertFalse(activity.isWriting)
+
+        // Select by matching text (picks the first occurrence)
+        let firstDetails = (sample as NSString).range(of: "details")
+        let selectText = SwashSelectCommand()
+        selectText.arguments = ["matching": "details", "target": window]
+        let textResult = selectText.performDefaultImplementation() as? [NSNumber]
+        XCTAssertEqual(textResult?.map(\.intValue), [firstDetails.location, firstDetails.length])
+        XCTAssertEqual(window.value(forKey: "swashSelectedText") as? String, "details")
+
+        // Missing match returns an error and leaves the current selection alone
+        let missing = SwashSelectCommand()
+        missing.arguments = ["matching": "nonexistent-needle", "target": window]
+        XCTAssertNil(missing.performDefaultImplementation())
+        XCTAssertNotEqual(missing.scriptErrorNumber, 0)
+        XCTAssertEqual((window.value(forKey: "swashSelection") as? [NSNumber])?.map(\.intValue), [firstDetails.location, firstDetails.length])
     }
 }
 #endif

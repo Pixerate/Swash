@@ -21,6 +21,21 @@
                 <cocoa key="swashSelectedText"/>
             </property>
         </class-extension>
+        <command name="select" code="SwshSlct" description="Jump to a heading or select matching text in an open Swash document or window.">
+            <cocoa class="SwashSelectCommand"/>
+            <parameter name="heading" code="SHea" type="text" optional="yes" description="Heading title to jump to.">
+                <cocoa key="heading"/>
+            </parameter>
+            <parameter name="matching" code="STxt" type="text" optional="yes" description="Text to search for and select.">
+                <cocoa key="matching"/>
+            </parameter>
+            <parameter name="in" code="SDoc" type="specifier" optional="yes" description="Target document or window (defaults to the front document or window).">
+                <cocoa key="target"/>
+            </parameter>
+            <result description="The resulting {location, length} range in raw Markdown UTF-16 offsets.">
+                <type type="integer" list="yes"/>
+            </result>
+        </command>
         <command name="create note" code="SwshNewN" description="Create and open a new Markdown document in Swash.">
             <cocoa class="SwashCreateNoteCommand"/>
             <parameter name="titled" code="Titl" type="text" optional="yes" description="Title for the new Markdown document (defaults to 'Untitled Note').">
