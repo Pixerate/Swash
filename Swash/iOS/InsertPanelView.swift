@@ -142,6 +142,31 @@ extension MarkdownEditingCommands {
         return MarkdownEdit(text: edited, selection: NSRange(location: caret, length: 0))
     }
 
+    /// Inserts a linked list of the document's headings at `selection`, separated by blank lines.
+    /// Returns `nil` when the document has no headings to list.
+    static func insertTableOfContents(
+        text: String,
+        selection: NSRange,
+        flavor: MarkdownFlavor = .github
+    ) -> MarkdownEdit? {
+        let document = MarkdownFormatting(text: text, flavor: flavor).document
+        let toc = MarkdownOutline(document: document).tableOfContents()
+        guard !toc.isEmpty else { return nil }
+        let ns = text as NSString
+        var bounded = selection
+        if NSMaxRange(bounded) > ns.length {
+            bounded = NSRange(location: ns.length, length: 0)
+        }
+        let before = ns.substring(to: bounded.location)
+        let after = ns.substring(from: NSMaxRange(bounded))
+        let leading = before.isEmpty || before.hasSuffix("\n\n") ? "" : (before.hasSuffix("\n") ? "\n" : "\n\n")
+        let trailing = after.hasPrefix("\n\n") ? "" : (after.hasPrefix("\n") || after.isEmpty ? "\n" : "\n\n")
+        let inserted = leading + toc + trailing
+        let newText = ns.replacingCharacters(in: bounded, with: inserted)
+        let caret = bounded.location + (leading as NSString).length + (toc as NSString).length
+        return MarkdownEdit(text: newText, selection: NSRange(location: caret, length: 0))
+    }
+
     /// The block's Markdown, each line starting with `prefix`, and the caret's offset in it.
     private static func template(
         _ kind: BlockInsertKind,

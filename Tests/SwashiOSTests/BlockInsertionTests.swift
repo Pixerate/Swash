@@ -300,4 +300,169 @@ final class BlockInsertionTests: XCTestCase {
         e.pumpUntilStyled()
         XCTAssertEqual(e.text, "```swift\n\n```")
     }
+
+    // MARK: - Edit Menu Insert Submenu & iPad Menu Bar Commands
+
+    func testTableOfContentsInsertionAndNoHeadings() {
+        let withHeadings = "# Title\n\n## First\n\nBody\n\n### Sub"
+        let edit = MarkdownEditingCommands.insertTableOfContents(text: withHeadings, selection: NSRange(location: 8, length: 0))
+        XCTAssertNotNil(edit)
+        XCTAssertEqual(edit?.text, "# Title\n\n- [First](#first)\n  - [Sub](#sub)\n\n## First\n\nBody\n\n### Sub")
+        let expectedCaret = ("# Title\n\n- [First](#first)\n  - [Sub](#sub)" as NSString).length
+        XCTAssertEqual(edit?.selection.location, expectedCaret)
+
+        let noHeadings = "Just a paragraph."
+        XCTAssertNil(MarkdownEditingCommands.insertTableOfContents(text: noHeadings, selection: NSRange(location: 0, length: 0)))
+    }
+
+    func testEditMenuInsertSubmenuFormattedMode() throws {
+        let e = try formattedEditor("# Title\n\n## Section\n\nBody text")
+        _ = e.textView.becomeFirstResponder()
+        e.pump(0.05)
+
+        // Caret (length == 0): Insert submenu is still present
+        let bodyLoc = (e.text as NSString).range(of: "Body").location
+        e.textView.setMarkdownSelection(NSRange(location: bodyLoc, length: 0))
+        let caretMenu = try XCTUnwrap(e.textView.editMenu(for: e.textView.selectedRange, suggestedActions: []))
+        let caretInsert = try XCTUnwrap(caretMenu.children.compactMap { $0 as? UIMenu }.first { $0.title == "Insert" })
+
+        // Selection (length > 0): Insert submenu sits right next to Format
+        e.select(raw: (e.text as NSString).range(of: "Body"))
+        let selMenu = try XCTUnwrap(e.textView.editMenu(for: e.textView.selectedRange, suggestedActions: []))
+        let topMenus = selMenu.children.compactMap { $0 as? UIMenu }
+        let formatIndex = try XCTUnwrap(topMenus.firstIndex { $0.title == "Format" })
+        let insertIndex = try XCTUnwrap(topMenus.firstIndex { $0.title == "Insert" })
+        XCTAssertEqual(insertIndex, formatIndex + 1, "Insert submenu should appear next to Format")
+
+        // Verify all expected items exist in the Insert submenu
+        let blockSection = try XCTUnwrap(caretInsert.children[0] as? UIMenu)
+        let blockTitles = blockSection.children.map { ($0 as? UIAction)?.title ?? ($0 as? UIMenu)?.title ?? "" }
+        XCTAssertEqual(blockTitles, BlockInsertKind.allCases.map(\.title))
+
+        let calloutMenu = try XCTUnwrap(blockSection.children.compactMap { $0 as? UIMenu }.first { $0.title == "Callout" })
+        XCTAssertEqual(calloutMenu.children.compactMap { ($0 as? UIAction)?.title }, AlertType.allCases.map(\.title))
+
+        let imageMenu = try XCTUnwrap(blockSection.children.compactMap { $0 as? UIMenu }.first { $0.title == "Image" })
+        XCTAssertEqual(imageMenu.children.compactMap { ($0 as? UIAction)?.title }, ImageInsertSource.allCases.map(\.title))
+
+        let refSection = try XCTUnwrap(caretInsert.children[1] as? UIMenu)
+        XCTAssertEqual(refSection.children.compactMap { ($0 as? UIAction)?.title }, ["Footnote", "Table of Contents"])
+
+        // Verify inserted Markdown and caret position for Footnote and Table of Contents
+        e.textView.setMarkdownSelection(NSRange(location: (e.text as NSString).length, length: 0))
+        e.textView.handleInsertFootnote()
+        e.pumpUntilStyled()
+        XCTAssertTrue(e.text.contains("[^1]"))
+        XCTAssertTrue(e.text.hasSuffix("[^1]: "))
+        XCTAssertEqual(e.textView.markdownSelection.location, (e.text as NSString).length)
+
+        e.textView.setMarkdownSelection(NSRange(location: 8, length: 0))
+        e.textView.handleInsertTableOfContents()
+        e.pumpUntilStyled()
+        XCTAssertTrue(e.text.contains("- [Section](#section)"))
+    }
+
+    func testEditMenuInsertSubmenuSourceMode() throws {
+        var boxText = "# Title\n\n## Section\n\nIntro\n\nOutro"
+        let controller = IOSEditorController()
+        let binding = Binding(get: { boxText }, set: { boxText = $0 })
+        let host = UIHostingController(rootView: SourceTextView(text: binding, controller: controller))
+
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            throw XCTSkip("no window scene")
+        }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.rootViewController = host
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let textView = try XCTUnwrap(EditorHarness.find(MarkdownEditingTextView.self, in: host.view))
+        _ = textView.becomeFirstResponder()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        // Caret mode: Insert submenu is present
+        textView.selectedRange = NSRange(location: 0, length: 0)
+        let caretMenu = try XCTUnwrap(textView.editMenu(for: textView.selectedRange, suggestedActions: []))
+        XCTAssertTrue(caretMenu.children.contains { ($0 as? UIMenu)?.title == "Insert" })
+
+        // Selection mode: Insert submenu is next to Format
+        let introRange = (boxText as NSString).range(of: "Intro")
+        textView.selectedRange = introRange
+        let selMenu = try XCTUnwrap(textView.editMenu(for: textView.selectedRange, suggestedActions: []))
+        let topMenus = selMenu.children.compactMap { $0 as? UIMenu }
+        let formatIndex = try XCTUnwrap(topMenus.firstIndex { $0.title == "Format" })
+        let insertIndex = try XCTUnwrap(topMenus.firstIndex { $0.title == "Insert" })
+        XCTAssertEqual(insertIndex, formatIndex + 1)
+
+        // Verify each block kind, callout, image template, footnote, and TOC in Source mode
+        let cases: [(String, (MarkdownEditingTextView) -> Void, String, String)] = [
+            ("Table", { $0.handleInsertBlock(.table) }, "| Column 1 | Column 2 |", "| "),
+            ("Callout", { $0.handleInsertCallout(.important) }, "> [!IMPORTANT]\n> ", "> [!IMPORTANT]\n> "),
+            ("Code Block", { $0.handleInsertBlock(.codeBlock) }, "```\n\n```", "```\n"),
+            ("Math", { $0.handleInsertBlock(.math) }, "$$\n\n$$", "$$\n"),
+            ("Divider", { $0.handleInsertBlock(.divider) }, "---\n", "---\n"),
+            ("Image", { $0.handleInsertImageSource(.markdownTemplate) }, "![Image]()", "![Image]("),
+            ("Mermaid", { $0.handleInsertBlock(.mermaid) }, "```mermaid\ngraph TD\n    \n```", "```mermaid\ngraph TD\n    "),
+        ]
+
+        for (label, action, expectedSnippet, caretPrefix) in cases {
+            let gapLoc = (boxText as NSString).range(of: "\n\nOutro").location + 1
+            textView.selectedRange = NSRange(location: gapLoc, length: 0)
+            action(textView)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+            XCTAssertTrue(boxText.contains(expectedSnippet), "\(label) should insert \(expectedSnippet)")
+            let prefixRange = (boxText as NSString).range(of: caretPrefix)
+            XCTAssertEqual(textView.selectedRange.location, NSMaxRange(prefixRange), "\(label) caret should land inside the new block")
+
+            textView.undoManager?.undo()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            XCTAssertEqual(boxText, "# Title\n\n## Section\n\nIntro\n\nOutro", "\(label) should undo cleanly")
+        }
+
+        // Footnote & Table of Contents in Source mode
+        let endLoc = (boxText as NSString).length
+        textView.selectedRange = NSRange(location: endLoc, length: 0)
+        textView.handleInsertFootnote()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(boxText.hasSuffix("[^1]\n\n[^1]: "))
+        XCTAssertEqual(textView.selectedRange.location, (boxText as NSString).length)
+        textView.undoManager?.undo()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        textView.selectedRange = NSRange(location: 8, length: 0)
+        textView.handleInsertTableOfContents()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(boxText.contains("- [Section](#section)"))
+        let tocEnd = NSMaxRange((boxText as NSString).range(of: "- [Section](#section)"))
+        XCTAssertEqual(textView.selectedRange.location, tocEnd)
+    }
+
+    func testIPadMenuBarInsertShortcutsDoNotClashWithManifest() {
+        let manifestShortcuts = Set(
+            FormatManifest.entries(for: .menu)
+                .filter(\.command.isAvailableOnIOS)
+                .compactMap(\.shortcut)
+                .map { "\($0.key.lowercased())-\($0.modifiers)" }
+        )
+        let insertShortcuts: [(String, FormatShortcut.Modifiers)] = [
+            ("t", [.command, .option]),
+            ("m", [.command, .option]),
+            ("-", [.command, .option]),
+            ("g", [.command, .option]),
+            ("6", [.command, .option]),
+            ("o", [.command, .option]),
+        ]
+        for (key, modifiers) in insertShortcuts {
+            XCTAssertFalse(
+                manifestShortcuts.contains("\(key)-\(modifiers)"),
+                "Insert shortcut \(key) with \(modifiers) must not clash with FormatManifest"
+            )
+        }
+    }
 }

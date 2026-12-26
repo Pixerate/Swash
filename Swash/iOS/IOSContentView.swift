@@ -49,6 +49,7 @@ struct IOSContentView: View {
     /// The window this document was recorded for as its last document (`LastDocumentReopener`).
     @State private var lastDocumentSceneID: String?
     @State private var linkPrompt: LinkPrompt?
+    @State private var showsNoHeadingsAlert = false
     @State private var dismissedFolderBanner: URL?
     /// How far the bar (and banner) overlap the editor, which extends under them.
     @State private var barInset: CGFloat = 0
@@ -163,6 +164,11 @@ struct IOSContentView: View {
             }
             Button("Cancel", role: .cancel) {}
         }
+        .alert("No Headings Yet", isPresented: $showsNoHeadingsAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("A table of contents lists the document’s headings. Add a heading, such as a line starting with “## ”, then insert it again.")
+        }
     }
 
     var body: some View {
@@ -170,6 +176,7 @@ struct IOSContentView: View {
         // The same closures on every pass: a new one each body re-ran the scene's commands,
         // and so DocumentGroup's content, in a loop that left the screen blank (GOTCHAS #116)
         .focusedSceneValue(\.formatCommandHandler, sceneActions.formatCommand)
+        .focusedSceneValue(\.insertCommandHandler, sceneActions.insertCommand)
         .focusedSceneValue(\.distractionFreeToggle, DistractionFreeToggle(isOn: distractionFree,
                                                                            toggle: sceneActions.toggleDistractionFree))
         .focusedSceneValue(\.viewModeSelection, ViewModeSelection(current: viewMode,
@@ -191,7 +198,9 @@ struct IOSContentView: View {
             }
             // The editor's bar and panels record the use themselves (`invokeFormatCommand`)
             editor.onFormatCommand = { handleFormatCommand($0) }
+            editor.onNoHeadingsForTOC = { showsNoHeadingsAlert = true }
             sceneActions.onFormatCommand = { handleFormatCommand($0, recordsUse: true) }
+            sceneActions.onInsertCommand = { handleInsertCommand($0) }
             sceneActions.onToggleDistractionFree = {
                 withChromeAnimation { distractionFree.toggle() }
             }
@@ -658,6 +667,47 @@ struct IOSContentView: View {
         commit(edit, actionName: command.actionName)
     }
 
+    private func handleInsertCommand(_ command: InsertCommand) {
+        guard editor.enterWriting(.command, focus: true) else { return }
+        if let textView = editor.textView {
+            switch command {
+            case .block(let kind):
+                textView.handleInsertBlock(kind)
+            case .callout(let alertType):
+                textView.handleInsertCallout(alertType)
+            case .image(let source):
+                textView.handleInsertImageSource(source)
+            case .footnote:
+                textView.handleInsertFootnote()
+            case .tableOfContents:
+                textView.handleInsertTableOfContents()
+            }
+            return
+        }
+        let selection = NSRange(location: (document.text as NSString).length, length: 0)
+        switch command {
+        case .block(let kind):
+            let edit = MarkdownEditingCommands.insertBlock(kind, text: document.text, at: selection.location)
+            commit(edit, actionName: "Insert \(kind.title)")
+        case .callout(let alertType):
+            let edit = MarkdownEditingCommands.insertBlock(.callout, calloutType: alertType, text: document.text, at: selection.location)
+            let actionName = alertType == .note ? "Insert Callout" : "Insert \(alertType.title) Callout"
+            commit(edit, actionName: actionName)
+        case .image:
+            let edit = MarkdownEditingCommands.insertBlock(.image, text: document.text, at: selection.location)
+            commit(edit, actionName: "Insert Image")
+        case .footnote:
+            guard let edit = MarkdownFormatting(text: document.text, flavor: document.flavor).insertFootnote(selection: selection) else { return }
+            commit(edit, actionName: "Insert Footnote")
+        case .tableOfContents:
+            guard let edit = MarkdownEditingCommands.insertTableOfContents(text: document.text, selection: selection, flavor: document.flavor) else {
+                showsNoHeadingsAlert = true
+                return
+            }
+            commit(edit, actionName: "Insert Table of Contents")
+        }
+    }
+
     private func applyLink(_ url: String?, selection: NSRange) {
         let trimmed = url?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let trimmed = trimmed, trimmed.isEmpty { return }
@@ -683,6 +733,7 @@ struct IOSContentView: View {
     @MainActor
     private final class SceneActions {
         var onFormatCommand: (FormatCommand) -> Void = { _ in }
+        var onInsertCommand: (InsertCommand) -> Void = { _ in }
         var onToggleDistractionFree: () -> Void = {}
         var onSelectViewMode: (ViewMode) -> Void = { _ in }
         var onShowProPaywall: () -> Void = {}
@@ -691,6 +742,9 @@ struct IOSContentView: View {
         /// it in a new thunk each time, so even a stored one looked new on every pass.
         private(set) lazy var formatCommand = FormatCommandHandler { [unowned self] in
             onFormatCommand($0)
+        }
+        private(set) lazy var insertCommand = InsertCommandHandler { [unowned self] in
+            onInsertCommand($0)
         }
         private(set) lazy var toggleDistractionFree: () -> Void = { [unowned self] in
             onToggleDistractionFree()
