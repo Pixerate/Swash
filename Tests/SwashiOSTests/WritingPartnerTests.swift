@@ -386,6 +386,33 @@ final class WritingPartnerTests: XCTestCase {
         XCTAssertEqual(harness.text, initial)
     }
 
+    func testPasteMultiLinePlainProseIntoOrderedListInsideCalloutPreservesCaretAndSupportsTwoStepUndo() throws {
+        let general = UIPasteboard.general
+        let saved = general.items
+        defer { general.items = saved }
+
+        let initial = "> [!NOTE]\n> 1. First\n> 2. \n> 3. Fourth"
+        let harness = try editor(initial)
+        harness.textView.becomeFirstResponder()
+        harness.caret(after: "> 2. ")
+        general.string = "Second\nThird"
+        harness.textView.paste(nil)
+        waitForPartner(harness)
+        XCTAssertEqual(harness.text, "> [!NOTE]\n> 1. First\n> 2. Second\n> 3. Third\n> 4. Fourth")
+        let expectedCaret = ("> [!NOTE]\n> 1. First\n> 2. Second\n> 3. Third" as NSString).length
+        XCTAssertEqual(harness.coordinator.rawRange(forStorage: harness.textView.selectedRange, in: harness.textView).location,
+                       expectedCaret)
+
+        let undoManager = try XCTUnwrap(harness.textView.undoManager)
+        XCTAssertEqual(undoManager.undoActionName, WritingPartnerDefaults.formattingActionName)
+        undoManager.undo()
+        harness.pumpUntilStyled()
+        XCTAssertEqual(harness.text, "> [!NOTE]\n> 1. First\n> 2. Second\nThird\n> 3. Fourth")
+        undoManager.undo()
+        harness.pumpUntilStyled()
+        XCTAssertEqual(harness.text, initial)
+    }
+
     func testPasteLeavesTextUntouchedWhenPartnerIsOffOrPaused() throws {
         let general = UIPasteboard.general
         let saved = general.items
