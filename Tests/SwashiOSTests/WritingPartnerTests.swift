@@ -407,6 +407,56 @@ final class WritingPartnerTests: XCTestCase {
         XCTAssertEqual(off.text, "- one\ntwo")
     }
 
+    func testPasteFencedCodeStripsRedundantFencesAndAdoptsLanguage() throws {
+        let general = UIPasteboard.general
+        let saved = general.items
+        defer { general.items = saved }
+
+        let harness = try editor("```\n\n```")
+        harness.textView.becomeFirstResponder()
+        harness.caret(after: "```\n")
+        general.string = "```swift\nlet x = 1\n```"
+        harness.textView.paste(nil)
+        waitForPartner(harness)
+        XCTAssertEqual(harness.text, "```swift\nlet x = 1\n```")
+
+        let undoManager = try XCTUnwrap(harness.textView.undoManager)
+        undoManager.undo()
+        harness.pumpUntilStyled()
+        XCTAssertEqual(harness.text, "```\n```swift\nlet x = 1\n```\n```")
+    }
+
+    func testSourceEditorPasteIntoTableSplitsTSVAndConvertsPlainLinesToBr() throws {
+        let general = UIPasteboard.general
+        let saved = general.items
+        defer { general.items = saved }
+
+        let box = EditorHarness.TextBox("| A | B |\n|---|---|\n|  |  |")
+        let controller = IOSEditorController()
+        let binding = Binding(get: { box.text }, set: { box.text = $0 })
+        let hostVC = UIHostingController(rootView: SourceTextView(text: binding, controller: controller))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: CGSize(width: 390, height: 800))
+        window.rootViewController = hostVC
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        let tv = try XCTUnwrap(EditorHarness.find(UITextView.self, in: hostVC.view))
+        tv.becomeFirstResponder()
+        let anchor = (box.text as NSString).range(of: "| A | B |\n|---|---|\n| ")
+        tv.selectedRange = NSRange(location: NSMaxRange(anchor), length: 0)
+        general.string = "1\t2\n3\t4"
+        tv.paste(nil)
+        let deadline = Date().addingTimeInterval(10)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        while Date() < deadline, box.text != "| A | B |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |" {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertEqual(box.text, "| A | B |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |")
+    }
+
     func testSourceEditorPasteOntoListItemContinuesImmediately() throws {
         let general = UIPasteboard.general
         let saved = general.items
