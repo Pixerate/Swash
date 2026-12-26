@@ -1278,8 +1278,40 @@ nonisolated enum FormattingVoice {
         let preFormatting = MarkdownFormatting(text: prePasteText, document: preDoc)
         let caret = NSRange(location: pastedRange.location, length: 0)
 
+        guard preFormatting.codeSpan(containing: caret) == nil else { return [] }
+
+        if let codeNode = preFormatting.codeBlock(containing: caret) {
+            guard case .codeBlock(let fenced, _) = codeNode.kind, fenced,
+                  isActive(.formatSpacing) else {
+                return []
+            }
+            return pasteFencedCodeEdits(
+                ns: ns,
+                preNS: preNS,
+                codeNode: codeNode,
+                pastedRange: pastedRange
+            )
+        }
+
+        if let tableNode = enclosingNode(where: {
+            if case .table = $0.kind { return true }
+            return false
+        }, at: pastedRange.location, in: preDoc) {
+            guard case .table(let alignments) = tableNode.kind,
+                  !isInsideInlineProtectedNode(pastedRange.location, in: preDoc),
+                  isActive(.formatTables) else {
+                return []
+            }
+            return pasteTableCellEdits(
+                ns: ns,
+                preNS: preNS,
+                tableNode: tableNode,
+                columnCount: alignments.count,
+                pastedRange: pastedRange
+            )
+        }
+
         guard preFormatting.codeBlock(containing: caret) == nil,
-              preFormatting.codeSpan(containing: caret) == nil,
               !preFormatting.isInTable(caret),
               !GrammarVoice.insideUnclosedSpan(before: pastedRange.location, ns: preNS),
               !isExcludedPasteLocation(pastedRange.location, in: preDoc, preNS: preNS) else {
@@ -1983,5 +2015,418 @@ nonisolated enum FormattingVoice {
             }
         }
         return edits
+    }
+
+    // MARK: - Fenced Code Block & Table Cell Paste Helpers (SWA-149)
+
+    private static func enclosingNode(
+        where predicate: (MarkdownNode) -> Bool,
+        at location: Int,
+        in document: MarkdownDocument
+    ) -> MarkdownNode? {
+        var found: MarkdownNode?
+        document.root.walk { node in
+            guard node !== document.root else { return }
+            if location >= node.range.location && location <= NSMaxRange(node.range), predicate(node) {
+                found = node
+            }
+        }
+        return found
+    }
+
+    private static func isInsideInlineProtectedNode(_ location: Int, in document: MarkdownDocument) -> Bool {
+        var protected = false
+        document.root.walk { node in
+            if protected || node === document.root { return }
+            let r = node.range
+            switch node.kind {
+            case .frontMatter, .htmlBlock:
+                if location >= r.location && location <= NSMaxRange(r) { protected = true }
+            case .code, .math, .htmlInline:
+                if location > r.location && location < NSMaxRange(r) { protected = true }
+            default:
+                break
+            }
+        }
+        return protected
+    }
+
+    private struct FencedLineInfo {
+        var quotePrefix: String
+        var fenceChar: Character
+        var fenceLength: Int
+        var info: String
+        var infoOffsetInLine: Int
+        var infoLength: Int
+    }
+
+    private static let pasteFenceLineRegex = try! NSRegularExpression(
+        pattern: "^[ \\t]{0,3}(`{3,}|~{3,})([^\\n]*)$")
+    private static let hostFenceLineRegex = try! NSRegularExpression(
+        pattern: "^((?:[ \\t]{0,3}>[ \\t]?)*)(?:[ \\t]*(?:[-*+]|[0-9]{1,9}[.)])[ \\t]+)?[ \\t]*(`{3,}|~{3,})([^\\n]*)$")
+    private static let tableDelimiterLineRegex = try! NSRegularExpression(
+        pattern: "^[ \\t]*\\|?(?:[ \\t]*:?-{1,}:?[ \\t]*\\|)+[ \\t]*:?-{1,}:?[ \\t]*\\|?[ \\t]*$")
+
+    private static func parsePastedOpeningFence(_ line: String) -> (char: Character, length: Int, info: String)? {
+        let ns = line as NSString
+        guard let m = pasteFenceLineRegex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) else {
+            return nil
+        }
+        let fence = ns.substring(with: m.range(at: 1))
+        let info = ns.substring(with: m.range(at: 2))
+        guard let ch = fence.first else { return nil }
+        if ch == "`" && info.contains("`") { return nil }
+        return (ch, fence.count, info.trimmingCharacters(in: .whitespaces))
+    }
+
+    private static func parseHostOpeningFence(_ line: String) -> FencedLineInfo? {
+        let ns = line as NSString
+        guard let m = hostFenceLineRegex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) else {
+            return nil
+        }
+        let quotePrefix = ns.substring(with: m.range(at: 1))
+        let fence = ns.substring(with: m.range(at: 2))
+        let infoRange = m.range(at: 3)
+        let info = ns.substring(with: infoRange)
+        guard let ch = fence.first else { return nil }
+        if ch == "`" && info.contains("`") { return nil }
+        return FencedLineInfo(
+            quotePrefix: quotePrefix,
+            fenceChar: ch,
+            fenceLength: fence.count,
+            info: info.trimmingCharacters(in: .whitespaces),
+            infoOffsetInLine: infoRange.location,
+            infoLength: infoRange.length
+        )
+    }
+
+    private static func isClosingFence(_ line: String, char: Character, minLength: Int, allowQuotePrefix: Bool = false) -> Bool {
+        var trimmed = line
+        if allowQuotePrefix {
+            while let first = trimmed.first, first == " " || first == "\t" || first == ">" {
+                trimmed.removeFirst()
+            }
+        } else {
+            var spaces = 0
+            while spaces < 3, trimmed.first == " " {
+                trimmed.removeFirst()
+                spaces += 1
+            }
+            if trimmed.first == "\t" { return false }
+        }
+        let count = trimmed.prefix(while: { $0 == char }).count
+        guard count >= minLength else { return false }
+        return trimmed.dropFirst(count).trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    private static func pasteFencedCodeEdits(
+        ns: NSString,
+        preNS: NSString,
+        codeNode: MarkdownNode,
+        pastedRange: NSRange
+    ) -> [PunctuationEdit] {
+        let openLineRange = lineSpan(of: NSRange(location: codeNode.range.location, length: 0), in: preNS)
+        let openLine = preNS.substring(with: openLineRange)
+        guard let hostFence = parseHostOpeningFence(openLine) else { return [] }
+
+        let caret = NSRange(location: pastedRange.location, length: 0)
+        let hostLineRange = lineSpan(of: caret, in: preNS)
+        // Caret must be strictly inside the code block's body (not on the opening fence line).
+        guard hostLineRange.location > NSMaxRange(openLineRange) else { return [] }
+
+        let blockEnd = NSMaxRange(codeNode.range)
+        let lastLineRange = lineSpan(of: NSRange(location: max(codeNode.range.location, blockEnd - 1), length: 0), in: preNS)
+        let hasClosingFence = lastLineRange.location > openLineRange.location
+            && isClosingFence(preNS.substring(with: lastLineRange), char: hostFence.fenceChar,
+                              minLength: hostFence.fenceLength, allowQuotePrefix: true)
+        if hasClosingFence && hostLineRange.location >= lastLineRange.location {
+            return []
+        }
+
+        let pastedText = ns.substring(with: pastedRange)
+        let rawLines = pastedText.components(separatedBy: "\n")
+        let hadTrailingNewline = rawLines.count >= 2 && rawLines.last == ""
+        guard let firstNonBlankIdx = rawLines.firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
+              let lastNonBlankIdx = rawLines.lastIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
+              firstNonBlankIdx < lastNonBlankIdx,
+              let pastedOpen = parsePastedOpeningFence(rawLines[firstNonBlankIdx]) else {
+            return []
+        }
+
+        // The first matching closing fence must be the last non-blank line (single complete block).
+        var closingIdx: Int?
+        for i in (firstNonBlankIdx + 1)...lastNonBlankIdx {
+            if isClosingFence(rawLines[i], char: pastedOpen.char, minLength: pastedOpen.length) {
+                closingIdx = i
+                break
+            }
+        }
+        guard closingIdx == lastNonBlankIdx else { return [] }
+
+        let bodyLines = Array(rawLines[(firstNonBlankIdx + 1)..<lastNonBlankIdx])
+        // Guard against inner lines that would prematurely close the host fence.
+        for line in bodyLines {
+            if isClosingFence(line, char: hostFence.fenceChar, minLength: hostFence.fenceLength) {
+                return []
+            }
+        }
+
+        // Check whether the host code block's body is currently empty.
+        let bodyEndLocation = hasClosingFence ? lastLineRange.location : blockEnd
+        var hostBodyEmpty = true
+        var scan = NSMaxRange(openLineRange) + 1
+        while scan < bodyEndLocation {
+            let lineRange = lineSpan(of: NSRange(location: scan, length: 0), in: preNS)
+            var lineText = preNS.substring(with: lineRange)
+            if !hostFence.quotePrefix.isEmpty {
+                lineText = stripQuoteMarkers(lineText, maxDepth: hostFence.quotePrefix.filter { $0 == ">" }.count)
+            }
+            if !lineText.trimmingCharacters(in: .whitespaces).isEmpty {
+                hostBodyEmpty = false
+                break
+            }
+            scan = NSMaxRange(lineRange) + 1
+        }
+
+        var edits: [PunctuationEdit] = []
+        if hostFence.info.isEmpty && !pastedOpen.info.isEmpty && hostBodyEmpty {
+            let infoRange = NSRange(
+                location: openLineRange.location + hostFence.infoOffsetInLine,
+                length: hostFence.infoLength
+            )
+            edits.append(PunctuationEdit(range: infoRange, replacement: pastedOpen.info, rules: [.formatSpacing]))
+        }
+
+        let hasNewlineAfterHostLine = NSMaxRange(hostLineRange) < preNS.length
+            && preNS.character(at: NSMaxRange(hostLineRange)) == newline
+        let quotePrefix = hostFence.quotePrefix
+        let blankQuotePrefix = quotePrefix.replacingOccurrences(of: "[ \\t]+$", with: "", options: .regularExpression)
+
+        var bodyReplacement: String
+        if bodyLines.isEmpty {
+            bodyReplacement = ""
+        } else if quotePrefix.isEmpty {
+            bodyReplacement = bodyLines.joined(separator: "\n")
+        } else {
+            var outLines = [bodyLines[0]]
+            for line in bodyLines.dropFirst() {
+                if line.trimmingCharacters(in: .whitespaces).isEmpty {
+                    outLines.append(blankQuotePrefix)
+                } else {
+                    outLines.append(quotePrefix + line)
+                }
+            }
+            bodyReplacement = outLines.joined(separator: "\n")
+        }
+        if hadTrailingNewline && !hasNewlineAfterHostLine && !bodyReplacement.isEmpty {
+            bodyReplacement += "\n"
+        }
+
+        if bodyReplacement != pastedText {
+            edits.append(PunctuationEdit(range: pastedRange, replacement: bodyReplacement, rules: [.formatSpacing]))
+        }
+        return edits
+    }
+
+    private static func pasteTableCellEdits(
+        ns: NSString,
+        preNS: NSString,
+        tableNode: MarkdownNode,
+        columnCount: Int,
+        pastedRange: NSRange
+    ) -> [PunctuationEdit] {
+        guard columnCount > 0 else { return [] }
+        let pastedText = ns.substring(with: pastedRange)
+        guard pastedText.contains("\n") || pastedText.contains("\t") else { return [] }
+
+        let caret = NSRange(location: pastedRange.location, length: 0)
+        let hostLineRange = lineSpan(of: caret, in: preNS)
+        let tableSpan = lineSpan(of: tableNode.range, in: preNS)
+        let tableLines = lines(in: tableSpan, of: preNS)
+        guard let hostRowIndex = tableLines.firstIndex(where: { $0.location == hostLineRange.location }),
+              hostRowIndex != 1 else {
+            return []
+        }
+
+        let hostLine = preNS.substring(with: hostLineRange)
+        let caretInLine = pastedRange.location - hostLineRange.location
+        guard let targetCol = tableColumnAtCaret(caretInLine: caretInLine, in: hostLine, columnCount: columnCount) else {
+            return []
+        }
+
+        // Body row with structured TSV or pipe-delimited rows that fit without dropping columns.
+        if hostRowIndex >= 2,
+           let grid = splitTablePasteGrid(pastedText),
+           let maxGridCols = grid.map(\.count).max(),
+           maxGridCols > 0,
+           maxGridCols <= columnCount - targetCol {
+            let hostCells = splitRow(hostLine)
+            let targetCellEmpty = targetCol >= hostCells.count
+                || hostCells[targetCol].trimmingCharacters(in: .whitespaces).isEmpty
+            let rightCellsEmpty = (targetCol..<columnCount).allSatisfy { col in
+                col >= hostCells.count || hostCells[col].trimmingCharacters(in: .whitespaces).isEmpty
+            }
+
+            let leadingPrefix = tableRowQuotePrefix(hostLine)
+            func formatRow(_ cells: [String]) -> String {
+                let padded = (0..<columnCount).map { $0 < cells.count ? cells[$0] : "" }
+                return leadingPrefix + "| " + padded.joined(separator: " | ") + " |"
+            }
+
+            var outRows: [String] = []
+            if targetCellEmpty && rightCellsEmpty {
+                var firstRow = (0..<columnCount).map { $0 < hostCells.count ? hostCells[$0] : "" }
+                for (offset, val) in grid[0].enumerated() {
+                    firstRow[targetCol + offset] = val
+                }
+                outRows.append(formatRow(firstRow))
+                for gridRow in grid.dropFirst() {
+                    var newRow = Array(repeating: "", count: columnCount)
+                    for (offset, val) in gridRow.enumerated() {
+                        newRow[targetCol + offset] = val
+                    }
+                    outRows.append(formatRow(newRow))
+                }
+            } else {
+                // Keep existing row untouched; append all pasted rows below.
+                outRows.append(hostLine)
+                for gridRow in grid {
+                    var newRow = Array(repeating: "", count: columnCount)
+                    for (offset, val) in gridRow.enumerated() {
+                        newRow[targetCol + offset] = val
+                    }
+                    outRows.append(formatRow(newRow))
+                }
+            }
+
+            let replaceSpan = NSRange(location: hostLineRange.location, length: hostLineRange.length + pastedRange.length)
+            let replacement = outRows.joined(separator: "\n")
+            guard replacement != ns.substring(with: replaceSpan) else { return [] }
+            return [PunctuationEdit(range: replaceSpan, replacement: replacement, rules: [.formatTables])]
+        }
+
+        // Plain multi-line text, header row, or too many columns: convert to <br> in the single cell.
+        let cellText = tableCellLineBreakText(pastedText)
+        guard cellText != pastedText else { return [] }
+        return [PunctuationEdit(range: pastedRange, replacement: cellText, rules: [.formatTables])]
+    }
+
+    private static func tableRowQuotePrefix(_ line: String) -> String {
+        let ns = line as NSString
+        let regex = try! NSRegularExpression(pattern: "^((?:[ \\t]{0,3}>[ \\t]?)*)")
+        guard let m = regex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) else {
+            return ""
+        }
+        return ns.substring(with: m.range(at: 1))
+    }
+
+    private static func tableColumnAtCaret(caretInLine: Int, in line: String, columnCount: Int) -> Int? {
+        let ns = line as NSString
+        let limit = min(max(0, caretInLine), ns.length)
+        var pipeCount = 0
+        var isEscaped = false
+        var inBackticks = false
+        for i in 0..<limit {
+            let ch = ns.character(at: i)
+            if isEscaped {
+                isEscaped = false
+                continue
+            }
+            if ch == 0x5C { // '\'
+                isEscaped = true
+            } else if ch == 0x60 { // '`'
+                inBackticks.toggle()
+            } else if ch == 0x7C && !inBackticks { // '|'
+                pipeCount += 1
+            }
+        }
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        let hasLeadingPipe = trimmed.hasPrefix("|") || trimmed.hasPrefix(">") && trimmed.drop(while: { $0 == ">" || $0 == " " || $0 == "\t" }).hasPrefix("|")
+        let col = hasLeadingPipe ? pipeCount - 1 : pipeCount
+        guard col >= 0 && col < columnCount else { return nil }
+        return col
+    }
+
+    static func escapeTablePipes(_ text: String) -> String {
+        var result = ""
+        var isEscaped = false
+        for ch in text {
+            if isEscaped {
+                result.append(ch)
+                isEscaped = false
+            } else if ch == "\\" {
+                result.append(ch)
+                isEscaped = true
+            } else if ch == "|" {
+                result.append("\\|")
+            } else {
+                result.append(ch)
+            }
+        }
+        return result
+    }
+
+    /// Converts multi-line pasted text into a single Markdown table cell value using `<br>`,
+    /// trimming leading/trailing blank lines and escaping unescaped `|` characters.
+    static func tableCellLineBreakText(_ text: String) -> String {
+        let normalized = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        var lines = normalized.components(separatedBy: "\n")
+        while let first = lines.first, first.trimmingCharacters(in: .whitespaces).isEmpty {
+            lines.removeFirst()
+        }
+        while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty {
+            lines.removeLast()
+        }
+        guard !lines.isEmpty else { return "" }
+        return lines.map { escapeTablePipes($0) }.joined(separator: "<br>")
+    }
+
+    /// Parses pasted TSV or pipe-delimited Markdown rows into a rectangular-compatible grid,
+    /// returning `nil` for plain text so callers fall back to `<br>` inside the target cell.
+    static func splitTablePasteGrid(_ text: String) -> [[String]]? {
+        let normalized = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        var lines = normalized.components(separatedBy: "\n")
+        while let first = lines.first, first.trimmingCharacters(in: .whitespaces).isEmpty {
+            lines.removeFirst()
+        }
+        while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty {
+            lines.removeLast()
+        }
+        let nonEmptyLines = lines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard !nonEmptyLines.isEmpty else { return nil }
+
+        // 1. TSV (spreadsheet copy)
+        if nonEmptyLines.contains(where: { $0.contains("\t") }) {
+            let rows = nonEmptyLines.map { line in
+                line.components(separatedBy: "\t").map {
+                    escapeTablePipes($0.trimmingCharacters(in: .whitespaces))
+                }
+            }
+            let maxCols = rows.map(\.count).max() ?? 0
+            if rows.count >= 2 || maxCols >= 2 {
+                return rows
+            }
+            return nil
+        }
+
+        // 2. Pipe-delimited Markdown table rows
+        guard nonEmptyLines.count >= 2,
+              nonEmptyLines.allSatisfy({ $0.contains("|") }) else {
+            return nil
+        }
+        var rows: [[String]] = []
+        for line in nonEmptyLines {
+            let ns = line as NSString
+            if tableDelimiterLineRegex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) != nil {
+                continue
+            }
+            rows.append(splitRow(line))
+        }
+        guard !rows.isEmpty, (rows.map(\.count).max() ?? 0) >= 2 else { return nil }
+        return rows
     }
 }
