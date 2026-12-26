@@ -78,6 +78,7 @@ final class IOSWritingPartnerHost: WritingPartnerHost {
     var partnerIsWriting: Bool { !(textView?.isReading ?? false) }
     var partnerIsOnScreen: Bool { textView?.window != nil }
     var partnerHasMarkedText: Bool { textView?.markedTextRange != nil }
+    var partnerIsDictating: Bool { textView?.textInputMode?.primaryLanguage == "dictation" }
     var partnerUndoManager: UndoManager? { textView?.undoManager }
 
     func applyPartnerEdit(newRawText: String, rawSelection: NSRange, actionName: String) {
