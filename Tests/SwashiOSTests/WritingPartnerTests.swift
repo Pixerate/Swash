@@ -1017,6 +1017,497 @@ final class WritingPartnerTests: XCTestCase {
         XCTAssertTrue(harness.coordinator.writingPartner.isIdle,
                       "Switching mode to Off cancels any pending pause request immediately")
     }
+
+    // MARK: Commas (Pixerate/Swash#503)
+
+    private func replaceAsKeyboard(_ range: NSRange, with replacement: String, in harness: EditorHarness) {
+        let storageRange = harness.coordinator.storageRange(forRaw: range, in: harness.textView)
+        let allowed = harness.textView.delegate?.textView?(harness.textView, shouldChangeTextIn: storageRange, replacementText: replacement) ?? true
+        guard allowed,
+              let start = harness.textView.position(from: harness.textView.beginningOfDocument, offset: storageRange.location),
+              let end = harness.textView.position(from: start, offset: storageRange.length),
+              let textRange = harness.textView.textRange(from: start, to: end) else { return }
+        harness.textView.replace(textRange, withText: replacement)
+        harness.pumpUntilStyled()
+    }
+
+    private func replaceAsKeyboard(_ range: NSRange, with replacement: String, in harness: SourceEditorHarness) {
+        let allowed = harness.textView.delegate?.textView?(harness.textView, shouldChangeTextIn: range, replacementText: replacement) ?? true
+        guard allowed,
+              let start = harness.textView.position(from: harness.textView.beginningOfDocument, offset: range.location),
+              let end = harness.textView.position(from: start, offset: range.length),
+              let textRange = harness.textView.textRange(from: start, to: end) else { return }
+        harness.textView.replace(textRange, withText: replacement)
+        harness.pump(0.05)
+    }
+
+    func testQuickTypeAndAutocorrectCommas() throws {
+        // 1. Tapped QuickType completion with trailing space ("However th" -> "However the ")
+        do {
+            let harness = try editor()
+            harness.textView.becomeFirstResponder()
+            type("However th", in: harness)
+            replaceAsKeyboard(NSRange(location: 8, length: 2), with: "the ", in: harness)
+            waitForPartner(harness)
+            XCTAssertEqual(harness.text, "However, the ", "tapped QuickType completion with trailing space should insert opening comma")
+        }
+
+        // 2. Tapped QuickType next-word suggestion with trailing space ("Yes " + "that's ", and "Hi Sam " + "how ")
+        do {
+            let harness = try editor()
+            harness.textView.becomeFirstResponder()
+            type("Yes ", in: harness)
+            replaceAsKeyboard(NSRange(location: 4, length: 0), with: "that's ", in: harness)
+            waitForPartner(harness)
+            XCTAssertEqual(harness.text, "Yes, that's ", "tapped QuickType next-word suggestion should insert opening comma")
+        }
+        do {
+            let harness = try editor()
+            harness.textView.becomeFirstResponder()
+            type("Hi Sam ", in: harness)
+            replaceAsKeyboard(NSRange(location: 7, length: 0), with: "how ", in: harness)
+            waitForPartner(harness)
+            XCTAssertEqual(harness.text, "Hi, Sam how ", "tapped QuickType next-word suggestion should insert greeting comma")
+        }
+
+        // 3. Autocorrection on space ("However teh" -> "However the ")
+        do {
+            let harness = try editor()
+            harness.textView.becomeFirstResponder()
+            type("However teh", in: harness)
+            replaceAsKeyboard(NSRange(location: 8, length: 3), with: "the ", in: harness)
+            waitForPartner(harness)
+            XCTAssertEqual(harness.text, "However, the ", "autocorrection on space should insert opening comma")
+        }
+
+        // 4. Space typed after tapped QuickType suggestion without trailing space ("However th" -> "However the", then " ")
+        do {
+            let harness = try editor()
+            harness.textView.becomeFirstResponder()
+            type("However th", in: harness)
+            replaceAsKeyboard(NSRange(location: 8, length: 2), with: "the", in: harness)
+            harness.type(" ")
+            waitForPartner(harness)
+            XCTAssertEqual(harness.text, "However, the ", "space typed after QuickType suggestion should insert opening comma")
+        }
+    }
+
+    func testQuickTypeUndoSourceParityAndExclusions() throws {
+        // Undo after QuickType comma takes back ONLY the comma as its own step
+        do {
+            let harness = try editor()
+            harness.textView.becomeFirstResponder()
+            type("However th", in: harness)
+            replaceAsKeyboard(NSRange(location: 8, length: 2), with: "the ", in: harness)
+            waitForPartner(harness)
+            XCTAssertEqual(harness.text, "However, the ")
+
+            let undoManager = try XCTUnwrap(harness.textView.undoManager)
+            XCTAssertTrue(undoManager.canUndo)
+            XCTAssertEqual(undoManager.undoActionName, WritingPartnerDefaults.actionName)
+            undoManager.undo()
+            harness.pump(0.2)
+            XCTAssertEqual(harness.text, "However the ", "undo should revert only the comma, leaving the accepted QuickType word")
+        }
+
+        // SourceTextView parity for QuickType completion
+        do {
+            let source = try SourceEditorHarness()
+            defer { source.tearDown() }
+            source.textView.becomeFirstResponder()
+            source.type("However th")
+            replaceAsKeyboard(NSRange(location: 8, length: 2), with: "the ", in: source)
+            source.waitForPartner()
+            XCTAssertEqual(source.text, "However, the ")
+        }
+
+        // Paste must not trigger comma insertion
+        do {
+            let general = UIPasteboard.general
+            let saved = general.items
+            defer { general.items = saved }
+            general.setItems([[UTType.utf8PlainText.identifier: "However the "]])
+            let harness = try editor()
+            harness.textView.becomeFirstResponder()
+            harness.textView.paste(nil)
+            harness.pumpUntilStyled()
+            waitForPartner(harness)
+            XCTAssertEqual(harness.text, "However the ", "pasted text must not trigger as-you-type comma insertion")
+        }
+
+        // Swash's own edit (isApplyingEdit) must not trigger comma insertion
+        do {
+            let harness = try editor("However th")
+            harness.textView.becomeFirstResponder()
+            harness.textView.replaceUndoably(NSRange(location: 8, length: 2), with: "the ", actionName: "Swash Edit")
+            harness.pumpUntilStyled()
+            waitForPartner(harness)
+            XCTAssertEqual(harness.text, "However the ", "Swash's own edits must not trigger comma insertion")
+        }
+
+        // Dictation must not record a boundary
+        do {
+            let harness = try editor("However th")
+            harness.textView.becomeFirstResponder()
+            let realHost = try XCTUnwrap(harness.coordinator.partnerHost)
+            let dictatingHost = DictatingHost(wrapping: realHost)
+            let session = harness.coordinator.writingPartner
+            session.willType("the ", inRaw: NSRange(location: 8, length: 2), host: dictatingHost)
+            harness.textView.replaceUndoably(NSRange(location: 8, length: 2), with: "the ", actionName: "Dictation")
+            session.didChange(in: dictatingHost)
+            waitForPartner(harness)
+            XCTAssertEqual(harness.text, "However the ", "dictation must not trigger as-you-type comma insertion")
+        }
+    }
+
+    func testInsertsOpeningAndGreetingCommasAsYouTypeWithAndWithoutPro() throws {
+        let savedPixerate = WritingBandleaderFactory.isPixerateAvailable
+        let savedOnDevice = WritingBandleaderFactory.isOnDeviceAvailable
+        defer {
+            WritingBandleaderFactory.isPixerateAvailable = savedPixerate
+            WritingBandleaderFactory.isOnDeviceAvailable = savedOnDevice
+        }
+
+        let cases: [(input: String, expected: String, undoInput: String, undoExpected: String, rule: PunctuationRule)] = [
+            ("Yes that's right ", "Yes, that's right ", "Yes that's ", "Yes, that's ", .openingComma),
+            ("However the plan failed ", "However, the plan failed ", "However the ", "However, the ", .openingComma),
+            ("Hi Sam how are you ", "Hi, Sam how are you ", "Hi Sam how ", "Hi, Sam how ", .greetingComma)
+        ]
+
+        // 1. With Pro (Pixerate available, on-device off)
+        WritingBandleaderFactory.isPixerateAvailable = { true }
+        WritingBandleaderFactory.isOnDeviceAvailable = { false }
+        WritingBandleaderFactory.isCopyeditAvailable = { true }
+
+        for entry in cases {
+            let harness = try editor()
+            harness.textView.becomeFirstResponder()
+            type(entry.input, in: harness)
+            waitForPartner(harness)
+            XCTAssertEqual(harness.text, entry.expected)
+            XCTAssertEqual(
+                harness.coordinator.rawRange(forStorage: harness.textView.selectedRange, in: harness.textView).location,
+                (harness.text as NSString).length,
+                "caret should stay at end (+1 shift after comma)"
+            )
+
+            // Undo tested on a fix-ending sequence (programmatic typing after a fix resets UIKit undo)
+            UserDefaults.standard.removeObject(forKey: WritingPartnerDefaults.stats)
+            let undoHarness = try editor()
+            undoHarness.textView.becomeFirstResponder()
+            type(entry.undoInput, in: undoHarness)
+            waitForPartner(undoHarness)
+            XCTAssertEqual(undoHarness.text, entry.undoExpected)
+            let undoManager = try XCTUnwrap(undoHarness.textView.undoManager)
+            undoManager.undo()
+            undoHarness.pump(0.2)
+            XCTAssertEqual(undoHarness.text, entry.undoInput)
+            let stats = WritingPartnerStats.load(voice: .punctuate)
+            XCTAssertLessThan(stats.weight(entry.rule), 1.0, "undo should record against \(entry.rule)")
+
+            let source = try SourceEditorHarness()
+            defer { source.tearDown() }
+            source.textView.becomeFirstResponder()
+            source.type(entry.input)
+            source.waitForPartner()
+            XCTAssertEqual(source.text, entry.expected)
+        }
+
+        // 2. Without Pro (Apple Intelligence available)
+        WritingBandleaderFactory.isPixerateAvailable = { false }
+        WritingBandleaderFactory.isOnDeviceAvailable = { true }
+        WritingBandleaderFactory.isCopyeditAvailable = { true }
+        do {
+            let harness = try editor()
+            harness.textView.becomeFirstResponder()
+            XCTAssertEqual(WritingPartnerDefaults.mode(), .copyedit)
+            type("Yes that's right ", in: harness)
+            waitForPartner(harness)
+            XCTAssertEqual(harness.text, "Yes, that's right ")
+        }
+
+        // 3. Neither Pro nor Apple Intelligence: effectiveMode is .off and leaves text untouched
+        WritingBandleaderFactory.isPixerateAvailable = { false }
+        WritingBandleaderFactory.isOnDeviceAvailable = { false }
+        WritingBandleaderFactory.isCopyeditAvailable = { false }
+        do {
+            let harness = try editor()
+            harness.textView.becomeFirstResponder()
+            XCTAssertEqual(WritingPartnerDefaults.mode(), .off)
+            type("Yes that's right ", in: harness)
+            waitForPartner(harness)
+            XCTAssertEqual(harness.text, "Yes that's right ")
+        }
+    }
+
+    func testInsertsClauseCommasAsYouTypeThroughSession() throws {
+        let cases: [(input: String, expected: String)] = [
+            ("It works but he left ", "It works, but he left "),
+            ("I finished the early draft and I sent ", "I finished the early draft, and I sent ")
+        ]
+        for entry in cases {
+            let harness = try editor()
+            harness.coordinator.writingPartner.partner = TaggedPunctuateVoice()
+            harness.textView.becomeFirstResponder()
+            type(entry.input, in: harness)
+            waitForPartner(harness)
+            XCTAssertEqual(harness.text, entry.expected)
+            XCTAssertEqual(
+                harness.coordinator.rawRange(forStorage: harness.textView.selectedRange, in: harness.textView).location,
+                (harness.text as NSString).length
+            )
+            let host = try XCTUnwrap(harness.coordinator.partnerHost)
+            let layers = harness.coordinator.writingPartner.currentLayers(in: host)
+            XCTAssertTrue(layers.edits.contains { $0.layer == .copyedit && $0.replacement.contains(",") })
+        }
+    }
+
+    func testInsertsClauseCommasWithDefaultTaggerOnDevice() throws {
+        let tagger = NLTagger(tagSchemes: [.lexicalClass])
+        let probe = "It works but it's slow"
+        tagger.string = probe
+        var classes = 0
+        tagger.enumerateTags(in: probe.startIndex..<probe.endIndex, unit: .word, scheme: .lexicalClass,
+                             options: [.omitWhitespace, .omitPunctuation]) { tag, _ in
+            if tag != nil { classes += 1 }
+            return true
+        }
+        #if targetEnvironment(simulator)
+        if classes == 0 {
+            throw XCTSkip("NLTagger gives no word classes on the iOS Simulator (GOTCHAS #102)")
+        }
+        #endif
+        let harness = try editor()
+        harness.textView.becomeFirstResponder()
+        type("It works but it's slow ", in: harness)
+        waitForPartner(harness)
+        XCTAssertEqual(harness.text, "It works, but it's slow ")
+    }
+
+    func testPauseAppliesPunctuationAndCommaFixesWithProAndWithoutPro() async throws {
+        let saved = (
+            WritingBandleaderFactory.isPixerateAvailable,
+            WritingBandleaderFactory.isOnDeviceAvailable,
+            WritingBandleaderFactory.makePixerateBandleader,
+            WritingBandleaderFactory.makeOnDeviceBandleader
+        )
+        defer {
+            WritingBandleaderFactory.isPixerateAvailable = saved.0
+            WritingBandleaderFactory.isOnDeviceAvailable = saved.1
+            WritingBandleaderFactory.makePixerateBandleader = saved.2
+            WritingBandleaderFactory.makeOnDeviceBandleader = saved.3
+        }
+
+        // 1. With Pro: Pixerate returns a .punctuation comma-splice fix
+        WritingBandleaderFactory.isPixerateAvailable = { true }
+        WritingBandleaderFactory.isOnDeviceAvailable = { false }
+        let pixerateFix = JazzTextLeadResponse(
+            genre: .prose,
+            palette: [],
+            suggestions: [
+                JazzTextSuggestion(
+                    id: "s1",
+                    kind: .punctuation,
+                    range: JazzTextRange(start: 11, end: 13),
+                    replacement: ", so ",
+                    why: "Comma splice",
+                    confidence: 0.95
+                )
+            ],
+            why: "Punctuation fix"
+        )
+        WritingBandleaderFactory.makePixerateBandleader = {
+            FixedResponseBandleader(provider: .pixerate, response: pixerateFix)
+        }
+        let proResult = await WritingBandleaderFactory.leadWithFallback(
+            request: JazzTextLeadRequest(paragraph: "It was late, we went home."),
+            provider: .pixerate
+        )
+        XCTAssertEqual(proResult?.response.suggestions.first?.kind, .punctuation)
+        XCTAssertEqual(proResult?.response.suggestions.first?.replacement, ", so ")
+
+        // 2. With Pro + unchanged Pixerate + on-device RunOnPunctuation fix: merges on-device copyedit
+        WritingBandleaderFactory.isOnDeviceAvailable = { true }
+        let unchangedPixerate = JazzTextLeadResponse(
+            genre: .prose,
+            palette: [],
+            suggestions: [],
+            why: "Unchanged",
+            unchanged: true
+        )
+        let onDeviceFix = JazzTextLeadResponse(
+            genre: .prose,
+            palette: [],
+            suggestions: [
+                JazzTextSuggestion(
+                    id: "\(JazzTextSuggestion.onDeviceIdPrefix)runon-1",
+                    kind: .punctuation,
+                    range: JazzTextRange(start: 11, end: 13),
+                    replacement: ", so ",
+                    why: "Run-on sentence",
+                    confidence: 0.92
+                )
+            ],
+            why: "On-device copyedit"
+        )
+        WritingBandleaderFactory.makePixerateBandleader = {
+            FixedResponseBandleader(provider: .pixerate, response: unchangedPixerate)
+        }
+        WritingBandleaderFactory.makeOnDeviceBandleader = {
+            FixedResponseBandleader(provider: .onDevice, response: onDeviceFix)
+        }
+        let merged = await WritingBandleaderFactory.leadWithFallback(
+            request: JazzTextLeadRequest(paragraph: "It was late, we went home.", acceptsUnchanged: true),
+            provider: .pixerate
+        )
+        XCTAssertEqual(merged?.response.suggestions.count, 1)
+        XCTAssertEqual(merged?.response.suggestions.first?.kind, .punctuation)
+
+        // 3. Without Pro: medium-confidence .punctuation suggestion is offered as an edit/mark, not auto-applied
+        WritingBandleaderFactory.isPixerateAvailable = { false }
+        WritingBandleaderFactory.isOnDeviceAvailable = { true }
+        let medium = JazzTextLeadResponse(
+            genre: .prose,
+            palette: [],
+            suggestions: [
+                JazzTextSuggestion(
+                    id: "\(JazzTextSuggestion.onDeviceIdPrefix)runon-med",
+                    kind: .punctuation,
+                    range: JazzTextRange(start: 7, end: 14),
+                    replacement: "late, we",
+                    why: "Possible run-on",
+                    confidence: 0.65
+                )
+            ],
+            why: "Medium confidence"
+        )
+        let plan = BandleaderSuggestionPlanner.plan(
+            response: medium,
+            paragraph: "It was late we went home.",
+            paragraphRange: NSRange(location: 0, length: 25),
+            documentText: "It was late we went home.",
+            mode: .copyedit,
+            isRuleActive: { _ in true },
+            memory: BandleaderSessionMemory()
+        )
+        XCTAssertTrue(plan.automaticEdits.isEmpty, "medium-confidence suggestion should not auto-apply")
+        XCTAssertEqual(plan.offeredEdits.count, 1, "medium-confidence suggestion should be offered as an edit/mark")
+    }
+
+    func testIOSAppDelegateWiresPixerateFeatureGate() {
+        let savedMode = UserDefaults.standard.string(forKey: WritingPartnerDefaults.mode)
+        let savedGate = PixerateAccess.shared.isFeatureEnabled
+        defer {
+            if let savedMode { UserDefaults.standard.set(savedMode, forKey: WritingPartnerDefaults.mode) }
+            else { UserDefaults.standard.removeObject(forKey: WritingPartnerDefaults.mode) }
+            PixerateAccess.shared.isFeatureEnabled = savedGate
+        }
+
+        // Re-verify the gate installed by SwashAppDelegate: true when Copyedit is on, false when Off
+        UserDefaults.standard.set(WritingPartnerMode.copyedit.rawValue, forKey: WritingPartnerDefaults.mode)
+        XCTAssertTrue(PixerateAccess.shared.isFeatureEnabled())
+
+        UserDefaults.standard.set(WritingPartnerMode.off.rawValue, forKey: WritingPartnerDefaults.mode)
+        if !WritingPartnerDocumentModes.anyOpenDocumentOn {
+            XCTAssertFalse(PixerateAccess.shared.isFeatureEnabled())
+        }
+    }
+}
+
+/// Test-only `WritingPartner` wrapper injecting deterministic lexical classes so `clauseComma*`
+/// rules can run end-to-end on the iOS Simulator where `NLTagger(.lexicalClass)` returns no tags.
+private struct TaggedPunctuateVoice: WritingPartner {
+    private static let classes: [String: TextMechanicsWordClass] = [
+        "it": .pronoun, "i": .pronoun, "he": .pronoun,
+        "works": .verb, "is": .verb, "left": .verb, "finished": .verb, "sent": .verb,
+        "early": .adjective, "slow": .adjective,
+        "the": .determiner,
+        "draft": .noun,
+        "but": .conjunction, "and": .conjunction
+    ]
+
+    func edits(
+        text: String,
+        boundary: Int,
+        document: MarkdownDocument,
+        flavor: MarkdownFlavor,
+        enterEndedLine: Bool?,
+        isActive: (PunctuationRule) -> Bool,
+        spellingCorrection: ((String, NSRange, String) -> String?)?
+    ) -> [PunctuationEdit] {
+        PunctuateVoice.edits(
+            text: text,
+            boundary: boundary,
+            document: document,
+            flavor: flavor,
+            enterEndedLine: enterEndedLine,
+            isActive: isActive,
+            spellingCorrection: spellingCorrection,
+            tagger: { input in
+                var result: [(range: NSRange, tag: TextMechanicsWordClass)] = []
+                let ns = input as NSString
+                ns.enumerateSubstrings(in: NSRange(location: 0, length: ns.length), options: [.byWords]) { word, range, _, _ in
+                    if let word, let tag = Self.classes[word.lowercased()] {
+                        result.append((range: range, tag: tag))
+                    }
+                }
+                return result
+            }
+        )
+    }
+
+    func checkedRange(text: String, boundary: Int, document: MarkdownDocument) -> NSRange? {
+        PunctuateVoice.checkedRange(text: text, boundary: boundary, document: document)
+    }
+}
+
+private final class FixedResponseBandleader: WritingBandleader, @unchecked Sendable {
+    let provider: WritingPartnerProvider
+    let response: JazzTextLeadResponse?
+
+    nonisolated deinit {}
+
+    init(provider: WritingPartnerProvider, response: JazzTextLeadResponse?) {
+        self.provider = provider
+        self.response = response
+    }
+
+    func lead(request: JazzTextLeadRequest) async throws -> JazzTextLeadResponse? {
+        response
+    }
+}
+
+private final class DictatingHost: WritingPartnerHost {
+    private let wrapped: any WritingPartnerHost
+    nonisolated deinit {}
+    init(wrapping wrapped: any WritingPartnerHost) { self.wrapped = wrapped }
+    var partnerRawText: String { wrapped.partnerRawText }
+    var partnerRawSelection: NSRange { wrapped.partnerRawSelection }
+    func setPartnerRawSelection(_ range: NSRange, scrollToVisible: Bool) { wrapped.setPartnerRawSelection(range, scrollToVisible: scrollToVisible) }
+    var partnerFlavor: MarkdownFlavor { wrapped.partnerFlavor }
+    var partnerIsStyled: Bool { wrapped.partnerIsStyled }
+    func partnerDocument(for text: String) -> MarkdownDocument { wrapped.partnerDocument(for: text) }
+    var partnerCanEdit: Bool { wrapped.partnerCanEdit }
+    var partnerIsWriting: Bool { wrapped.partnerIsWriting }
+    var partnerIsOnScreen: Bool { wrapped.partnerIsOnScreen }
+    var partnerHasMarkedText: Bool { wrapped.partnerHasMarkedText }
+    var partnerIsDictating: Bool { true }
+    var partnerUndoManager: UndoManager? { wrapped.partnerUndoManager }
+    func applyPartnerEdit(newRawText: String, rawSelection: NSRange, actionName: String) {
+        wrapped.applyPartnerEdit(newRawText: newRawText, rawSelection: rawSelection, actionName: actionName)
+    }
+    func setSystemTextAssistsSuppressed(_ suppressed: Bool) { wrapped.setSystemTextAssistsSuppressed(suppressed) }
+    func partnerSpellingCorrection(forWordRange range: NSRange, in text: String) -> String? {
+        wrapped.partnerSpellingCorrection(forWordRange: range, in: text)
+    }
+    func partnerIgnoreSpelling(_ words: [String]) { wrapped.partnerIgnoreSpelling(words) }
+    func partnerLearnSpelling(_ word: String) { wrapped.partnerLearnSpelling(word) }
+    func partnerAnnounce(_ text: String) { wrapped.partnerAnnounce(text) }
+    var partnerCanvas: (any WritingPartnerCanvas)? { wrapped.partnerCanvas }
+    func partnerRects(forRaw range: NSRange) -> [CGRect] { wrapped.partnerRects(forRaw: range) }
+    func partnerCaretRect(atRaw location: Int) -> CGRect? { wrapped.partnerCaretRect(atRaw: location) }
+    var partnerReducesMotion: Bool { wrapped.partnerReducesMotion }
+    var partnerUndoReminderText: String { wrapped.partnerUndoReminderText }
 }
 
 /// Hosts `SourceTextView` in a `UIWindow` for Writing Partner coordinator tests.

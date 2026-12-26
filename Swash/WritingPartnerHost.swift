@@ -35,6 +35,8 @@ protocol WritingPartnerHost: AnyObject {
     var partnerIsOnScreen: Bool { get }
     /// Whether an input method is composing (marked text): the partner never edits then.
     var partnerHasMarkedText: Bool { get }
+    /// Whether the system dictation input mode is active.
+    var partnerIsDictating: Bool { get }
     var partnerUndoManager: UndoManager? { get }
     /// Replaces the text with `newRawText` as one undo step named `actionName`, apart from the
     /// person's typing on either side, and puts the caret at `rawSelection`.
@@ -66,6 +68,7 @@ protocol WritingPartnerHost: AnyObject {
 }
 
 extension WritingPartnerHost {
+    var partnerIsDictating: Bool { false }
     func partnerMisspellings(in text: String, range: NSRange) -> [(range: NSRange, guesses: [String])] { [] }
 }
 

@@ -780,11 +780,14 @@ final class WritingPartnerSession {
             pendingPasteRanges = []
         }
 
-        let charCode: unichar = (replacement as NSString).length > 0 ? (replacement as NSString).character(at: 0) : 0
+        let replacementNS = replacement as NSString
+        let replacementLength = replacementNS.length
+        let charCode: unichar = replacementLength > 0 ? replacementNS.character(at: replacementLength - 1) : 0
         var enterEndedLine: Bool?
         if charCode == 0x0A {
             let text = host.partnerRawText as NSString
-            enterEndedLine = raw.location >= text.length || text.character(at: raw.location) == 0x0A
+            let afterRaw = NSMaxRange(raw)
+            enterEndedLine = afterRaw >= text.length || text.character(at: afterRaw) == 0x0A
         }
 
         // Pause detection: record typing and back off while editing continues
@@ -812,16 +815,25 @@ final class WritingPartnerSession {
             }
         }
 
-        guard isOn, let string, (string as NSString).length == 1, raw.length == 0,
+        pendingBoundaries = Self.move(pendingBoundaries, through: raw, replacement: replacement)
+        guard isOn, !isPasting, !host.partnerIsDictating,
+              replacementLength > 0, replacementLength <= 48,
               host.partnerRawSelection.length == 0, !host.partnerHasMarkedText else {
-            // Anything else (a paste, a deletion, macOS's text replacement) moves the text under the
-            // pending offsets: move them with it, and drop any it replaced
-            pendingBoundaries = Self.move(pendingBoundaries, through: raw, replacement: replacement)
             return
         }
-        let c = (string as NSString).character(at: 0)
-        guard PunctuateVoice.isWordBoundary(c) || c == 0x0A else { return }
-        pendingBoundaries.append((raw.location, enterEndedLine))
+        // Single-character boundary typing, or a short single-word replacement (QuickType /
+        // autocorrection on space) that ends in a word boundary. Multi-word replacements (pastes,
+        // snippets) contain internal whitespace and are skipped.
+        guard PunctuateVoice.isWordBoundary(charCode) || charCode == 0x0A else { return }
+        if replacementLength > 1 {
+            for index in 0 ..< (replacementLength - 1) {
+                let ch = replacementNS.character(at: index)
+                if ch == 0x20 || ch == 0x09 || ch == 0x0A || ch == 0x0D || ch == 0xA0 {
+                    return
+                }
+            }
+        }
+        pendingBoundaries.append((raw.location + replacementLength - 1, enterEndedLine))
     }
 
     /// The person's change landed. Fixes run on the next turn of the run loop, after the editor has
