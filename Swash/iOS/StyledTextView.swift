@@ -73,6 +73,12 @@ struct StyledTextView: UIViewRepresentable {
     }
 
     func updateUIView(_ textView: StyledUITextView, context: Context) {
+        let updateStart = TypingProfiler.enabled ? CFAbsoluteTimeGetCurrent() : 0
+        defer {
+            if TypingProfiler.enabled {
+                TypingProfiler.updateUIViewMs += (CFAbsoluteTimeGetCurrent() - updateStart) * 1000.0
+            }
+        }
         let coordinator = context.coordinator
         coordinator.parent = self
         textView.flavor = flavor
@@ -89,6 +95,7 @@ struct StyledTextView: UIViewRepresentable {
                 coordinator.writingPartner.prewarmBandleaderIfNeeded(in: coordinator.partnerHost)
             }
         }
+        if TypingProfiler.enabled { TypingProfiler.updateUIViewRawScanCount += 1 }
         let current = swashRawMarkdown(from: textView.textStorage)
         if coordinator.lastStyledText != text, current != text {
             // External change (revert, another window, flavour conversion)
@@ -427,6 +434,12 @@ struct StyledTextView: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
+            let changeStart = TypingProfiler.enabled ? CFAbsoluteTimeGetCurrent() : 0
+            defer {
+                if TypingProfiler.enabled {
+                    TypingProfiler.textViewDidChangeMs += (CFAbsoluteTimeGetCurrent() - changeStart) * 1000.0
+                }
+            }
             guard let textView = textView as? StyledUITextView else { return }
             // Hidden, not cancelled: Return's selection change has just scheduled it for the new empty line
             textView.hideInsertAffordance(animated: false)
@@ -535,7 +548,9 @@ struct StyledTextView: UIViewRepresentable {
                 releaseCaretCentringHold()
                 applyFocus(in: styled)
                 centerCaret(in: styled)
-                styled.refreshFormattingBarState()
+                if !isRestylePending {
+                    styled.refreshFormattingBarState()
+                }
                 // The Formatting voice tidies a block once the caret has left it (#113)
                 if !styled.isApplyingEdit, let host = partnerHost, !host.isApplyingPartnerEdit {
                     writingPartner.selectionDidChange(in: host)
@@ -818,8 +833,15 @@ struct StyledTextView: UIViewRepresentable {
             // Styled apart and copied in, so unchanged text and attachments are attribute changes
             // only, which keep UIKit's undo history (GOTCHAS #131)
             let styled = NSTextStorage(string: rawText, attributes: baseAttributes)
-            let document = MarkdownDocument.parse(rawText, flavor: parent.flavor)
+            let document: MarkdownDocument
+            if let cached = textView.cachedDocument(for: rawText, flavor: parent.flavor) {
+                document = cached
+            } else {
+                if TypingProfiler.enabled { TypingProfiler.highlightParseCount += 1 }
+                document = MarkdownDocument.parse(rawText, flavor: parent.flavor)
+            }
             cachedParsedDocument = (rawText, parent.flavor, document)
+            textView.seedCachedFormatting(text: rawText, flavor: parent.flavor, document: document)
             let styler = MarkdownEditorStyler(storage: styled, document: document)
             styler.typography = parent.typography
             styler.editingSelection = textView.isEditable ? savedRawSelection : nil
@@ -842,14 +864,29 @@ struct StyledTextView: UIViewRepresentable {
         /// Restyles only the top-level blocks that changed since the last pass. Returns false when a
         /// full pass is required (first pass, definitions changed, or the change cannot be localised).
         private func highlightIncrementally(in textView: StyledUITextView, storage: NSTextStorage) -> Bool {
+            let incStart = TypingProfiler.enabled ? CFAbsoluteTimeGetCurrent() : 0
+            defer {
+                if TypingProfiler.enabled {
+                    TypingProfiler.highlightIncrementallyMs += (CFAbsoluteTimeGetCurrent() - incStart) * 1000.0
+                }
+            }
             guard !forceFullRestyle, let previous = lastBlocks else { return false }
             let savedOffset = textView.contentOffset
             let savedRawSelection = pendingRawSelection ?? rawRange(forStorage: textView.selectedRange, in: textView)
 
             let rawText = swashRawMarkdown(from: storage)
             let raw = rawText as NSString
-            let document = MarkdownDocument.parse(rawText, flavor: parent.flavor)
+            let parseStart = TypingProfiler.enabled ? CFAbsoluteTimeGetCurrent() : 0
+            let document: MarkdownDocument
+            if let cached = textView.cachedDocument(for: rawText, flavor: parent.flavor) {
+                document = cached
+            } else {
+                if TypingProfiler.enabled { TypingProfiler.highlightParseCount += 1 }
+                document = MarkdownDocument.parse(rawText, flavor: parent.flavor)
+            }
+            if TypingProfiler.enabled { TypingProfiler.highlightParseMs += (CFAbsoluteTimeGetCurrent() - parseStart) * 1000.0 }
             cachedParsedDocument = (rawText, parent.flavor, document)
+            textView.seedCachedFormatting(text: rawText, flavor: parent.flavor, document: document)
             let blocks = document.root.children
             let current = Self.blockSummaries(document, raw: raw)
 
@@ -883,8 +920,14 @@ struct StyledTextView: UIViewRepresentable {
             incrementalPassCount += 1
             isHighlighting = true
             storage.beginEditing()
+            var reusableTables: [String: [TableTextAttachment]] = [:]
+            var reusableImages: [String: [ImageTextAttachment]] = [:]
             storage.enumerateAttribute(.attachment, in: storageRegion, options: []) { value, _, _ in
-                (value as? TableTextAttachment)?.host?.view.removeFromSuperview()
+                if let table = value as? TableTextAttachment {
+                    reusableTables[table.rawMarkdown, default: []].append(table)
+                } else if let image = value as? ImageTextAttachment {
+                    reusableImages[image.rawMarkdown, default: []].append(image)
+                }
             }
             // The region is styled apart, from its raw text, and copied in: where its characters
             // come out the same (an unchanged table or image collapses to the same attachment
@@ -897,21 +940,35 @@ struct StyledTextView: UIViewRepresentable {
             styler.typography = parent.typography
             styler.editingSelection = textView.isEditable ? savedRawSelection : nil
             configureRichPreviews(styler, for: textView)
+            let stylerStart = TypingProfiler.enabled ? CFAbsoluteTimeGetCurrent() : 0
             styler.style(blocks: Array(blocks[firstStyled..<(blocks.count - suffix)]))
+            if TypingProfiler.enabled { TypingProfiler.highlightStylerMs += (CFAbsoluteTimeGetCurrent() - stylerStart) * 1000.0 }
             if let revealed = styler.revealedRichBlock {
                 revealedRichBlock = revealed
             } else if let old = revealedRichBlock, old.range.location >= start, old.range.location < end {
                 revealedRichBlock = nil
             }
             collectRichPreviews(from: styler, fullPass: false)
-            collapseAttachments(styler.attachments, shift: start, into: styled, in: textView)
+            let collapseStart = TypingProfiler.enabled ? CFAbsoluteTimeGetCurrent() : 0
+            collapseAttachments(styler.attachments, shift: start, into: styled, in: textView,
+                                reusableTables: &reusableTables, reusableImages: &reusableImages)
+            if TypingProfiler.enabled { TypingProfiler.collapseAttachmentsMs += (CFAbsoluteTimeGetCurrent() - collapseStart) * 1000.0 }
+            for remaining in reusableTables.values {
+                for table in remaining {
+                    table.host?.view.removeFromSuperview()
+                }
+            }
+            let copyStart = TypingProfiler.enabled ? CFAbsoluteTimeGetCurrent() : 0
             Self.copy(styled, into: storage, replacing: storageRegion)
+            if TypingProfiler.enabled { TypingProfiler.copyToStorageMs += (CFAbsoluteTimeGetCurrent() - copyStart) * 1000.0 }
             storage.endEditing()
             isHighlighting = false
 
             lastBlocks = current
             lastRawLength = raw.length
+            let finishStart = TypingProfiler.enabled ? CFAbsoluteTimeGetCurrent() : 0
             finishStyling(in: textView, rawText: rawText, savedRawSelection: savedRawSelection, savedOffset: savedOffset)
+            if TypingProfiler.enabled { TypingProfiler.finishStylingMs += (CFAbsoluteTimeGetCurrent() - finishStart) * 1000.0 }
             return true
         }
 
@@ -930,6 +987,16 @@ struct StyledTextView: UIViewRepresentable {
         /// Replaces table and image source (raw ranges, less `shift`) in `storage` with attachments, last first.
         private func collapseAttachments(_ requests: [EditorAttachmentRequest], shift: Int, into storage: NSTextStorage,
                                          in textView: StyledUITextView) {
+            var emptyTables: [String: [TableTextAttachment]] = [:]
+            var emptyImages: [String: [ImageTextAttachment]] = [:]
+            collapseAttachments(requests, shift: shift, into: storage, in: textView,
+                                reusableTables: &emptyTables, reusableImages: &emptyImages)
+        }
+
+        private func collapseAttachments(_ requests: [EditorAttachmentRequest], shift: Int, into storage: NSTextStorage,
+                                         in textView: StyledUITextView,
+                                         reusableTables: inout [String: [TableTextAttachment]],
+                                         reusableImages: inout [String: [ImageTextAttachment]]) {
             for request in requests.sorted(by: { $0.range.location > $1.range.location }) {
                 let range = NSIntersectionRange(NSRange(location: request.range.location - shift, length: request.range.length),
                                                 NSRange(location: 0, length: storage.length))
@@ -937,27 +1004,41 @@ struct StyledTextView: UIViewRepresentable {
                 let attachment: NSTextAttachment
                 switch request.kind {
                 case .table(let source, let headers, let alignments, let rows):
-                    let data = MarkdownTableData(headers: headers, alignments: alignments, rows: rows)
-                    let table = TableTextAttachment(tableData: data, flavor: parent.flavor, originalMarkdown: source, onUpdate: nil)
-                    table.onUpdate = { [weak self, weak table, weak textView] updated in
-                        guard let self = self, let table = table, let textView = textView else { return }
-                        table.tableData = updated
-                        // The table's raw length may have changed; restyle fully next time
-                        self.cachedOffsetMap = nil
-                        self.forceFullRestyle = true
-                        self.parent.text = swashRawMarkdown(from: textView.textStorage)
-                    }
-                    attachment = table
-                case .image(let alt, let urlString, let rawMarkdown, let width):
-                    let cleaned = MarkdownParser.cleanImageURLAndTitle(urlString)
-                    let image: UIImage
-                    if let resolved = MarkdownParser.resolveImage(urlString: cleaned.url, baseURL: parent.baseURL) {
-                        let available = max(120, textView.bounds.width - textView.textContainerInset.left - textView.textContainerInset.right - 24)
-                        image = MarkdownParser.scaleImageForEditor(resolved, maxWidth: min(available, width ?? available))
+                    if var queue = reusableTables[source], !queue.isEmpty, queue[0].flavor == parent.flavor {
+                        let existing = queue.removeFirst()
+                        reusableTables[source] = queue
+                        attachment = existing
                     } else {
-                        image = MarkdownParser.placeholderImage(alt: alt)
+                        let data = MarkdownTableData(headers: headers, alignments: alignments, rows: rows)
+                        let table = TableTextAttachment(tableData: data, flavor: parent.flavor, originalMarkdown: source, onUpdate: nil)
+                        table.onUpdate = { [weak self, weak table, weak textView] updated in
+                            guard let self = self, let table = table, let textView = textView else { return }
+                            table.tableData = updated
+                            // The table's raw length may have changed; restyle fully next time
+                            self.cachedOffsetMap = nil
+                            self.forceFullRestyle = true
+                            self.parent.text = swashRawMarkdown(from: textView.textStorage)
+                        }
+                        attachment = table
                     }
-                    attachment = ImageTextAttachment(image: image, alt: alt, urlString: urlString, rawMarkdown: rawMarkdown)
+                case .image(let alt, let urlString, let rawMarkdown, let width):
+                    if var queue = reusableImages[rawMarkdown], !queue.isEmpty,
+                       queue[0].alt == alt, queue[0].urlString == urlString {
+                        let existing = queue.removeFirst()
+                        reusableImages[rawMarkdown] = queue
+                        attachment = existing
+                    } else {
+                        let cleaned = MarkdownParser.cleanImageURLAndTitle(urlString)
+                        let image: UIImage
+                        if let resolved = MarkdownParser.resolveImage(urlString: cleaned.url, baseURL: parent.baseURL) {
+                            let available = max(120, textView.bounds.width - textView.textContainerInset.left - textView.textContainerInset.right - 24)
+                            image = MarkdownParser.scaleImageForEditor(resolved, maxWidth: min(available, width ?? available))
+                        } else {
+                            image = MarkdownParser.placeholderImage(alt: alt)
+                        }
+                        if TypingProfiler.enabled { TypingProfiler.imageAttachmentCreateCount += 1 }
+                        attachment = ImageTextAttachment(image: image, alt: alt, urlString: urlString, rawMarkdown: rawMarkdown)
+                    }
                 case .mermaid(let source, let rawMarkdown):
                     attachment = renderedAttachment(.mermaid, source: source, fontSize: 13, rawMarkdown: rawMarkdown, location: request.range.location, in: textView)
                 case .math(let source, let rawMarkdown, let fontSize):
@@ -1643,10 +1724,17 @@ final class StyledUITextView: MarkdownEditingTextView {
     // MARK: Code language
 
     private var badgeButtons: [UIButton] = []
+    private var badgeButtonStates: [(language: String?, location: Int)] = []
     var codeBadgeButtons: [UIButton] { badgeButtons }
 
     /// An invisible button over each code block's language badge; tapping it opens the language menu.
     private func layoutCodeBadgeButtons() {
+        let start = TypingProfiler.enabled ? CFAbsoluteTimeGetCurrent() : 0
+        defer {
+            if TypingProfiler.enabled {
+                TypingProfiler.layoutCodeBadgeButtonsMs += (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+            }
+        }
         guard let layoutManager = layoutManager as? StyledLayoutManager else { return }
         let badges = layoutManager.codeBadgeRects()
         while badgeButtons.count < badges.count {
@@ -1663,10 +1751,22 @@ final class StyledUITextView: MarkdownEditingTextView {
             }
             let badge = badges[index]
             button.isHidden = false
-            button.frame = badge.rect.offsetBy(dx: textContainerInset.left, dy: textContainerInset.top).insetBy(dx: -8, dy: -6)
-            button.accessibilityLabel = "Code language: \(badge.info.title.capitalized)"
-            button.accessibilityHint = "Double-tap or click to choose code language"
-            button.menu = languageMenu(current: badge.info.language, location: badge.location)
+            let targetFrame = badge.rect.offsetBy(dx: textContainerInset.left, dy: textContainerInset.top).insetBy(dx: -8, dy: -6)
+            if button.frame != targetFrame {
+                button.frame = targetFrame
+            }
+            let state = (language: badge.info.language, location: badge.location)
+            if index >= badgeButtonStates.count {
+                button.accessibilityLabel = "Code language: \(badge.info.title.capitalized)"
+                button.accessibilityHint = "Double-tap or click to choose code language"
+                button.menu = languageMenu(current: badge.info.language, location: badge.location)
+                badgeButtonStates.append(state)
+            } else if badgeButtonStates[index].language != state.language || badgeButtonStates[index].location != state.location {
+                button.accessibilityLabel = "Code language: \(badge.info.title.capitalized)"
+                button.accessibilityHint = "Double-tap or click to choose code language"
+                button.menu = languageMenu(current: badge.info.language, location: badge.location)
+                badgeButtonStates[index] = state
+            }
         }
     }
 
@@ -1991,6 +2091,12 @@ final class StyledUITextView: MarkdownEditingTextView {
     /// Places each table attachment's SwiftUI view over the space its glyph reserves, measuring
     /// it so the reservation matches the table's real height.
     private func layoutTableViews() {
+        let start = TypingProfiler.enabled ? CFAbsoluteTimeGetCurrent() : 0
+        defer {
+            if TypingProfiler.enabled {
+                TypingProfiler.layoutTableViewsMs += (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+            }
+        }
         var current: [ObjectIdentifier: TableTextAttachment] = [:]
         textStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: textStorage.length), options: []) { value, range, _ in
             guard let table = value as? TableTextAttachment else { return }
@@ -2003,18 +2109,25 @@ final class StyledUITextView: MarkdownEditingTextView {
             if let existing = table.host {
                 host = existing
             } else {
+                if TypingProfiler.enabled { TypingProfiler.tableHostCreateCount += 1 }
                 host = UIHostingController(rootView: tableView(for: table))
                 host.view.backgroundColor = .clear
                 host.sizingOptions = []
                 table.host = host
             }
             if host.view.superview !== self { addSubview(host.view) }
-            let fitted = host.sizeThatFits(in: CGSize(width: frame.width, height: .greatestFiniteMagnitude)).height
-            if fitted > 0, abs(fitted - (table.measuredHeight ?? 0)) > 1 {
-                table.measuredHeight = fitted
-                layoutManager.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
-                needsOverlayLayout = true
-                setNeedsLayout()
+            if table.measuredHeight == nil
+                || abs((table.measuredWidth ?? -1) - frame.width) > 0.5
+                || table.measuredData != table.tableData {
+                let fitted = host.sizeThatFits(in: CGSize(width: frame.width, height: .greatestFiniteMagnitude)).height
+                table.measuredWidth = frame.width
+                table.measuredData = table.tableData
+                if fitted > 0, abs(fitted - (table.measuredHeight ?? 0)) > 1 {
+                    table.measuredHeight = fitted
+                    layoutManager.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+                    needsOverlayLayout = true
+                    setNeedsLayout()
+                }
             }
             frame.size.height = table.measuredHeight ?? frame.height
             if host.view.frame != frame { host.view.frame = frame }
