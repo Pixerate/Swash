@@ -386,16 +386,25 @@ struct StyledTextView: UIViewRepresentable {
         /// Replaces the selection with `markdown` (one undoable edit) and puts the caret after it
         /// (or selects `rawSelection` when given).
         func replaceSelection(with markdown: String, rawSelection: NSRange? = nil, in textView: StyledUITextView, actionName: String) {
-            let raw = swashRawMarkdown(from: textView.textStorage) as NSString
             let selection = rawRange(forStorage: textView.selectedRange, in: textView)
-            guard NSMaxRange(selection) <= raw.length else { return }
-            let updated = raw.replacingCharacters(in: selection, with: markdown)
-            let targetSelection = rawSelection ?? NSRange(location: selection.location + (markdown as NSString).length, length: 0)
+            replace(rawRange: selection, with: markdown, rawSelection: rawSelection, in: textView, actionName: actionName)
+        }
+
+        /// Replaces `rawRange` with `markdown` (one undoable edit) and puts the caret after it
+        /// (or selects `rawSelection` when given).
+        func replace(rawRange: NSRange, with markdown: String, rawSelection: NSRange? = nil, in textView: StyledUITextView, actionName: String) {
+            let raw = swashRawMarkdown(from: textView.textStorage) as NSString
+            let clamped = NSRange(
+                location: min(rawRange.location, raw.length),
+                length: min(rawRange.length, max(0, raw.length - min(rawRange.location, raw.length)))
+            )
+            let updated = raw.replacingCharacters(in: clamped, with: markdown)
+            let targetSelection = rawSelection ?? NSRange(location: clamped.location + (markdown as NSString).length, length: 0)
             let notifyPartner = !isUpdatingFromSwiftUI && !textView.isWritingToolsActive
             if notifyPartner, let host = partnerHost {
-                writingPartner.isPasting = (actionName == "Paste")
+                writingPartner.isPasting = (actionName == "Paste" || actionName == "Add Image" || actionName == "Add Images")
                 defer { writingPartner.isPasting = false }
-                writingPartner.willType(markdown, inRaw: selection, host: host)
+                writingPartner.willType(markdown, inRaw: clamped, host: host)
             }
             applyEdit(in: textView, newRawText: updated, rawSelection: targetSelection, actionName: actionName)
             if notifyPartner {
@@ -1619,10 +1628,26 @@ final class StyledUITextView: MarkdownEditingTextView {
         coordinator?.replaceSelection(with: "", in: self, actionName: "Cut")
     }
 
+    override func rawOffset(forStorageOffset offset: Int) -> Int {
+        coordinator?.rawRange(forStorage: NSRange(location: offset, length: 0), in: self).location ?? offset
+    }
+
+    override func rawRange(forStorageRange range: NSRange) -> NSRange {
+        coordinator?.rawRange(forStorage: range, in: self) ?? range
+    }
+
+    override func insertPastedOrDroppedMarkdown(_ markdown: String, atRawRange rawRange: NSRange?, actionName: String) {
+        guard let coordinator else { return }
+        let target = rawRange ?? coordinator.rawRange(forStorage: selectedRange, in: self)
+        coordinator.replace(rawRange: target, with: markdown, in: self, actionName: actionName)
+    }
+
     /// Rich text (HTML, RTF) is converted to Markdown and Swash's own copies paste their raw
-    /// Markdown; plain text also goes through `replaceSelection` so restyling stays in one undo step.
+    /// Markdown; image-only pasteboards save to `assets/` and insert relative links; plain text
+    /// also goes through `replaceSelection` so restyling stays in one undo step.
     override func paste(_ sender: Any?) {
         guard enterWriting(.paste, focus: true) else { return }
+        if insertImages(from: .general) { return }
         if let text = EditorClipboard.markdownForPaste(from: .general) ?? UIPasteboard.general.string,
            let coordinator = coordinator {
             coordinator.replaceSelection(with: text, in: self, actionName: "Paste")

@@ -775,10 +775,66 @@ class MarkdownEditingTextView: UITextView {
         inputDelegate?.selectionDidChange(self)
     }
 
-    // MARK: Paste
+    // MARK: Paste & Image Insertion
+
+    /// Maps a text-storage offset to a raw-Markdown offset (overridden by `StyledUITextView`).
+    func rawOffset(forStorageOffset offset: Int) -> Int { offset }
+
+    /// Maps a text-storage range to a raw-Markdown range (overridden by `StyledUITextView`).
+    func rawRange(forStorageRange range: NSRange) -> NSRange { range }
+
+    var presenterViewController: UIViewController? {
+        var responder: UIResponder? = self
+        while let next = responder?.next {
+            if let vc = next as? UIViewController { return vc }
+            responder = next
+        }
+        return window?.rootViewController
+    }
+
+    /// Inserts `markdown` at `rawRange` (or the current selection) as one undoable edit,
+    /// suppressing Writing Partner warnings. Overridden by `StyledUITextView`.
+    func insertPastedOrDroppedMarkdown(_ markdown: String, atRawRange rawRange: NSRange?, actionName: String) {
+        let currentLength = (text as NSString).length
+        let target: NSRange
+        if let rawRange {
+            let loc = max(0, min(rawRange.location, currentLength))
+            let len = max(0, min(rawRange.length, currentLength - loc))
+            target = NSRange(location: loc, length: len)
+        } else {
+            target = selectedRange
+        }
+        if writingPartnerHost != nil {
+            writingPartner?.isPasting = true
+        }
+        defer { writingPartner?.isPasting = false }
+        guard delegate?.textView?(self, shouldChangeTextIn: target, replacementText: markdown) ?? true else { return }
+        replaceUndoably(target, with: markdown, actionName: actionName)
+        delegate?.textViewDidChange?(self)
+        refreshFormattingBarState()
+        scrollRangeToVisible(selectedRange)
+    }
+
+    /// Saves and inserts images from `pasteboard` when it holds image data (and not text or Swash Markdown).
+    func insertImages(from pasteboard: UIPasteboard) -> Bool {
+        guard IOSImageInsertion.hasPasteableImages(on: pasteboard) else { return false }
+        let selectionRawRange = rawRange(forStorageRange: selectedRange)
+        let documentURL = baseURL
+        Task { @MainActor [weak self] in
+            guard let items = await IOSImageInsertion.loadPasteboardItems(from: pasteboard), !items.isEmpty else { return }
+            guard let self else { return }
+            let actionName = items.count == 1 ? "Add Image" : "Add Images"
+            IOSImageInsertion.storeAndFormat(items, documentURL: documentURL, presenter: self.presenterViewController) { [weak self] markdown in
+                guard let self, let markdown else { return }
+                self.insertPastedOrDroppedMarkdown(markdown, atRawRange: selectionRawRange, actionName: actionName)
+            }
+        }
+        return true
+    }
 
     override func paste(_ sender: Any?) {
         guard enterWriting(.paste, focus: true) else { return }
+        if insertImages(from: .general) { return }
         performTrackedPaste { super.paste(sender) }
     }
 
@@ -789,11 +845,22 @@ class MarkdownEditingTextView: UITextView {
 
     /// UITextView offers Paste only while editable. While reading it's offered when there's text or
     /// an image to paste, and pasting enters writing first (READING_AND_WRITING_PLAN.md 1.2).
+    /// Also returns true while editable when the pasteboard holds only images (plain-text UITextView
+    /// otherwise hides Paste for image-only clipboards).
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(paste(_:)) {
+            if !isEditable {
+                guard controller?.activity?.canWrite == true else { return false }
+                let pasteboard = UIPasteboard.general
+                return pasteboard.hasStrings || IOSImageInsertion.hasPasteableImages(on: pasteboard)
+            }
+            if IOSImageInsertion.hasPasteableImages(on: .general) {
+                return true
+            }
+        }
         if !isEditable, controller?.activity?.canWrite == true,
-           action == #selector(paste(_:)) || action == #selector(pasteAndMatchStyle(_:)) {
-            let pasteboard = UIPasteboard.general
-            return action == #selector(paste(_:)) ? pasteboard.hasStrings || pasteboard.hasImages : pasteboard.hasStrings
+           action == #selector(pasteAndMatchStyle(_:)) {
+            return UIPasteboard.general.hasStrings
         }
         return super.canPerformAction(action, withSender: sender)
     }
@@ -2729,18 +2796,9 @@ final class IOSImagePickerCoordinator: NSObject, PHPickerViewControllerDelegate,
                 self.onCancel()
                 return
             }
-            let suggestedName = provider.suggestedName
-            if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { [weak self] data, _ in
-                    Task { @MainActor in
-                        guard let self else { return }
-                        if let data, !data.isEmpty {
-                            self.insertData(data, suggestedName: suggestedName, preferredExtension: "png")
-                        } else {
-                            self.onFallback()
-                        }
-                    }
-                }
+            let items = await IOSImageInsertion.loadItems(from: [provider])
+            if case .data(let data, let ext, let name) = items.first {
+                self.insertData(data, suggestedName: name, preferredExtension: ext)
             } else {
                 self.onFallback()
             }
@@ -2756,10 +2814,18 @@ final class IOSImagePickerCoordinator: NSObject, PHPickerViewControllerDelegate,
             let accessed = url.startAccessingSecurityScopedResource()
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             do {
-                let data = try Data(contentsOf: url)
+                let rawData = try Data(contentsOf: url)
                 let name = url.deletingPathExtension().lastPathComponent
-                let ext = url.pathExtension.isEmpty ? "png" : url.pathExtension
-                self.insertData(data, suggestedName: name, preferredExtension: ext)
+                let sourceType = UTType(filenameExtension: url.pathExtension)
+                let normalized = await Task.detached(priority: .userInitiated) {
+                    IOSImageInsertion.normalizeImageData(rawData, sourceType: sourceType)
+                }.value
+                if let normalized {
+                    self.insertData(normalized.data, suggestedName: name, preferredExtension: normalized.extension)
+                } else {
+                    let ext = url.pathExtension.isEmpty ? "png" : url.pathExtension
+                    self.insertData(rawData, suggestedName: name, preferredExtension: ext)
+                }
             } catch {
                 self.onFallback()
             }
@@ -2777,6 +2843,7 @@ final class IOSImagePickerCoordinator: NSObject, PHPickerViewControllerDelegate,
             onFallback()
             return
         }
+        FolderAccessManager.shared.ensureAccess(for: documentURL.deletingLastPathComponent())
         do {
             let savedURL = try Self.writeImageData(
                 data,
@@ -2794,30 +2861,16 @@ final class IOSImagePickerCoordinator: NSObject, PHPickerViewControllerDelegate,
 
     /// Writes `data` into the document's assets folder beside `documentURL` with a unique filename.
     static func writeImageData(_ data: Data, besides documentURL: URL, name: String?, extension ext: String, date: Date = Date()) throws -> URL {
-        let folderName = (UserDefaults.standard.string(forKey: "imageAssetsFolder") ?? "assets")
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/ ").union(.whitespacesAndNewlines))
-        let parentFolder = documentURL.deletingLastPathComponent()
-        let destinationFolder = folderName.isEmpty ? parentFolder : parentFolder.appendingPathComponent(folderName, isDirectory: true)
-        try FileManager.default.createDirectory(at: destinationFolder, withIntermediateDirectories: true)
-
-        let baseName: String
-        if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            baseName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        } else {
-            let formatter = DateFormatter()
-            formatter.dateFormat = "yyyyMMdd-HHmmss"
-            baseName = "Image-\(formatter.string(from: date))"
-        }
-
-        let cleanExt = ext.isEmpty ? "png" : ext
-        var candidate = destinationFolder.appendingPathComponent("\(baseName).\(cleanExt)")
-        var suffix = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = destinationFolder.appendingPathComponent("\(baseName)-\(suffix).\(cleanExt)")
-            suffix += 1
-        }
-        try data.write(to: candidate, options: .atomic)
-        return candidate
+        try ImageAssetStore.writeImageData(
+            data,
+            besides: documentURL,
+            name: name,
+            defaultNamePrefix: "Image-",
+            dateFormat: "yyyyMMdd-HHmmss",
+            extension: ext,
+            separator: "-",
+            date: date
+        )
     }
 }
 /// The partner tap's delegate: only taps on a mark, alongside UIKit's own taps.
