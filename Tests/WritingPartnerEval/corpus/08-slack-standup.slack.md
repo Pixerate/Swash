@@ -13,3 +13,4 @@
 *blockers*
 - nothing blocking right now, ok to merge the account gate PR on monday or in january whenever you're ready
 - let's check the afternoon test pass together, ping me or <@U67890> if you'd like to pair
+- we'll share the shell snippets on Wed morning once we're ready, she'll review the logs and he'll merge if we'd already tested it

@@ -64,7 +64,7 @@ expect("It doesnt matter, ", "It doesn't matter, ")
 expect("Dont go ", "Don't go ")
 expect("DONT STOP ", "DON'T STOP ")
 expect("Well im here ", "Well, I'm here ")
-expect("Its fine, well see ", "It's fine, well see ") // predicate adjective before comma
+expect("Its fine, well see ", "It's fine, we'll see ") // predicate adjective before comma + we'll
 expect("its really interesting ", "It's really interesting ")
 expect("I think its a good day ", "I think it's a good day ")
 expect("its going well ", "It's going well ")
@@ -134,6 +134,143 @@ expect("| its easy | wont go | lets check |\n", "| its easy | wont go | lets che
 expect("[its easy](https://example.com/wont/lets) ", "[its easy](https://example.com/wont/lets) ")
 expect("iPhone is here ", "iPhone is here ")
 expect("Ask McDonalds now ", "Ask McDonalds now ")
+
+// SWA-152: homograph contractions (well -> we'll, were -> we're, shell -> she'll, hell -> he'll, wed -> we'd)
+// Positive restorations
+expect("well see ", "We'll see ")
+expect("well be there ", "We'll be there ")
+expect("I think well need ", "I think we'll need ")
+expect("well just ship ", "We'll just ship ")
+expect("well run the tests ", "We'll run the tests ")
+expect("WELL GO ", "WE'LL GO ")
+
+expect("were going ", "We're going ")
+expect("I think were working ", "I think we're working ")
+expect("were not sure ", "We're not sure ")
+expect("were still testing ", "We're still testing ")
+expect("were ready.\n", "We're ready.\n")
+expect("were happy to help ", "We're happy to help ")
+expect("were about to ship ", "We're about to ship ")
+expect("were all going ", "We're all going ")
+
+expect("shell be here ", "She'll be here ")
+expect("I think shell join ", "I think she'll join ")
+expect("shell probably send ", "She'll probably send ")
+expect("If she's free, shell come ", "If she's free, she'll come ")
+
+expect("hell fix it ", "He'll fix it ")
+expect("I hope hell arrive ", "I hope he'll arrive ")
+expect("hell never forget ", "He'll never forget ")
+expect("If asked, hell help ", "If asked, he'll help ")
+
+expect("wed like to ", "We'd like to ")
+expect("wed better go ", "We'd better go ")
+expect("wed rather stay ", "We'd rather stay ")
+expect("wed been waiting ", "We'd been waiting ")
+expect("wed already tested ", "We'd already tested ")
+expect("I thought wed seen ", "I thought we'd seen ")
+expect("wed just finished ", "We'd just finished ")
+
+// SWA-152 negative homograph traps (must remain untouched)
+expect("That works well ", "That works well ")
+expect("as well ", "As well ")
+expect("You might as well go ", "You might as well go ")
+expect("How well do you know ", "How well do you know ")
+expect("Well actually we should go ", "Well, actually we should go ")
+expect("Well done.\n", "Well done.\n")
+expect("Well said.\n", "Well said.\n")
+expect("Well put.\n", "Well put.\n")
+expect("Well known fact ", "Well known fact ")
+expect("a deep well ", "A deep well ")
+expect("Tears well up ", "Tears well up ")
+expect("Get well soon ", "Get well soon ")
+expect("It's a well-placed quote ", "It's a well-placed quote ")
+
+expect("They were going ", "They were going ")
+expect("People were happy ", "People were happy ")
+expect("The tests were running ", "The tests were running ")
+expect("The files that were missing ", "The files that were missing ")
+expect("They came in and were talking ", "They came in and were talking ")
+expect("Tests failed, but were passing ", "Tests failed, but were passing ")
+expect("More than were needed ", "More than were needed ")
+expect("Were you going home\n", "Were you going home?\n")
+expect("Were they ready yet\n", "Were they ready yet?\n")
+expect("Were the tests passing\n", "Were the tests passing?\n")
+expect("Were there any left\n", "Were there any left?\n")
+expect("Were new tests added\n", "Were new tests added?\n")
+expect("If I were going ", "If I were going ")
+
+expect("source code, shell commands, and ", "Source code, shell commands, and ")
+expect("I've tested shell snippets ", "I've tested shell snippets ")
+expect("Shell script runner ", "Shell script runner ")
+expect("Shell prompt formatting ", "Shell prompt formatting ")
+expect("Shell access is off ", "Shell access is off ")
+expect("Shell check passed ", "Shell check passed ")
+expect("a sea shell ", "A sea shell ")
+expect("to shell peas ", "To shell peas ")
+
+expect("What the hell ", "What the hell ")
+expect("Go to hell ", "Go to hell ")
+expect("Oh hell no ", "Oh hell no ")
+expect("Hell yeah ", "Hell yeah ")
+expect("Dependency hell is real ", "Dependency hell is real ")
+expect("When hell freezes over ", "When hell freezes over ")
+expect("All hell broke loose ", "All hell broke loose ")
+
+expect("on Wed morning ", "On Wed morning ")
+expect("Mon, Tue, Wed, Thu ", "Mon, Tue, Wed, Thu ")
+expect("Wed 15 Jan ", "Wed 15 Jan ")
+expect("Wed standup notes ", "Wed standup notes ")
+expect("Wed release checklist ", "Wed release checklist ")
+expect("They wed in June ", "They wed in June ")
+expect("to wed her ", "To wed her ")
+
+// SWA-152 Slack Chat voice parity & curly quotes composition
+expect("well see ", "we'll see ", flavor: .slack)
+expect("were ready.\n", "we're ready.\n", flavor: .slack)
+expect("shell join ", "she'll join ", flavor: .slack)
+expect("hell fix ", "he'll fix ", flavor: .slack)
+expect("wed better ", "we'd better ", flavor: .slack)
+expect("well see ", "We’ll see ", isActive: { _ in true })
+expect("were going ", "We’re going ", isActive: { _ in true })
+expect("shell join ", "She’ll join ", isActive: { _ in true })
+expect("hell fix ", "He’ll fix ", isActive: { _ in true })
+expect("wed better ", "We’d better ", isActive: { _ in true })
+
+// SWA-152 Nil-tagger Simulator fallback
+expect("well see ", "Well see ", tagger: emptyTagger)
+expect("were going ", "Were going ", tagger: emptyTagger)
+expect("shell join ", "Shell join ", tagger: emptyTagger)
+expect("hell fix ", "Hell fix ", tagger: emptyTagger)
+expect("wed like ", "Wed like ", tagger: emptyTagger)
+
+// SWA-152 Protected Markdown contexts
+expect("See `well see` ", "See `well see` ")
+expect("See `were going` ", "See `were going` ")
+expect("See `shell join` ", "See `shell join` ")
+expect("See `hell fix` ", "See `hell fix` ")
+expect("See `wed like` ", "See `wed like` ")
+expect("See $well see$ ", "See $well see$ ")
+expect("| well see | were going | shell join |\n", "| well see | were going | shell join |\n")
+expect("[well see](https://example.com/were/shell/hell/wed) ", "[well see](https://example.com/were/shell/hell/wed) ")
+
+// SWA-152 Pause-tier reviewEdits
+do {
+    let reviewInput = "Well see. Were going. Shell join. Hell fix. Wed like to "
+    let reviewNS = reviewInput as NSString
+    let reviewRange = NSRange(location: 0, length: reviewNS.length)
+    let reviewDoc = MarkdownDocument.parse(reviewInput, flavor: .github)
+    let suggestions = PunctuateVoice.reviewEdits(
+        text: reviewInput, range: reviewRange, document: reviewDoc, flavor: .github,
+        caret: nil, isActive: { !$0.isTypography }, spellingCorrection: nil, misspellings: { _, _ in [] }
+    )
+    let pairs = suggestions.map { "\($0.original)→\($0.replacement)" }
+    check(
+        pairs.contains("Well→We'll") && pairs.contains("Were→We're") && pairs.contains("Shell→She'll")
+            && pairs.contains("Hell→He'll") && pairs.contains("Wed→We'd"),
+        "reviewEdits restores all five homographs, got: \(pairs)"
+    )
+}
 
 // SWA-106 / #265: it's -> its before a noun (typing tier)
 expect("the dog wagged it's tail ", "The dog wagged its tail ")
