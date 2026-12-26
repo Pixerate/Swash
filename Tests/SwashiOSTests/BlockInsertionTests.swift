@@ -101,9 +101,23 @@ final class BlockInsertionTests: XCTestCase {
         XCTAssertFalse(e.text.contains("\u{2014}"))
         XCTAssertEqual(e.attachments().compactMap { $0.attachment as? TableTextAttachment }.count, 1, "the inserted table is collapsed")
         XCTAssertTrue(e.textView.undoManager?.canUndo ?? false)
-        // Not undone here: the restyle that collapses the table into an attachment isn't an undo
-        // step, so undoing the insert replays a range that no longer exists (NSRangeException).
-        // One-step undo in Edit Text is covered by the callout below.
+        e.textView.undoManager?.undo()
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, "Intro\n\nOutro")
+        XCTAssertEqual(e.attachments().compactMap { $0.attachment as? TableTextAttachment }.count, 0)
+        XCTAssertTrue(e.textView.undoManager?.canRedo ?? false)
+
+        e.textView.undoManager?.redo()
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, "Intro\n\n| Column 1 | Column 2 |\n| --- | --- |\n|  |  |\n\nOutro")
+        XCTAssertEqual(e.attachments().compactMap { $0.attachment as? TableTextAttachment }.count, 1)
+        XCTAssertTrue(e.textView.undoManager?.canUndo ?? false)
+
+        e.textView.undoManager?.undo()
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, "Intro\n\nOutro")
+        XCTAssertEqual(e.attachments().compactMap { $0.attachment as? TableTextAttachment }.count, 0)
+        XCTAssertTrue(e.textView.undoManager?.canRedo ?? false)
     }
 
     func testFormattedModeCalloutSubOptionAndImageFallback() throws {
@@ -126,6 +140,18 @@ final class BlockInsertionTests: XCTestCase {
         // Edit Text collapses the image into an attachment, so the caret can't sit inside its
         // parentheses as it does in Source
         XCTAssertEqual(e.text, "![Image]()")
+        XCTAssertEqual(e.attachments().compactMap { $0.attachment as? ImageTextAttachment }.count, 1)
+
+        e.textView.undoManager?.undo()
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, "")
+        XCTAssertEqual(e.attachments().compactMap { $0.attachment as? ImageTextAttachment }.count, 0)
+        XCTAssertTrue(e.textView.undoManager?.canRedo ?? false)
+
+        e.textView.undoManager?.redo()
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, "![Image]()")
+        XCTAssertEqual(e.attachments().compactMap { $0.attachment as? ImageTextAttachment }.count, 1)
     }
 
     // MARK: - Source Mode (SourceTextView / MarkdownEditingTextView)
@@ -276,6 +302,20 @@ final class BlockInsertionTests: XCTestCase {
         e.textView.handleInsertTable(tableConfig, at: 6)
         e.pumpUntilStyled()
 
+        XCTAssertEqual(
+            e.text,
+            "Intro\n\n| Column 1 | Column 2 | Column 3 |\n| :---: | :---: | :---: |\n|  |  |  |\n|  |  |  |\n\nOutro"
+        )
+        XCTAssertEqual(e.attachments().compactMap { $0.attachment as? TableTextAttachment }.count, 1)
+
+        e.textView.undoManager?.undo()
+        e.pumpUntilStyled()
+        XCTAssertEqual(e.text, "Intro\n\nOutro")
+        XCTAssertEqual(e.attachments().compactMap { $0.attachment as? TableTextAttachment }.count, 0)
+        XCTAssertTrue(e.textView.undoManager?.canRedo ?? false)
+
+        e.textView.undoManager?.redo()
+        e.pumpUntilStyled()
         XCTAssertEqual(
             e.text,
             "Intro\n\n| Column 1 | Column 2 | Column 3 |\n| :---: | :---: | :---: |\n|  |  |  |\n|  |  |  |\n\nOutro"

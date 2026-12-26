@@ -2810,6 +2810,18 @@ final class StyledTextViewTests: XCTestCase {
             XCTAssertEqual(e.text, tableExpected)
             XCTAssertEqual(swashRawMarkdown(from: e.storage), tableExpected)
             XCTAssertEqual(e.attachments().compactMap { $0.attachment as? TableTextAttachment }.count, 1)
+
+            XCTAssertTrue(undoManager.canUndo)
+            undoManager.undo()
+            e.pumpUntilStyled()
+            XCTAssertEqual(e.text, initial)
+            XCTAssertEqual(e.attachments().compactMap { $0.attachment as? TableTextAttachment }.count, 0)
+            XCTAssertTrue(undoManager.canRedo)
+
+            undoManager.redo()
+            e.pumpUntilStyled()
+            XCTAssertEqual(e.text, tableExpected)
+            XCTAssertEqual(e.attachments().compactMap { $0.attachment as? TableTextAttachment }.count, 1)
         }
 
         // 2. SourceTextView: fresh, after a smart-punctuation field held focus, and typeFromBar("---")
