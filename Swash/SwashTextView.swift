@@ -39,6 +39,61 @@ final class TextRevealRequest {
     }
 }
 
+/// Weak registry mapping open document and folder windows to their live `SwashEditorController`
+/// so Cocoa Scripting (`NSDocument` / `NSWindow`) can read and move the editor selection without
+/// coupling `SwashQuickLookExtension` to `SwashAppleScript.swift`.
+@MainActor
+enum SwashEditorWindowRegistry {
+    private final class Entry {
+        weak var window: NSWindow?
+        weak var editor: SwashEditorController?
+
+        init(window: NSWindow, editor: SwashEditorController) {
+            self.window = window
+            self.editor = editor
+        }
+    }
+
+    private static var entries: [Entry] = []
+
+    private static func prune() {
+        entries.removeAll { $0.window == nil || $0.editor == nil }
+    }
+
+    static func register(window: NSWindow, editor: SwashEditorController) {
+        prune()
+        if let existing = entries.first(where: { $0.window === window }) {
+            existing.editor = editor
+        } else {
+            entries.append(Entry(window: window, editor: editor))
+        }
+    }
+
+    static func unregister(window: NSWindow) {
+        entries.removeAll { $0.window == nil || $0.editor == nil || $0.window === window }
+    }
+
+    static func editor(for window: NSWindow) -> SwashEditorController? {
+        prune()
+        return entries.first(where: { $0.window === window })?.editor
+    }
+
+    static func editor(for document: NSDocument) -> SwashEditorController? {
+        prune()
+        let docWindows = document.windowControllers.compactMap(\.window)
+        if let match = entries.first(where: { entry in
+            guard let win = entry.window else { return false }
+            return docWindows.contains(where: { $0 === win })
+        }) {
+            return match.editor
+        }
+        return entries.first(where: { entry in
+            guard let win = entry.window else { return false }
+            return NSDocumentController.shared.document(for: win) === document
+        })?.editor
+    }
+}
+
 nonisolated private struct NoteLinkHandlerKey: EnvironmentKey {
     static let defaultValue: NoteLinkHandler? = nil
 }
@@ -389,6 +444,58 @@ final class SwashEditorController {
         let storage = coordinator.storageRange(forRaw: range, in: textView)
         textView.setSelectedRange(storage)
         textView.scrollRangeToVisible(storage)
+    }
+
+    /// Clamps `range` to valid UTF-16 bounds of `rawText` without splitting a grapheme cluster (e.g. emoji).
+    static func clampedRawRange(_ range: NSRange, in rawText: String) -> NSRange {
+        let ns = rawText as NSString
+        let total = ns.length
+        var start = min(max(0, range.location), total)
+        let maxLen = total - start
+        var end = start + min(max(0, range.length), maxLen)
+
+        if start > 0 && start < total {
+            let seq = ns.rangeOfComposedCharacterSequence(at: start)
+            if seq.location < start { start = seq.location }
+        }
+        if end < start { end = start }
+        if end > start && end < total {
+            let seq = ns.rangeOfComposedCharacterSequence(at: end - 1)
+            if NSMaxRange(seq) > end { end = min(total, NSMaxRange(seq)) }
+        }
+        return NSRange(location: start, length: end - start)
+    }
+
+    /// Current selection in raw-Markdown UTF-16 offsets, or nil if no editor is attached.
+    var scriptingSelection: NSRange? {
+        guard let textView = textView, let coordinator = coordinator else { return nil }
+        return coordinator.rawRange(forStorage: textView.selectedRange(), in: textView)
+    }
+
+    /// Currently selected raw Markdown substring, or nil if no editor is attached.
+    var scriptingSelectedText: String? {
+        guard let range = scriptingSelection, let rawText = currentRawText else { return nil }
+        let clamped = Self.clampedRawRange(range, in: rawText)
+        return (rawText as NSString).substring(with: clamped)
+    }
+
+    /// Sets the selection in raw-Markdown UTF-16 offsets, scrolls it into view, and makes the
+    /// text view first responder in its window without activating the app or entering writing mode.
+    @discardableResult
+    func setScriptingSelection(rawRange: NSRange) -> NSRange? {
+        guard let textView = textView, let coordinator = coordinator else { return nil }
+        let rawText = coordinator.rawText(of: textView)
+        let clamped = Self.clampedRawRange(rawRange, in: rawText)
+        let storage = coordinator.storageRange(forRaw: clamped, in: textView)
+        if textView.textStorage?.length == 0 && !rawText.isEmpty {
+            coordinator.pendingRawSelection = clamped
+        }
+        if let window = textView.window, window.firstResponder !== textView {
+            window.makeFirstResponder(textView)
+        }
+        textView.setSelectedRange(storage)
+        textView.scrollRangeToVisible(storage)
+        return clamped
     }
 
     /// Accepts the active writing-partner suggestion in the attached editor, if any.
@@ -2011,7 +2118,7 @@ struct SwashTextView: NSViewRepresentable {
         /// Code-block ranges in storage coordinates, refreshed on every styling pass (used by spellcheck).
         private var cachedStorageCodeBlocks: [NSRange] = []
         /// Raw-markdown selection to restore after the next styling pass.
-        private var pendingRawSelection: NSRange? = nil
+        fileprivate var pendingRawSelection: NSRange? = nil
         private var editGeneration = 0
         private var highlightedGeneration = -1
         

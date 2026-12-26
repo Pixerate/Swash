@@ -181,4 +181,99 @@ final class SwashConvertHTMLCommand: NSScriptCommand {
         return SwashShortcutsEngine.convertHTMLToMarkdown(html, sourceURL: sourceURL, includeSourceLink: sourceURL != nil)
     }
 }
+
+// MARK: - Window & Document Selection (SWA-180)
+
+@MainActor
+private enum SwashScriptingSelectionBridge {
+    static func selection(for editor: SwashEditorController?) -> [NSNumber] {
+        guard let range = editor?.scriptingSelection else {
+            reportNoEditor()
+            return []
+        }
+        return [NSNumber(value: range.location), NSNumber(value: range.length)]
+    }
+
+    static func setSelection(_ value: [NSNumber], for editor: SwashEditorController?) {
+        guard let editor else {
+            reportNoEditor()
+            return
+        }
+        guard value.count == 2 else {
+            reportInvalidRange()
+            return
+        }
+        let location = value[0].intValue
+        let length = value[1].intValue
+        guard location >= 0, length >= 0 else {
+            reportInvalidRange()
+            return
+        }
+        _ = editor.setScriptingSelection(rawRange: NSRange(location: location, length: length))
+    }
+
+    static func selectedText(for editor: SwashEditorController?) -> String {
+        guard let text = editor?.scriptingSelectedText else {
+            reportNoEditor()
+            return ""
+        }
+        return text
+    }
+
+    private static func reportInvalidRange() {
+        if let command = NSScriptCommand.current() {
+            command.scriptErrorNumber = NSArgumentsWrongScriptError
+            command.scriptErrorString = "selection must be a list of two non-negative integers {location, length}."
+        }
+    }
+
+    private static func reportNoEditor() {
+        if let command = NSScriptCommand.current() {
+            command.scriptErrorNumber = NSReceiverEvaluationScriptError
+            command.scriptErrorString = "This window has no active Markdown editor."
+        }
+    }
+}
+
+extension NSDocument {
+    @objc var swashSelection: [NSNumber] {
+        get {
+            MainActor.assumeIsolated {
+                SwashScriptingSelectionBridge.selection(for: SwashEditorWindowRegistry.editor(for: self))
+            }
+        }
+        set {
+            MainActor.assumeIsolated {
+                SwashScriptingSelectionBridge.setSelection(newValue, for: SwashEditorWindowRegistry.editor(for: self))
+            }
+        }
+    }
+
+    @objc var swashSelectedText: String {
+        MainActor.assumeIsolated {
+            SwashScriptingSelectionBridge.selectedText(for: SwashEditorWindowRegistry.editor(for: self))
+        }
+    }
+}
+
+extension NSWindow {
+    @objc var swashSelection: [NSNumber] {
+        get {
+            MainActor.assumeIsolated {
+                SwashScriptingSelectionBridge.selection(for: SwashEditorWindowRegistry.editor(for: self))
+            }
+        }
+        set {
+            MainActor.assumeIsolated {
+                SwashScriptingSelectionBridge.setSelection(newValue, for: SwashEditorWindowRegistry.editor(for: self))
+            }
+        }
+    }
+
+    @objc var swashSelectedText: String {
+        MainActor.assumeIsolated {
+            SwashScriptingSelectionBridge.selectedText(for: SwashEditorWindowRegistry.editor(for: self))
+        }
+    }
+}
 #endif

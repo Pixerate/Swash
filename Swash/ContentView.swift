@@ -239,6 +239,7 @@ struct ContentView: View {
             if let url = effectiveBaseURL { RecentlyClosedDocuments.shared.push(url) }
             if QuickCaptureController.shared.target?.window === window { QuickCaptureController.shared.target = nil }
             DocumentSaveRecovery.unregisterWindow(window)
+            SwashEditorWindowRegistry.unregister(window: window)
         }
         .sheet(isPresented: $showConflictSheet) {
             if let url = effectiveBaseURL {
@@ -418,6 +419,9 @@ struct ContentView: View {
             refreshWindowDocumentURL()
             updateDraftName()
             registerSaveRecoveryIfNeeded()
+            if let window {
+                SwashEditorWindowRegistry.register(window: window, editor: editor)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { notification in
             if let window = window, notification.object as? NSWindow === window {
