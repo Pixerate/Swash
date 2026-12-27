@@ -9,10 +9,12 @@
 //
 
 #if os(iOS)
+import OSLog
 import UIKit
 
 @MainActor
 enum DocumentOpener {
+    private static let logger = Logger(subsystem: "com.pixerate.Swash", category: "DocumentOpener")
     /// Shared with the share extension, which leaves notes in its `Inbox` folder.
     nonisolated static let appGroupIdentifier = "group.com.pixerate.Swash.shared"
     /// Posted when saving an open `UIDocument` fails (e.g., on backgrounding or fold transition).
@@ -95,6 +97,62 @@ enum DocumentOpener {
         // Opens for writing with the keyboard up, though it has text (READING_AND_WRITING_PLAN.md 1.3)
         if opensForWriting { DocumentCreation.register(file) }
         return file
+    }
+
+    /// When the New Document in progress started: a second tap meanwhile would make a second note.
+    private static var newDocumentStarted: Date?
+
+    /// The New Document button: makes an empty note beside the open document at `neighbour` and
+    /// opens it for writing.
+    static func openNewDocument(beside neighbour: URL?) async {
+        if let started = newDocumentStarted, Date().timeIntervalSince(started) < 15 { return }
+        let started = Date()
+        newDocumentStarted = started
+        defer { if newDocumentStarted == started { newDocumentStarted = nil } }
+        guard let file = await createDocument(beside: neighbour) else { return }
+        await saveOpenDocuments()
+        guard let browser = documentBrowser() else { return }
+        hasRequestedOpen = true
+        // The browser made the URL (or it's in Swash's own folder), so it needs no revealing first
+        pick(file, in: browser)
+    }
+
+    /// Makes an empty note beside the document at `neighbour`, registered to open for writing. The
+    /// document browser moves it into place, as it does for Create Document: only it may write to
+    /// that folder (iCloud Drive, another provider), it picks a free name, and it marks the note as
+    /// used, which is what lists it in Recents (GOTCHAS #227). With no neighbour, or if the browser
+    /// can't put a file there, the note goes in the app's Documents folder.
+    static func createDocument(beside neighbour: URL?) async -> URL? {
+        if let neighbour, let imported = await importNewDocument(beside: neighbour) {
+            DocumentCreation.register(imported)
+            return imported
+        }
+        return try? createDocument(text: "")
+    }
+
+    /// Replaced in tests: the browser runs in another process.
+    static var importHandler: (_ file: URL, _ neighbour: URL) async -> URL? = { file, neighbour in
+        guard let browser = documentBrowser() else { return nil }
+        return await withCheckedContinuation { continuation in
+            browser.importDocument(at: file, nextToDocumentAt: neighbour, mode: .move) { url, error in
+                if let error { logger.error("New Document beside the open one failed: \(error.localizedDescription, privacy: .public)") }
+                continuation.resume(returning: error == nil ? url : nil)
+            }
+        }
+    }
+
+    private static func importNewDocument(beside neighbour: URL) async -> URL? {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("New-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("Untitled.md")
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data().write(to: file)
+        } catch {
+            return nil
+        }
+        return await importHandler(file, neighbour)
     }
 
     /// Whether the share extension left notes that `importInbox()` will open.
@@ -368,12 +426,8 @@ enum DocumentOpener {
         let accessing = url.startAccessingSecurityScopedResource()
         let local = (try? documentsFolder).map { url.standardizedFileURL.path.hasPrefix($0.standardizedFileURL.path) } ?? false
         if local {
-            browser.delegate?.documentBrowser?(browser, didPickDocumentsAt: [url])
-            if accessing {
-                DispatchQueue.main.async {
-                    url.stopAccessingSecurityScopedResource()
-                }
-            }
+            if accessing { url.stopAccessingSecurityScopedResource() }
+            pick(url, in: browser)
             return
         }
         browser.revealDocument(at: url, importIfNeeded: false) { revealed, error in
@@ -382,6 +436,14 @@ enum DocumentOpener {
                 guard let revealed = revealed, error == nil else { return }
                 browser.delegate?.documentBrowser?(browser, didPickDocumentsAt: [revealed])
             }
+        }
+    }
+
+    private static func pick(_ url: URL, in browser: UIDocumentBrowserViewController) {
+        let accessing = url.startAccessingSecurityScopedResource()
+        browser.delegate?.documentBrowser?(browser, didPickDocumentsAt: [url])
+        if accessing {
+            DispatchQueue.main.async { url.stopAccessingSecurityScopedResource() }
         }
     }
 
