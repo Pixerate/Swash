@@ -42,6 +42,7 @@ final class DocumentOpenerTests: XCTestCase {
     private var endBackgroundTaskCount = 0
     private var nextBackgroundTaskID = 100
     private var stubbedOpenDocuments: [UIDocument] = []
+    private let originalImportHandler = DocumentOpener.importHandler
 
     override func setUpWithError() throws {
         try super.setUpWithError()
@@ -68,6 +69,7 @@ final class DocumentOpenerTests: XCTestCase {
             UIApplication.shared.endBackgroundTask(taskID)
         }
         DocumentOpener.saveDocumentsHandler = { await DocumentOpener.save($0) }
+        DocumentOpener.importHandler = originalImportHandler
         beginBackgroundTaskCount = 0
         endBackgroundTaskCount = 0
         nextBackgroundTaskID = 100
@@ -186,6 +188,48 @@ final class DocumentOpenerTests: XCTestCase {
         XCTAssertEqual(content, "Note content from share extension")
 
         try? FileManager.default.removeItem(at: note)
+    }
+
+    // MARK: New Document in an open document (GOTCHAS #227)
+
+    func testNewDocumentGoesBesideTheOpenOne() async throws {
+        DocumentCreation.clearForTesting()
+        let open = tempFolder.appendingPathComponent("Open.md")
+        let destination = tempFolder.appendingPathComponent("Untitled 2.md")
+        var staged: URL?
+        DocumentOpener.importHandler = { file, neighbour in
+            XCTAssertEqual(neighbour, open)
+            XCTAssertEqual(file.lastPathComponent, "Untitled.md")
+            XCTAssertEqual(try? Data(contentsOf: file), Data())
+            staged = file
+            try? FileManager.default.moveItem(at: file, to: destination)
+            return destination
+        }
+
+        let created = await DocumentOpener.createDocument(beside: open)
+
+        XCTAssertEqual(created, destination)
+        XCTAssertTrue(DocumentCreation.claim(destination), "It opens for writing")
+        let stagingFolder = try XCTUnwrap(staged).deletingLastPathComponent()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stagingFolder.path))
+    }
+
+    func testNewDocumentFallsBackToDocumentsWhenItCannotGoBesideTheOpenOne() async throws {
+        DocumentCreation.clearForTesting()
+        var staged: URL?
+        DocumentOpener.importHandler = { file, _ in
+            staged = file
+            return nil
+        }
+
+        let result = await DocumentOpener.createDocument(beside: tempFolder.appendingPathComponent("Open.md"))
+        let created = try XCTUnwrap(result)
+        defer { try? FileManager.default.removeItem(at: created) }
+
+        XCTAssertEqual(created.deletingLastPathComponent().standardizedFileURL,
+                       try DocumentOpener.documentsFolder.standardizedFileURL)
+        XCTAssertTrue(DocumentCreation.claim(created))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(staged).path))
     }
 
     // MARK: New documents open for writing (READING_AND_WRITING_PLAN.md section 1.3)

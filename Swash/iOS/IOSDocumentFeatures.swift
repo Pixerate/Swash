@@ -1166,6 +1166,8 @@ struct IOSDocumentToolbar: ToolbarContent {
     let editor: IOSEditorController
     /// The document, for the partner switch's mode (GOTCHAS #208).
     let document: DocumentActivityModel
+    /// The open document's file: New Document puts the new note beside it.
+    var fileURL: URL?
     let regularWidth: Bool
     /// Whether the document is being written. Writing-only controls (the partner switch, undo,
     /// the writing aids) are left out while it's read, not shown disabled.
@@ -1255,18 +1257,12 @@ struct IOSDocumentToolbar: ToolbarContent {
         IOSDocumentMoreMenuContent.Actions(
             outline: { model.showOutlineSheet(text: text, editor: editor) },
             info: { model.showInfo(text: text, editor: editor) },
-            newDocument: { IOSDocumentToolbar.createNewDocument() },
+            newDocument: { Task { await DocumentOpener.openNewDocument(beside: fileURL) } },
             find: { editor.find() },
             undo: { editor.undo() },
             redo: { editor.redo() },
             settings: onShowSettings
         )
-    }
-
-    /// Writes an empty note and opens it for writing, as `swash://new` does.
-    static func createNewDocument() {
-        guard let url = try? DocumentOpener.createDocument(text: "") else { return }
-        DocumentOpener.open(url)
     }
 }
 

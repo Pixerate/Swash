@@ -475,7 +475,7 @@ struct IOSContentView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         IOSDocumentToolbar(model: features, text: document.text, editor: editor, document: activity,
-                           regularWidth: horizontalSizeClass == .regular,
+                           fileURL: currentFileURL, regularWidth: horizontalSizeClass == .regular,
                            isWriting: barIsWriting, aids: activity.aidsBinding,
                            distractionFree: $distractionFree, partnerPaused: $partnerPaused,
                            viewMode: $viewMode, flavor: flavorBinding,
