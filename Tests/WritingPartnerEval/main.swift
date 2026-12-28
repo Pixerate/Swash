@@ -216,6 +216,11 @@ enum Stripper {
             "i'll": "ill",
             "won't": "wont",
             "let's": "lets",
+            "we'll": "well",
+            "we're": "were",
+            "she'll": "shell",
+            "he'll": "hell",
+            "we'd": "wed",
         ]
         for (stripped, fixed) in TextMechanics.contractions {
             map[fixed.lowercased()] = stripped
@@ -228,7 +233,8 @@ enum Stripper {
     ]
 
     private static let contextSensitiveNeighbors: Set<String> = [
-        "its", "it's", "id", "i'd", "ill", "i'll", "but"
+        "its", "it's", "id", "i'd", "ill", "i'll", "but",
+        "well", "we'll", "were", "we're", "shell", "she'll", "hell", "he'll", "wed", "we'd"
     ]
 
     private static let questionWords: Set<String> = [
@@ -902,6 +908,7 @@ nonisolated struct DocumentScore: Sendable {
     var replayed: String
     var totalRuleScore: RuleScore
     var perRule: [PunctuationRule: RuleScore]
+    var perHomograph: [String: RuleScore]
     var caretWordEdits: Int
     var protectedChanges: Int
     var protectedViolations: [String]
@@ -921,6 +928,7 @@ nonisolated struct EvalSummary: Sendable {
     var documents: [DocumentScore]
     var totalRuleScore: RuleScore
     var perRule: [PunctuationRule: RuleScore]
+    var perHomograph: [String: RuleScore]
     var caretWordEdits: Int
     var protectedChanges: Int
     var protectedViolations: [String]
@@ -935,11 +943,20 @@ nonisolated struct EvalSummary: Sendable {
 }
 
 nonisolated enum Scorer {
+    private static let trackedHomographs = ["we'll", "we're", "she'll", "he'll", "we'd"]
+    private static let strippedToHomograph: [String: String] = [
+        "well": "we'll", "were": "we're", "shell": "she'll", "hell": "he'll", "wed": "we'd",
+    ]
+
     static func score(document doc: StrippedDocument, replay: ReplayResult) -> DocumentScore {
         let strippedNS = doc.stripped as NSString
         var perRule: [PunctuationRule: RuleScore] = [:]
         for rule in PunctuationRule.allCases {
             perRule[rule] = RuleScore()
+        }
+        var perHomograph: [String: RuleScore] = [:]
+        for key in trackedHomographs {
+            perHomograph[key] = RuleScore()
         }
         var discrepancies: [Discrepancy] = []
 
@@ -1008,6 +1025,14 @@ nonisolated enum Scorer {
                         perRule[rule, default: RuleScore()].missed += 1
                         discrepancies.append(Discrepancy(kind: .missed, rule: rule, expected: originalText, actual: finalText))
                     }
+                    if rule == .contraction, let key = trackedHomographs.first(where: { $0 == origNorm.lowercased() }) {
+                        perHomograph[key, default: RuleScore()].stripped += 1
+                        if isRestored {
+                            perHomograph[key, default: RuleScore()].restored += 1
+                        } else {
+                            perHomograph[key, default: RuleScore()].missed += 1
+                        }
+                    }
                 }
 
                 // Check for wrong changes made by applied rules that weren't in expectedRules
@@ -1030,6 +1055,13 @@ nonisolated enum Scorer {
                     if isWrong {
                         perRule[rule, default: RuleScore()].wrong += 1
                         discrepancies.append(Discrepancy(kind: .wrong, rule: rule, expected: originalText, actual: finalText))
+                        if rule == .contraction {
+                            let key = trackedHomographs.first(where: { $0 == finalNorm.lowercased() })
+                                ?? strippedToHomograph[origNorm.lowercased()]
+                            if let key {
+                                perHomograph[key, default: RuleScore()].wrong += 1
+                            }
+                        }
                     }
                 }
             }
@@ -1050,6 +1082,7 @@ nonisolated enum Scorer {
             replayed: replay.replayed,
             totalRuleScore: total,
             perRule: perRule,
+            perHomograph: perHomograph,
             caretWordEdits: replay.caretWordEdits,
             protectedChanges: replay.protectedChanges,
             protectedViolations: replay.protectedViolations,
@@ -1063,6 +1096,7 @@ nonisolated enum Scorer {
         for rule in PunctuationRule.allCases {
             perRule[rule] = RuleScore()
         }
+        var perHomograph: [String: RuleScore] = [:]
         var caretWordEdits = 0
         var protectedChanges = 0
         var protectedViolations: [String] = []
@@ -1074,6 +1108,9 @@ nonisolated enum Scorer {
                     perRule[rule, default: RuleScore()].merge(r)
                 }
             }
+            for (key, score) in doc.perHomograph {
+                perHomograph[key, default: RuleScore()].merge(score)
+            }
             caretWordEdits += doc.caretWordEdits
             protectedChanges += doc.protectedChanges
             protectedViolations.append(contentsOf: doc.protectedViolations)
@@ -1083,6 +1120,7 @@ nonisolated enum Scorer {
             documents: docs,
             totalRuleScore: total,
             perRule: perRule,
+            perHomograph: perHomograph,
             caretWordEdits: caretWordEdits,
             protectedChanges: protectedChanges,
             protectedViolations: protectedViolations
@@ -1297,6 +1335,18 @@ nonisolated enum ReportGenerator {
             let s = summary.perRule[rule] ?? RuleScore()
             md.append(
                 "| `\(rule.rawValue)` | \(rule.title) | \(s.stripped) | \(s.restored) | \(s.missed) | \(s.wrong) | \(pct(s.precision)) | \(pct(s.recall)) | \(pct(s.f1)) |"
+            )
+        }
+        md.append("")
+
+        md.append("## Homograph Contractions Breakdown")
+        md.append("")
+        md.append("| Word | Stripped | Restored | Missed | Wrong | Precision | Recall | F1 |")
+        md.append("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+        for key in ["we'll", "we're", "she'll", "he'll", "we'd"] {
+            let s = summary.perHomograph[key] ?? RuleScore()
+            md.append(
+                "| `\(key)` | \(s.stripped) | \(s.restored) | \(s.missed) | \(s.wrong) | \(pct(s.precision)) | \(pct(s.recall)) | \(pct(s.f1)) |"
             )
         }
         md.append("")

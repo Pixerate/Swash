@@ -2,29 +2,29 @@
   "documents" : [
     {
       "caretWordEdits" : 0,
-      "f1" : 0.9859,
+      "f1" : 1,
       "flavor" : "GitHub",
-      "missed" : 1,
+      "missed" : 0,
       "name" : "01-prose-and-dialogue.md",
-      "netScore" : 0.9859,
-      "precision" : 0.9859,
+      "netScore" : 1,
+      "precision" : 1,
       "protectedChanges" : 0,
-      "recall" : 0.9859,
-      "restored" : 70,
+      "recall" : 1,
+      "restored" : 71,
       "stripped" : 71,
-      "wrongChanges" : 1
+      "wrongChanges" : 0
     },
     {
       "caretWordEdits" : 0,
-      "f1" : 0.975,
+      "f1" : 0.9877,
       "flavor" : "GitHub",
-      "missed" : 2,
+      "missed" : 1,
       "name" : "02-headings-and-lists.md",
-      "netScore" : 0.975,
+      "netScore" : 0.9877,
       "precision" : 1,
       "protectedChanges" : 0,
-      "recall" : 0.9512,
-      "restored" : 39,
+      "recall" : 0.9756,
+      "restored" : 40,
       "stripped" : 41,
       "wrongChanges" : 0
     },
@@ -58,71 +58,71 @@
     },
     {
       "caretWordEdits" : 0,
-      "f1" : 0.9778,
+      "f1" : 1,
       "flavor" : "GitHub",
-      "missed" : 1,
+      "missed" : 0,
       "name" : "05-math-and-tables.md",
-      "netScore" : 0.9778,
+      "netScore" : 1,
       "precision" : 1,
       "protectedChanges" : 0,
-      "recall" : 0.9565,
-      "restored" : 22,
+      "recall" : 1,
+      "restored" : 23,
       "stripped" : 23,
       "wrongChanges" : 0
     },
     {
       "caretWordEdits" : 0,
-      "f1" : 1,
+      "f1" : 0.9825,
       "flavor" : "GitHub",
       "missed" : 0,
       "name" : "06-links-and-references.md",
-      "netScore" : 1,
-      "precision" : 1,
+      "netScore" : 0.9825,
+      "precision" : 0.9655,
       "protectedChanges" : 0,
       "recall" : 1,
       "restored" : 28,
       "stripped" : 28,
-      "wrongChanges" : 0
-    },
-    {
-      "caretWordEdits" : 0,
-      "f1" : 0.961,
-      "flavor" : "GitHub",
-      "missed" : 2,
-      "name" : "07-release-notes.md",
-      "netScore" : 0.961,
-      "precision" : 0.9737,
-      "protectedChanges" : 0,
-      "recall" : 0.9487,
-      "restored" : 37,
-      "stripped" : 39,
       "wrongChanges" : 1
     },
     {
       "caretWordEdits" : 0,
-      "f1" : 0.9565,
+      "f1" : 0.9351,
+      "flavor" : "GitHub",
+      "missed" : 3,
+      "name" : "07-release-notes.md",
+      "netScore" : 0.9351,
+      "precision" : 0.9474,
+      "protectedChanges" : 0,
+      "recall" : 0.9231,
+      "restored" : 36,
+      "stripped" : 39,
+      "wrongChanges" : 2
+    },
+    {
+      "caretWordEdits" : 0,
+      "f1" : 1,
       "flavor" : "Slack",
-      "missed" : 1,
+      "missed" : 0,
       "name" : "08-slack-standup.slack.md",
-      "netScore" : 0.9565,
+      "netScore" : 1,
       "precision" : 1,
       "protectedChanges" : 0,
-      "recall" : 0.9167,
-      "restored" : 11,
-      "stripped" : 12,
+      "recall" : 1,
+      "restored" : 17,
+      "stripped" : 17,
       "wrongChanges" : 0
     },
     {
       "caretWordEdits" : 0,
-      "f1" : 0.9655,
+      "f1" : 1,
       "flavor" : "Slack",
-      "missed" : 1,
+      "missed" : 0,
       "name" : "09-slack-incident.slack.md",
-      "netScore" : 0.9655,
+      "netScore" : 1,
       "precision" : 1,
       "protectedChanges" : 0,
-      "recall" : 0.9333,
-      "restored" : 14,
+      "recall" : 1,
+      "restored" : 15,
       "stripped" : 15,
       "wrongChanges" : 0
     },
@@ -139,21 +139,49 @@
       "restored" : 36,
       "stripped" : 36,
       "wrongChanges" : 0
+    },
+    {
+      "caretWordEdits" : 0,
+      "f1" : 1,
+      "flavor" : "GitHub",
+      "missed" : 0,
+      "name" : "11-opening-and-greeting-commas.md",
+      "netScore" : 1,
+      "precision" : 1,
+      "protectedChanges" : 0,
+      "recall" : 1,
+      "restored" : 48,
+      "stripped" : 48,
+      "wrongChanges" : 0
+    },
+    {
+      "caretWordEdits" : 0,
+      "f1" : 0.987,
+      "flavor" : "GitHub",
+      "missed" : 2,
+      "name" : "12-homograph-contractions.md",
+      "netScore" : 0.987,
+      "precision" : 1,
+      "protectedChanges" : 0,
+      "recall" : 0.9744,
+      "restored" : 76,
+      "stripped" : 78,
+      "wrongChanges" : 0
     }
   ],
   "maxRuleScoreDropMargin" : 0.02,
   "maxScoreDropMargin" : 0.01,
   "overall" : {
     "caretWordEdits" : 0,
-    "f1" : 0.9835,
-    "missed" : 9,
-    "netScore" : 0.9835,
-    "precision" : 0.9939,
+    "f1" : 0.9892,
+    "missed" : 7,
+    "netScore" : 0.9892,
+    "precision" : 0.9935,
     "protectedChanges" : 0,
-    "recall" : 0.9732,
-    "restored" : 327,
-    "stripped" : 336,
-    "wrongChanges" : 2
+    "recall" : 0.985,
+    "restored" : 460,
+    "stripped" : 467,
+    "wrongChanges" : 3
   },
   "rules" : {
     "aAndAn" : {
@@ -179,8 +207,8 @@
       "missed" : 0,
       "precision" : 1,
       "recall" : 1,
-      "restored" : 6,
-      "stripped" : 6,
+      "restored" : 7,
+      "stripped" : 7,
       "wrongChanges" : 0
     },
     "clauseComma" : {
@@ -192,14 +220,59 @@
       "stripped" : 9,
       "wrongChanges" : 0
     },
-    "contraction" : {
-      "f1" : 0.963,
-      "missed" : 5,
-      "precision" : 0.9873,
-      "recall" : 0.9398,
-      "restored" : 78,
-      "stripped" : 83,
+    "clauseCommaAnd" : {
+      "f1" : 1,
+      "missed" : 0,
+      "precision" : 1,
+      "recall" : 1,
+      "restored" : 0,
+      "stripped" : 0,
+      "wrongChanges" : 0
+    },
+    "clauseCommaFor" : {
+      "f1" : 1,
+      "missed" : 0,
+      "precision" : 1,
+      "recall" : 1,
+      "restored" : 0,
+      "stripped" : 0,
+      "wrongChanges" : 0
+    },
+    "clauseCommaOr" : {
+      "f1" : 0,
+      "missed" : 0,
+      "precision" : 0,
+      "recall" : 1,
+      "restored" : 0,
+      "stripped" : 0,
       "wrongChanges" : 1
+    },
+    "clauseCommaSo" : {
+      "f1" : 0,
+      "missed" : 0,
+      "precision" : 0,
+      "recall" : 1,
+      "restored" : 0,
+      "stripped" : 0,
+      "wrongChanges" : 1
+    },
+    "clauseCommaYet" : {
+      "f1" : 1,
+      "missed" : 0,
+      "precision" : 1,
+      "recall" : 1,
+      "restored" : 0,
+      "stripped" : 0,
+      "wrongChanges" : 0
+    },
+    "contraction" : {
+      "f1" : 0.9872,
+      "missed" : 3,
+      "precision" : 1,
+      "recall" : 0.9748,
+      "restored" : 116,
+      "stripped" : 119,
+      "wrongChanges" : 0
     },
     "curlyQuotes" : {
       "f1" : 1,
@@ -237,6 +310,15 @@
       "stripped" : 0,
       "wrongChanges" : 0
     },
+    "greetingComma" : {
+      "f1" : 1,
+      "missed" : 0,
+      "precision" : 1,
+      "recall" : 1,
+      "restored" : 2,
+      "stripped" : 2,
+      "wrongChanges" : 0
+    },
     "missingWords" : {
       "f1" : 1,
       "missed" : 0,
@@ -246,16 +328,7 @@
       "stripped" : 0,
       "wrongChanges" : 0
     },
-    "pronounI" : {
-      "f1" : 1,
-      "missed" : 0,
-      "precision" : 1,
-      "recall" : 1,
-      "restored" : 26,
-      "stripped" : 26,
-      "wrongChanges" : 0
-    },
-    "properCapitals" : {
+    "openingComma" : {
       "f1" : 1,
       "missed" : 0,
       "precision" : 1,
@@ -264,13 +337,40 @@
       "stripped" : 15,
       "wrongChanges" : 0
     },
+    "pronounI" : {
+      "f1" : 1,
+      "missed" : 0,
+      "precision" : 1,
+      "recall" : 1,
+      "restored" : 35,
+      "stripped" : 35,
+      "wrongChanges" : 0
+    },
+    "properCapitals" : {
+      "f1" : 1,
+      "missed" : 0,
+      "precision" : 1,
+      "recall" : 1,
+      "restored" : 16,
+      "stripped" : 16,
+      "wrongChanges" : 0
+    },
+    "runOnSentences" : {
+      "f1" : 1,
+      "missed" : 0,
+      "precision" : 1,
+      "recall" : 1,
+      "restored" : 0,
+      "stripped" : 0,
+      "wrongChanges" : 0
+    },
     "sentenceCase" : {
-      "f1" : 0.9912,
+      "f1" : 0.9939,
       "missed" : 2,
       "precision" : 1,
-      "recall" : 0.9825,
-      "restored" : 112,
-      "stripped" : 114,
+      "recall" : 0.9879,
+      "restored" : 163,
+      "stripped" : 165,
       "wrongChanges" : 0
     },
     "spelling" : {
@@ -278,17 +378,17 @@
       "missed" : 0,
       "precision" : 1,
       "recall" : 1,
-      "restored" : 37,
-      "stripped" : 37,
+      "restored" : 41,
+      "stripped" : 41,
       "wrongChanges" : 0
     },
     "terminalPunctuation" : {
-      "f1" : 0.967,
+      "f1" : 0.9739,
       "missed" : 2,
-      "precision" : 0.9778,
-      "recall" : 0.9565,
-      "restored" : 44,
-      "stripped" : 46,
+      "precision" : 0.9825,
+      "recall" : 0.9655,
+      "restored" : 56,
+      "stripped" : 58,
       "wrongChanges" : 1
     }
   },
