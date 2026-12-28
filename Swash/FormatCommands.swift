@@ -63,6 +63,35 @@ extension FocusedValues {
     }
 }
 
+#if os(iOS)
+/// Block and reference insertions offered by the iPadOS Format › Insert menu.
+enum InsertCommand: Hashable, Sendable {
+    case block(BlockInsertKind)
+    case callout(AlertType)
+    case image(ImageInsertSource)
+    case footnote
+    case tableOfContents
+}
+
+/// The focused editor's handler for Insert submenu commands on iOS/iPadOS.
+struct InsertCommandHandler {
+    let perform: (InsertCommand) -> Void
+
+    func callAsFunction(_ command: InsertCommand) { perform(command) }
+}
+
+struct InsertCommandHandlerKey: FocusedValueKey {
+    typealias Value = InsertCommandHandler
+}
+
+extension FocusedValues {
+    var insertCommandHandler: InsertCommandHandler? {
+        get { self[InsertCommandHandlerKey.self] }
+        set { self[InsertCommandHandlerKey.self] = newValue }
+    }
+}
+#endif
+
 #if os(macOS)
 /// Opens the focused document's image picker from the Format menu. A key of its own rather than
 /// `documentCommandHandler`, so this file still builds without DocumentCommands.swift in
@@ -124,6 +153,9 @@ extension FocusedValues {
 /// The Format menu; shortcuts mirror the editor's key handling (both come from FormatManifest).
 struct FormatMenuCommands: Commands {
     @FocusedValue(\.formatCommandHandler) private var handler
+    #if os(iOS)
+    @FocusedValue(\.insertCommandHandler) private var insertHandler
+    #endif
     #if os(macOS)
     @FocusedValue(\.insertImageAction) private var insertImage
     @FocusedValue(\.insertTableAction) private var insertTable
@@ -139,6 +171,13 @@ struct FormatMenuCommands: Commands {
                     item(entry)
                 }
             }
+            #if os(iOS)
+            Divider()
+            Menu("Insert") {
+                iosInsertMenuContent
+            }
+            .disabled(insertHandler == nil)
+            #endif
             #if os(macOS)
             // Swash's own commands, which only the Mac editor applies (the iPadOS menu is the manifest's)
             Menu("Callout") {
@@ -201,4 +240,34 @@ struct FormatMenuCommands: Commands {
                 .disabled(handler == nil)
         }
     }
+
+    #if os(iOS)
+    @ViewBuilder
+    private var iosInsertMenuContent: some View {
+        Button("Table") { insertHandler?(.block(.table)) }
+            .keyboardShortcut("t", modifiers: [.command, .option])
+        Menu("Callout") {
+            ForEach(AlertType.allCases, id: \.self) { type in
+                Button(type.title) { insertHandler?(.callout(type)) }
+            }
+        }
+        Button("Code Block") { insertHandler?(.block(.codeBlock)) }
+        Button("Math") { insertHandler?(.block(.math)) }
+            .keyboardShortcut("m", modifiers: [.command, .option])
+        Button("Divider") { insertHandler?(.block(.divider)) }
+            .keyboardShortcut("-", modifiers: [.command, .option])
+        Menu("Image") {
+            ForEach(ImageInsertSource.allCases) { source in
+                Button(source.title) { insertHandler?(.image(source)) }
+            }
+        }
+        Button("Mermaid") { insertHandler?(.block(.mermaid)) }
+            .keyboardShortcut("g", modifiers: [.command, .option])
+        Divider()
+        Button("Footnote") { insertHandler?(.footnote) }
+            .keyboardShortcut("6", modifiers: [.command, .option])
+        Button("Table of Contents") { insertHandler?(.tableOfContents) }
+            .keyboardShortcut("o", modifiers: [.command, .option])
+    }
+    #endif
 }
