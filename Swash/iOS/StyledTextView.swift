@@ -285,7 +285,8 @@ struct StyledTextView: UIViewRepresentable {
         // MARK: Edits
 
         /// Applies a whole-document rewrite as the smallest equivalent storage edit (one undo step),
-        /// then restyles and selects `rawSelection`.
+        /// pre-collapsing attachments so `UITextInput.replace` inserts `U+FFFC` directly and the
+        /// subsequent attribute copy keeps UIKit's undo/redo history intact.
         func applyEdit(in textView: StyledUITextView, newRawText: String, rawSelection: NSRange?, actionName: String) {
             let storage = textView.textStorage
             let oldRaw = swashRawMarkdown(from: storage) as NSString
@@ -294,6 +295,11 @@ struct StyledTextView: UIViewRepresentable {
                 if let selection = rawSelection { textView.selectedRange = storageRange(forRaw: selection, in: textView) }
                 return
             }
+            defer {
+                refreshPartnerDrawing()
+                scheduleInsertAffordanceTimer(in: textView)
+            }
+
             // Common prefix / suffix in UTF-16 units, never splitting a surrogate pair
             let minLength = min(oldRaw.length, newRaw.length)
             var prefix = 0
@@ -306,20 +312,84 @@ struct StyledTextView: UIViewRepresentable {
 
             let changedRaw = NSRange(location: prefix, length: oldRaw.length - prefix - suffix)
             let map = offsetMap(for: textView)
-            // Attachments touched by the edit are replaced whole, by their (new) raw source
             let storageTarget = map.storageRange(forRaw: changedRaw)
-            let expandedRaw = map.rawRange(forStorage: storageTarget)
-            let delta = newRaw.length - oldRaw.length
-            let replacement = newRaw.substring(with: NSRange(location: expandedRaw.location, length: expandedRaw.length + delta))
 
-            textView.replaceUndoably(storageTarget, with: replacement, actionName: actionName)
-            cachedOffsetMap = nil
-            // Hidden, not cancelled: the styling pass below schedules it again if the caret ends on an empty line
+            let editingSelection = textView.isEditable ? (rawSelection ?? map.rawRange(forStorage: textView.selectedRange)) : nil
+            let region = styledRegion(forRawText: newRawText, oldRawLength: oldRaw.length, isPreEdit: true, in: textView, editingSelection: editingSelection)
+
+            // Minimal surrogate-safe diff between the existing storage region and the pre-collapsed styled string
+            let existingRegionString = (storage.string as NSString).substring(with: region.storageRegion) as NSString
+            let newRegionString = region.styled.string as NSString
+            let regMinLength = min(existingRegionString.length, newRegionString.length)
+            var regPrefix = 0
+            while regPrefix < regMinLength && existingRegionString.character(at: regPrefix) == newRegionString.character(at: regPrefix) {
+                regPrefix += 1
+            }
+            if regPrefix > 0 && CFStringIsSurrogateHighCharacter(existingRegionString.character(at: regPrefix - 1)) { regPrefix -= 1 }
+            var regSuffix = 0
+            while regSuffix < regMinLength - regPrefix &&
+                  existingRegionString.character(at: existingRegionString.length - 1 - regSuffix) == newRegionString.character(at: newRegionString.length - 1 - regSuffix) {
+                regSuffix += 1
+            }
+            if regSuffix > 0 && CFStringIsSurrogateLowCharacter(existingRegionString.character(at: existingRegionString.length - regSuffix)) { regSuffix -= 1 }
+
+            var diffStart = region.storageRegion.location + regPrefix
+            var diffEnd = region.storageRegion.location + existingRegionString.length - regSuffix
+
+            // Guard attachment-to-attachment edits (e.g. ![old](a.png) -> ![new](b.png)), where both
+            // sides collapse to U+FFFC at the same offset: ensure replaceUndoably still runs.
+            var overlapsAttachment = false
+            if storageTarget.length > 0 {
+                storage.enumerateAttribute(.attachment, in: storageTarget, options: []) { value, _, stop in
+                    if value != nil {
+                        overlapsAttachment = true
+                        stop.pointee = true
+                    }
+                }
+            }
+            if overlapsAttachment {
+                let targetStart = max(region.storageRegion.location, storageTarget.location)
+                let targetEnd = min(NSMaxRange(region.storageRegion), NSMaxRange(storageTarget))
+                diffStart = min(diffStart, targetStart)
+                diffEnd = max(diffEnd, targetEnd)
+            }
+
+            let localStart = diffStart - region.storageRegion.location
+            let localOldLength = diffEnd - diffStart
+            let localNewLength = localOldLength + (newRegionString.length - existingRegionString.length)
+            let diffStorageRange = NSRange(location: diffStart, length: localOldLength)
+            let diffCollapsedString = newRegionString.substring(with: NSRange(location: localStart, length: localNewLength))
+
+            if region.isFullPass {
+                forceFullRestyle = false
+                fullPassCount += 1
+                textView.removeAllTableViews()
+            } else {
+                incrementalPassCount += 1
+                storage.enumerateAttribute(.attachment, in: region.storageRegion, options: []) { value, _, _ in
+                    (value as? TableTextAttachment)?.host?.view.removeFromSuperview()
+                }
+            }
+
+            isHighlighting = true
+            let savedOffset = textView.contentOffset
+            // Hidden, not cancelled: finishStyling schedules it again if the caret ends on an empty line
             textView.hideInsertAffordance(animated: false)
-            parent.text = swashRawMarkdown(from: storage)
+            textView.replaceUndoably(diffStorageRange, with: diffCollapsedString, actionName: actionName)
+            let updatedStorageRegion = NSRange(location: region.storageRegion.location, length: newRegionString.length)
+            storage.beginEditing()
+            Self.copy(region.styled, into: storage, replacing: updatedStorageRegion)
+            storage.endEditing()
+            cachedOffsetMap = nil
+            let savedRawSelection = rawSelection ?? rawRange(forStorage: textView.selectedRange, in: textView)
+            pendingRawSelection = nil
+            isHighlighting = false
+
+            parent.text = newRawText
             editGeneration += 1
-            pendingRawSelection = rawSelection
-            highlight(in: textView)
+            lastBlocks = region.blockSummaries
+            lastRawLength = newRaw.length
+            finishStyling(in: textView, rawText: newRawText, savedRawSelection: savedRawSelection, savedOffset: savedOffset)
         }
 
         /// Find's replacements landed in the storage (`MarkdownEditingTextView.replaceFoundRanges`):
@@ -369,7 +439,9 @@ struct StyledTextView: UIViewRepresentable {
         func insertBlock(_ kind: MarkdownEditingCommands.BlockInsert, slashLocation: Int, in textView: StyledUITextView) {
             let raw = swashRawMarkdown(from: textView.textStorage)
             guard let edit = MarkdownEditingCommands.insertBlock(kind, text: raw, slashLocation: slashLocation) else { return }
+            textView.breakUndoCoalescing()
             applyEdit(in: textView, newRawText: edit.text, rawSelection: edit.selection, actionName: kind.title)
+            textView.breakUndoCoalescing()
         }
 
         /// Sets (or clears) the language of the fenced code block whose badge is at `location` (storage).
@@ -792,6 +864,13 @@ struct StyledTextView: UIViewRepresentable {
             }
         }
 
+        private struct StyledRegion {
+            let storageRegion: NSRange
+            let styled: NSTextStorage
+            let blockSummaries: [(source: String, range: NSRange, isDefinition: Bool)]
+            let isFullPass: Bool
+        }
+
         func highlight(in textView: StyledUITextView) {
             textView.hideInsertAffordance(animated: false)
             guard !isHighlighting else { return }
@@ -802,117 +881,113 @@ struct StyledTextView: UIViewRepresentable {
                 scheduleInsertAffordanceTimer(in: textView)
             }
             let storage = textView.textStorage
-            if highlightIncrementally(in: textView, storage: storage) {
-                pendingRawSelection = nil
-                return
-            }
-            forceFullRestyle = false
-            fullPassCount += 1
-            isHighlighting = true
             let savedOffset = textView.contentOffset
             let savedRawSelection = pendingRawSelection ?? rawRange(forStorage: textView.selectedRange, in: textView)
             pendingRawSelection = nil
 
             let rawText = swashRawMarkdown(from: storage)
-            textView.removeAllTableViews()
-            // Styled apart and copied in, so unchanged text and attachments are attribute changes
-            // only, which keep UIKit's undo history (GOTCHAS #131)
-            let styled = NSTextStorage(string: rawText, attributes: baseAttributes)
-            let document = MarkdownDocument.parse(rawText, flavor: parent.flavor)
-            cachedParsedDocument = (rawText, parent.flavor, document)
-            let styler = MarkdownEditorStyler(storage: styled, document: document)
-            styler.typography = parent.typography
-            styler.editingSelection = textView.isEditable ? savedRawSelection : nil
-            configureRichPreviews(styler, for: textView)
-            styler.style()
-            revealedRichBlock = styler.revealedRichBlock
-            collectRichPreviews(from: styler, fullPass: true)
-            collapseAttachments(styler.attachments, shift: 0, into: styled, in: textView)
+            let region = styledRegion(forRawText: rawText, oldRawLength: (rawText as NSString).length, isPreEdit: false, in: textView, editingSelection: textView.isEditable ? savedRawSelection : nil)
+            if region.isFullPass {
+                forceFullRestyle = false
+                fullPassCount += 1
+            } else {
+                incrementalPassCount += 1
+            }
+            isHighlighting = true
             storage.beginEditing()
-            Self.copy(styled, into: storage, replacing: NSRange(location: 0, length: storage.length))
+            if region.isFullPass {
+                textView.removeAllTableViews()
+            } else {
+                storage.enumerateAttribute(.attachment, in: region.storageRegion, options: []) { value, _, _ in
+                    (value as? TableTextAttachment)?.host?.view.removeFromSuperview()
+                }
+            }
+            Self.copy(region.styled, into: storage, replacing: region.storageRegion)
             storage.endEditing()
             cachedOffsetMap = nil
             isHighlighting = false
 
-            lastBlocks = Self.blockSummaries(document, raw: rawText as NSString)
+            lastBlocks = region.blockSummaries
             lastRawLength = (rawText as NSString).length
             finishStyling(in: textView, rawText: rawText, savedRawSelection: savedRawSelection, savedOffset: savedOffset)
         }
 
-        /// Restyles only the top-level blocks that changed since the last pass. Returns false when a
-        /// full pass is required (first pass, definitions changed, or the change cannot be localised).
-        private func highlightIncrementally(in textView: StyledUITextView, storage: NSTextStorage) -> Bool {
-            guard !forceFullRestyle, let previous = lastBlocks else { return false }
-            let savedOffset = textView.contentOffset
-            let savedRawSelection = pendingRawSelection ?? rawRange(forStorage: textView.selectedRange, in: textView)
-
-            let rawText = swashRawMarkdown(from: storage)
+        /// Parses `rawText` and styles either only the changed top-level blocks (when `lastBlocks` allows
+        /// localising the edit against the current `textView.textStorage`, whose raw UTF-16 length is
+        /// `oldRawLength`) or the whole document into a scratch `NSTextStorage` with attachments collapsed.
+        /// Set `isPreEdit` to `true` when `textView.textStorage` still holds the pre-edit text (in `applyEdit`),
+        /// or `false` when it already holds `rawText` (in `highlight(in:)`).
+        private func styledRegion(forRawText rawText: String, oldRawLength: Int, isPreEdit: Bool, in textView: StyledUITextView, editingSelection: NSRange?) -> StyledRegion {
+            let storage = textView.textStorage
             let raw = rawText as NSString
             let document = MarkdownDocument.parse(rawText, flavor: parent.flavor)
             cachedParsedDocument = (rawText, parent.flavor, document)
             let blocks = document.root.children
             let current = Self.blockSummaries(document, raw: raw)
 
-            var prefix = 0
-            while prefix < min(previous.count, current.count),
-                  previous[prefix].source == current[prefix].source, previous[prefix].range == current[prefix].range { prefix += 1 }
-            var suffix = 0
-            while suffix < min(previous.count, current.count) - prefix {
-                let old = previous[previous.count - 1 - suffix]
-                let new = current[current.count - 1 - suffix]
-                guard old.source == new.source, lastRawLength - old.range.location == raw.length - new.range.location else { break }
-                suffix += 1
+            if !forceFullRestyle, let previous = lastBlocks {
+                var prefix = 0
+                while prefix < min(previous.count, current.count),
+                      previous[prefix].source == current[prefix].source, previous[prefix].range == current[prefix].range { prefix += 1 }
+                var suffix = 0
+                while suffix < min(previous.count, current.count) - prefix {
+                    let old = previous[previous.count - 1 - suffix]
+                    let new = current[current.count - 1 - suffix]
+                    guard old.source == new.source, lastRawLength - old.range.location == raw.length - new.range.location else { break }
+                    suffix += 1
+                }
+                let changedOld = previous[prefix..<(previous.count - suffix)]
+                let changedNew = current[prefix..<(current.count - suffix)]
+                if !changedOld.contains(where: { $0.isDefinition }) && !changedNew.contains(where: { $0.isDefinition }) {
+                    // The last unchanged leading block is restyled too (its trailing line break may have been
+                    // retyped); the region starts at the beginning of that block's line.
+                    let firstStyled = max(0, prefix - 1)
+                    let start = prefix > 0 ? raw.lineRange(for: NSRange(location: current[firstStyled].range.location, length: 0)).location : 0
+                    let newEnd = suffix > 0 ? current[current.count - suffix].range.location : raw.length
+                    let storageEndRaw = isPreEdit ? (suffix > 0 ? previous[previous.count - suffix].range.location : oldRawLength) : newEnd
+                    if newEnd >= start, storageEndRaw >= start {
+                        let map = offsetMap(for: textView)
+                        let storageStart = map.storageLocation(forRaw: start, roundUp: false)
+                        let storageEnd = map.storageLocation(forRaw: storageEndRaw, roundUp: true)
+                        if storageEnd >= storageStart, storageEnd <= storage.length {
+                            let storageRegion = NSRange(location: storageStart, length: storageEnd - storageStart)
+                            // The region is styled apart, from its raw text, and copied in: where its characters
+                            // come out the same (an unchanged table or image collapses to the same attachment
+                            // character) only attributes change. A character edit made outside UIKit's own input
+                            // clears the text view's undo and redo history (GOTCHAS #131)
+                            let rawRegion = raw.substring(with: NSRange(location: start, length: newEnd - start))
+                            let styled = NSTextStorage(string: rawRegion, attributes: baseAttributes)
+
+                            let styler = MarkdownEditorStyler(storage: styled, document: document, storageShift: start)
+                            styler.typography = parent.typography
+                            styler.editingSelection = editingSelection
+                            configureRichPreviews(styler, for: textView)
+                            styler.style(blocks: Array(blocks[firstStyled..<(blocks.count - suffix)]))
+                            if let revealed = styler.revealedRichBlock {
+                                revealedRichBlock = revealed
+                            } else if let old = revealedRichBlock, old.range.location >= start, old.range.location < storageEndRaw {
+                                revealedRichBlock = nil
+                            }
+                            collectRichPreviews(from: styler, fullPass: false)
+                            collapseAttachments(styler.attachments, shift: start, into: styled, in: textView)
+                            return StyledRegion(storageRegion: storageRegion, styled: styled, blockSummaries: current, isFullPass: false)
+                        }
+                    }
+                }
             }
-            let changedOld = previous[prefix..<(previous.count - suffix)]
-            let changedNew = current[prefix..<(current.count - suffix)]
-            if changedOld.contains(where: { $0.isDefinition }) || changedNew.contains(where: { $0.isDefinition }) { return false }
 
-            // The last unchanged leading block is restyled too (its trailing line break may have been
-            // retyped); the region starts at the beginning of that block's line.
-            let firstStyled = max(0, prefix - 1)
-            let start = prefix > 0 ? raw.lineRange(for: NSRange(location: current[firstStyled].range.location, length: 0)).location : 0
-            let end = suffix > 0 ? current[current.count - suffix].range.location : raw.length
-            guard end >= start else { return false }
-
-            let map = offsetMap(for: textView)
-            let storageStart = map.storageLocation(forRaw: start, roundUp: false)
-            let storageEnd = map.storageLocation(forRaw: end, roundUp: true)
-            guard storageEnd >= storageStart, storageEnd <= storage.length else { return false }
-            let storageRegion = NSRange(location: storageStart, length: storageEnd - storageStart)
-
-            incrementalPassCount += 1
-            isHighlighting = true
-            storage.beginEditing()
-            storage.enumerateAttribute(.attachment, in: storageRegion, options: []) { value, _, _ in
-                (value as? TableTextAttachment)?.host?.view.removeFromSuperview()
-            }
-            // The region is styled apart, from its raw text, and copied in: where its characters
-            // come out the same (an unchanged table or image collapses to the same attachment
-            // character) only attributes change. A character edit made outside UIKit's own input
-            // clears the text view's undo and redo history (GOTCHAS #131)
-            let rawRegion = raw.substring(with: NSRange(location: start, length: end - start))
-            let styled = NSTextStorage(string: rawRegion, attributes: baseAttributes)
-
-            let styler = MarkdownEditorStyler(storage: styled, document: document, storageShift: start)
+            // Styled apart and copied in, so unchanged text and attachments are attribute changes
+            // only, which keep UIKit's undo history (GOTCHAS #131)
+            let styled = NSTextStorage(string: rawText, attributes: baseAttributes)
+            let styler = MarkdownEditorStyler(storage: styled, document: document)
             styler.typography = parent.typography
-            styler.editingSelection = textView.isEditable ? savedRawSelection : nil
+            styler.editingSelection = editingSelection
             configureRichPreviews(styler, for: textView)
-            styler.style(blocks: Array(blocks[firstStyled..<(blocks.count - suffix)]))
-            if let revealed = styler.revealedRichBlock {
-                revealedRichBlock = revealed
-            } else if let old = revealedRichBlock, old.range.location >= start, old.range.location < end {
-                revealedRichBlock = nil
-            }
-            collectRichPreviews(from: styler, fullPass: false)
-            collapseAttachments(styler.attachments, shift: start, into: styled, in: textView)
-            Self.copy(styled, into: storage, replacing: storageRegion)
-            storage.endEditing()
-            isHighlighting = false
-
-            lastBlocks = current
-            lastRawLength = raw.length
-            finishStyling(in: textView, rawText: rawText, savedRawSelection: savedRawSelection, savedOffset: savedOffset)
-            return true
+            styler.style()
+            revealedRichBlock = styler.revealedRichBlock
+            collectRichPreviews(from: styler, fullPass: true)
+            collapseAttachments(styler.attachments, shift: 0, into: styled, in: textView)
+            return StyledRegion(storageRegion: NSRange(location: 0, length: storage.length), styled: styled, blockSummaries: current, isFullPass: true)
         }
 
         /// Puts `styled` in place of `region` of `storage`: its attributes alone when the characters
