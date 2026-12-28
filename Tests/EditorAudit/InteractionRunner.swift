@@ -1169,6 +1169,36 @@ struct InteractionRunner {
                  pb.clearContents(); pb.setString("alpha\nbeta", forType: .string)
                  tvPaused.paste(nil); waitForPartner(tvPaused)
                  log("writing-partner-paste-paused", "- | + alpha\\nbeta", bPaused.text, expect: "- alpha\nbeta")
+
+                 // 5. SWA-149: Fenced code block paste continuation (Source & Styled) + 1-step ⌘Z formatting undo
+                 for styled in [true, false] {
+                     let mode = styled ? "styled" : "source"
+                     defaults.removeObject(forKey: WritingPartnerDefaults.stats)
+                     let codeInit = "```\n\n```"
+                     let bCode = TextBox(codeInit); let tvCode = makeEditor(bCode, styled: styled)
+                     caretAfter("```\n", in: tvCode)
+                     pb.clearContents(); pb.setString("```swift\nlet x = 1\n```", forType: .string)
+                     tvCode.paste(nil); waitForPartner(tvCode)
+                     log("writing-partner-paste-fenced-code-\(mode)", codeInit,
+                         "text=\(bCode.text) undo=\(tvCode.undoManager?.undoActionName ?? "")",
+                         expect: "text=```swift\nlet x = 1\n``` undo=Formatting")
+                     tvCode.undoManager?.undo(); pump(0.3)
+                     log("writing-partner-paste-fenced-code-undo-\(mode)", "⌘Z once", bCode.text,
+                         expect: "```\n```swift\nlet x = 1\n```\n```")
+                 }
+
+                 // 6. SWA-149: Table cell paste continuation in Source mode (plain -> <br>, TSV -> rows)
+                 defaults.removeObject(forKey: WritingPartnerDefaults.stats)
+                 let tblInit = "| A | B |\n|---|---|\n|  |  |"
+                 let bTbl = TextBox(tblInit); let tvTbl = makeEditor(bTbl, styled: false)
+                 caretAfter("| A | B |\n|---|---|\n| ", in: tvTbl)
+                 pb.clearContents(); pb.setString("1\t2\n3\t4", forType: .string)
+                 tvTbl.pasteAsPlainText(nil); waitForPartner(tvTbl)
+                 log("writing-partner-paste-table-tsv-source", tblInit, bTbl.text,
+                     expect: "| A | B |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |")
+                 tvTbl.undoManager?.undo(); pump(0.3)
+                 log("writing-partner-paste-table-tsv-source-undo", "⌘Z once", bTbl.text,
+                     expect: "| A | B |\n|---|---|\n| 1\t2\n3\t4 |  |")
              }
 
              // Edit layers (#229): the partner's fixes are kept apart from the person's typing this

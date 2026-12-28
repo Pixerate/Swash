@@ -30,6 +30,10 @@ extension EnvironmentValues {
     }
 }
 
+private final class TableUndoTarget {
+    static let shared = TableUndoTarget()
+}
+
 struct InteractiveTableView: View {
     let initialData: MarkdownTableData
     let flavor: MarkdownFlavor
@@ -377,6 +381,9 @@ struct InteractiveTableView: View {
                 },
                 onPrevCell: {
                     moveFocus(from: index, forward: false)
+                },
+                onMultiLinePaste: { pastedText, range, undoManager in
+                    handleCellPaste(pastedText, at: index, currentText: text, range: range, undoManager: undoManager)
                 }
             )
         } else {
@@ -507,6 +514,76 @@ struct InteractiveTableView: View {
         }
     }
 
+    private func handleCellPaste(
+        _ pastedText: String,
+        at index: CellIndex,
+        currentText: String,
+        range: NSRange,
+        undoManager: UndoManager?
+    ) -> (handled: Bool, cellReplacement: String?) {
+        guard pastedText.contains(where: \.isNewline) || pastedText.contains("\t") else {
+            return (false, nil)
+        }
+        if index.row >= 0,
+           index.row < rows.count,
+           let grid = FormattingVoice.splitTablePasteGrid(pastedText),
+           let maxGridCols = grid.map(\.count).max(),
+           maxGridCols > 0,
+           maxGridCols <= headers.count - index.col {
+            let oldHeaders = headers
+            let oldAlignments = alignments
+            let oldRows = rows
+            let nsCurrent = currentText as NSString
+            let outsideSelection = NSMaxRange(range) <= nsCurrent.length
+                ? nsCurrent.replacingCharacters(in: range, with: "")
+                : currentText
+            let targetEmpty = outsideSelection.trimmingCharacters(in: .whitespaces).isEmpty
+            let existingRow = rows[index.row]
+            let rightCellsEmpty = (index.col..<headers.count).allSatisfy { col in
+                col >= existingRow.count || existingRow[col].trimmingCharacters(in: .whitespaces).isEmpty
+            }
+
+            var cellReplacement: String?
+            if targetEmpty && rightCellsEmpty {
+                var firstRow = (0..<headers.count).map { $0 < existingRow.count ? existingRow[$0] : "" }
+                for (offset, val) in grid[0].enumerated() {
+                    firstRow[index.col + offset] = val
+                }
+                rows[index.row] = firstRow
+                cellReplacement = firstRow[index.col]
+                let extraRows = grid.dropFirst().map { gridRow -> [String] in
+                    var newRow = [String](repeating: "", count: headers.count)
+                    for (offset, val) in gridRow.enumerated() {
+                        newRow[index.col + offset] = val
+                    }
+                    return newRow
+                }
+                rows.insert(contentsOf: extraRows, at: index.row + 1)
+            } else {
+                let extraRows = grid.map { gridRow -> [String] in
+                    var newRow = [String](repeating: "", count: headers.count)
+                    for (offset, val) in gridRow.enumerated() {
+                        newRow[index.col + offset] = val
+                    }
+                    return newRow
+                }
+                rows.insert(contentsOf: extraRows, at: index.row + 1)
+            }
+
+            notifyChange()
+            undoManager?.registerUndo(withTarget: TableUndoTarget.shared) { _ in
+                headers = oldHeaders
+                alignments = oldAlignments
+                rows = oldRows
+                notifyChange()
+            }
+            undoManager?.setActionName("Paste")
+            return (true, cellReplacement)
+        }
+
+        return (true, FormattingVoice.tableCellLineBreakText(pastedText))
+    }
+
     private func notifyChange() {
         let updatedData = MarkdownTableData(headers: headers, alignments: alignments, rows: rows)
         onChange?(updatedData)
@@ -546,6 +623,7 @@ struct CellTextField: View {
     var onCommit: () -> Void
     var onNextCell: () -> Void
     var onPrevCell: () -> Void
+    var onMultiLinePaste: ((String, NSRange, UndoManager?) -> (handled: Bool, cellReplacement: String?))? = nil
     
     @Environment(\.tableFontSize) private var fontSize
 
@@ -572,7 +650,8 @@ struct CellTextField: View {
             fontSize: fontSize,
             onCommit: onCommit,
             onNextCell: onNextCell,
-            onPrevCell: onPrevCell
+            onPrevCell: onPrevCell,
+            onMultiLinePaste: onMultiLinePaste
         )
         // As tall as its wrapped text (`CellTextView.sizeThatFits`)
         #else
@@ -583,7 +662,8 @@ struct CellTextField: View {
             fontSize: fontSize,
             onCommit: onCommit,
             onNextCell: onNextCell,
-            onPrevCell: onPrevCell
+            onPrevCell: onPrevCell,
+            onMultiLinePaste: onMultiLinePaste
         )
         .frame(height: Self.lineHeight(fontSize))
         #endif
@@ -685,6 +765,7 @@ private struct IOSCellTextView: UIViewRepresentable {
     var onCommit: () -> Void
     var onNextCell: () -> Void
     var onPrevCell: () -> Void
+    var onMultiLinePaste: ((String, NSRange, UndoManager?) -> (handled: Bool, cellReplacement: String?))? = nil
 
     func makeUIView(context: Context) -> CellUITextView {
         let textView = CellUITextView(usingTextLayoutManager: false)
@@ -769,19 +850,21 @@ private struct IOSCellTextView: UIViewRepresentable {
         }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-            // A cell is one line: Return commits, and pasted line breaks become spaces
+            // A cell is one line: Return commits, and multi-line/TSV pastes are handled cleanly
             if text == "\n" {
                 parent.onCommit()
                 return false
             }
-            if text.contains(where: \.isNewline) {
-                let flattened = text.components(separatedBy: .newlines).joined(separator: " ")
-                if let start = textView.position(from: textView.beginningOfDocument, offset: range.location),
-                   let end = textView.position(from: start, offset: range.length),
-                   let textRange = textView.textRange(from: start, to: end) {
-                    textView.replace(textRange, withText: flattened)
+            if text.contains(where: \.isNewline) || text.contains("\t") {
+                if let result = parent.onMultiLinePaste?(text, range, textView.undoManager), result.handled {
+                    if let cellReplacement = result.cellReplacement,
+                       let start = textView.position(from: textView.beginningOfDocument, offset: range.location),
+                       let end = textView.position(from: start, offset: range.length),
+                       let textRange = textView.textRange(from: start, to: end) {
+                        textView.replace(textRange, withText: cellReplacement)
+                    }
+                    return false
                 }
-                return false
             }
             return true
         }
@@ -818,6 +901,7 @@ struct CellTextView: NSViewRepresentable {
     var onCommit: () -> Void
     var onNextCell: () -> Void
     var onPrevCell: () -> Void
+    var onMultiLinePaste: ((String, NSRange, UndoManager?) -> (handled: Bool, cellReplacement: String?))? = nil
 
     func makeNSView(context: Context) -> NSTextView {
         let textStorage = NSTextStorage()
@@ -833,6 +917,7 @@ struct CellTextView: NSViewRepresentable {
         let textView = SwashNSTextView(frame: .zero, textContainer: textContainer)
         textView.isStyled = true
         textView.flavor = flavor
+        textView.allowsUndo = true
         textView.drawsBackground = false
         // SwiftUI sizes it (`sizeThatFits`), so it doesn't resize itself as text wraps
         textView.isVerticallyResizable = false
@@ -893,6 +978,7 @@ struct CellTextView: NSViewRepresentable {
     class Coordinator: NSObject, NSTextViewDelegate {
         var parent: CellTextView
         weak var currentTextView: NSTextView? = nil
+        private var isApplyingMultiLinePaste = false
 
         init(_ parent: CellTextView) {
             self.parent = parent
@@ -1125,6 +1211,24 @@ struct CellTextView: NSViewRepresentable {
             CellMarkdownStyler.style(textStorage, isHeader: parent.isHeader, alignment: parent.alignment, fontSize: parent.fontSize)
         }
 
+
+        func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
+            guard !isApplyingMultiLinePaste, let replacementString,
+                  replacementString.contains(where: \.isNewline) || replacementString.contains("\t"),
+                  let result = parent.onMultiLinePaste?(replacementString, affectedCharRange, textView.undoManager),
+                  result.handled else {
+                return true
+            }
+            if let cellReplacement = result.cellReplacement {
+                isApplyingMultiLinePaste = true
+                defer { isApplyingMultiLinePaste = false }
+                if textView.shouldChangeText(in: affectedCharRange, replacementString: cellReplacement) {
+                    textView.replaceCharacters(in: affectedCharRange, with: cellReplacement)
+                    textView.didChangeText()
+                }
+            }
+            return false
+        }
 
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
