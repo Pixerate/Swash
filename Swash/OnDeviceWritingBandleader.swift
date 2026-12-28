@@ -237,18 +237,74 @@ nonisolated struct OnDeviceLeadResponse: Codable, Sendable, Equatable {
     }
 }
 
-// MARK: - Availability Helper
+// MARK: - Device & Availability Helpers
+
+/// Form factor of the current device, used so status copy and Foundation Models instructions
+/// name Mac, iPhone, or iPad accurately (#270).
+nonisolated enum WritingPartnerDevice: String, CaseIterable, Sendable {
+    case mac
+    case iPhone
+    case iPad
+
+    #if os(iOS)
+    /// Seeded from `UIDevice.current.userInterfaceIdiom` on the main actor so `nonisolated`
+    /// callers (such as `OnDeviceWritingBandleader.instructions`) can read it safely.
+    nonisolated(unsafe) static var isPad = false
+    #endif
+
+    static var current: WritingPartnerDevice {
+        #if os(macOS)
+        return .mac
+        #else
+        return isPad ? .iPad : .iPhone
+        #endif
+    }
+
+    @MainActor
+    static var currentOnMainActor: WritingPartnerDevice {
+        #if os(macOS)
+        return .mac
+        #else
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        isPad = pad
+        return pad ? .iPad : .iPhone
+        #endif
+    }
+
+    var name: String {
+        switch self {
+        case .mac: return "Mac"
+        case .iPhone: return "iPhone"
+        case .iPad: return "iPad"
+        }
+    }
+
+    var thisDevice: String { "this \(name)" }
+    var yourDevice: String { "your \(name)" }
+
+    var settingsAppName: String {
+        self == .mac ? "System Settings" : "Settings"
+    }
+
+    var appleIntelligenceSettingsPath: String {
+        "\(settingsAppName) › Apple Intelligence & Siri"
+    }
+}
 
 /// Checks availability of on-device Foundation Models for Apple Intelligence.
 @MainActor
 final class OnDeviceBandleaderAvailability: Sendable {
-    enum Status: Equatable, Sendable {
+    nonisolated enum Status: Equatable, Sendable, CaseIterable {
         case available
-        case notAvailable(String)
+        case appleIntelligenceNotEnabled
+        case modelNotReady
+        case deviceNotEligible
         case unsupportedOS
+        case unavailable
     }
 
     static var currentStatus: Status {
+        #if canImport(FoundationModels)
         if #available(macOS 26.0, iOS 26.0, *) {
             let model = SystemLanguageModel.default
             switch model.availability {
@@ -257,18 +313,21 @@ final class OnDeviceBandleaderAvailability: Sendable {
             case .unavailable(let reason):
                 switch reason {
                 case .deviceNotEligible:
-                    return .notAvailable("Apple Intelligence is not supported on this Mac.")
+                    return .deviceNotEligible
                 case .appleIntelligenceNotEnabled:
-                    return .notAvailable("Apple Intelligence is turned off in System Settings.")
+                    return .appleIntelligenceNotEnabled
                 case .modelNotReady:
-                    return .notAvailable("Apple Intelligence model is downloading or preparing.")
+                    return .modelNotReady
                 @unknown default:
-                    return .notAvailable("Apple Intelligence is currently unavailable.")
+                    return .unavailable
                 }
             }
         } else {
             return .unsupportedOS
         }
+        #else
+        return .unsupportedOS
+        #endif
     }
 
     static var isAvailable: Bool {
@@ -277,22 +336,132 @@ final class OnDeviceBandleaderAvailability: Sendable {
 
     /// Turned on, but the model is still downloading or preparing.
     static var isPreparing: Bool {
-        if #available(macOS 26.0, iOS 26.0, *) {
-            return SystemLanguageModel.default.availability == .unavailable(.modelNotReady)
-        }
-        return false
+        currentStatus == .modelNotReady
     }
 
     static var statusMessage: String? {
-        switch currentStatus {
+        statusMessage(for: currentStatus, device: .currentOnMainActor)
+    }
+
+    /// Short status label for `status` on `device`.
+    nonisolated static func statusMessage(for status: Status, device: WritingPartnerDevice) -> String {
+        switch status {
         case .available:
             return "Ready (on-device Apple Intelligence)"
-        case .notAvailable(let reason):
-            return reason
+        case .appleIntelligenceNotEnabled:
+            return "Apple Intelligence is off"
+        case .modelNotReady:
+            return "Apple Intelligence is getting ready"
+        case .deviceNotEligible:
+            return "This \(device.name) doesn’t support Apple Intelligence"
         case .unsupportedOS:
-            return "Requires macOS 26 or later with Apple Intelligence."
+            return device == .mac
+                ? "Requires macOS 26 or later with Apple Intelligence"
+                : "Apple Intelligence isn’t available on \(device.thisDevice)"
+        case .unavailable:
+            return "Apple Intelligence isn’t available right now"
         }
     }
+
+    /// Detailed explanation and next step shown in Settings › Writing when `status != .available`.
+    nonisolated static func statusDetail(
+        for status: Status,
+        isSubscribed: Bool,
+        device: WritingPartnerDevice
+    ) -> String {
+        switch status {
+        case .available:
+            return ""
+        case .appleIntelligenceNotEnabled:
+            if isSubscribed {
+                return "Turn on Apple Intelligence in \(device.appleIntelligenceSettingsPath) for offline fallback."
+            }
+            return "Turn on Apple Intelligence in \(device.appleIntelligenceSettingsPath), or get Swash Pro."
+        case .modelNotReady:
+            if isSubscribed {
+                return "Downloading or preparing on \(device.thisDevice). Offline fallback starts automatically when ready."
+            }
+            return "Downloading or preparing on \(device.thisDevice). Copyedit will turn on when it finishes."
+        case .deviceNotEligible:
+            if isSubscribed {
+                return "This \(device.name) doesn’t support Apple Intelligence, so Swash Pro won’t fall back offline."
+            }
+            return "Get Swash Pro for Copyedit and Ghostwrite on \(device.thisDevice)."
+        case .unsupportedOS:
+            if device == .mac {
+                if isSubscribed {
+                    return "Apple Intelligence requires macOS 26 or later, so Swash Pro won’t fall back offline."
+                }
+                return "Update to macOS 26 or later for Apple Intelligence, or get Swash Pro."
+            }
+            return isSubscribed
+                ? "Apple Intelligence isn’t available on \(device.thisDevice), so Swash Pro won’t fall back offline."
+                : "Get Swash Pro for Copyedit and Ghostwrite on \(device.thisDevice)."
+        case .unavailable:
+            if isSubscribed {
+                return "Apple Intelligence isn’t available right now, so Swash Pro won’t fall back offline."
+            }
+            return "Get Swash Pro for Copyedit and Ghostwrite on \(device.thisDevice)."
+        }
+    }
+
+    /// Why Copyedit isn't available without Swash Pro, tailored to `status` and `device`.
+    nonisolated static func copyeditUnavailableReason(for status: Status, device: WritingPartnerDevice) -> String {
+        switch status {
+        case .available:
+            return ""
+        case .appleIntelligenceNotEnabled:
+            return "Copyedit needs Apple Intelligence or Swash Pro. Turn on Apple Intelligence in \(device.appleIntelligenceSettingsPath), or get Swash Pro."
+        case .modelNotReady:
+            return "Apple Intelligence is getting ready on \(device.thisDevice). Copyedit will turn on when it finishes, or you can get Swash Pro."
+        case .deviceNotEligible:
+            return "This \(device.name) doesn’t support Apple Intelligence. Get Swash Pro to use Copyedit."
+        case .unsupportedOS:
+            return device == .mac
+                ? "Apple Intelligence requires macOS 26 or later. Get Swash Pro to use Copyedit."
+                : "Get Swash Pro to use Copyedit on \(device.thisDevice)."
+        case .unavailable:
+            return "Apple Intelligence isn’t available right now. Get Swash Pro to use Copyedit."
+        }
+    }
+
+    /// Privacy and tier footer for Settings › Writing, ensuring the offline fallback promise
+    /// appears only when Apple Intelligence is actually available.
+    nonisolated static func settingsFooter(
+        status: Status,
+        isSubscribed: Bool,
+        device: WritingPartnerDevice
+    ) -> String {
+        if isSubscribed {
+            let base = "Sends the paragraph you just wrote to Pixerate on pause: for corrections in Copyedit, and to rewrite it in Ghostwrite. Code, math, and tables are never sent."
+            if status == .available {
+                return "\(base) Offline, the partner carries on on \(device.thisDevice)."
+            }
+            return base
+        }
+        if status == .available {
+            if device == .mac {
+                return "Copyedit works on \(device.thisDevice) without Swash Pro. Ghostwrite and Quick Note tidy-up require Swash Pro."
+            }
+            return "Copyedit works on \(device.thisDevice) without Swash Pro. Ghostwrite requires Swash Pro."
+        }
+        if device == .mac {
+            return "Without Apple Intelligence, Copyedit, Ghostwrite, and Quick Note tidy-up require Swash Pro."
+        }
+        return "Without Apple Intelligence, Copyedit and Ghostwrite require Swash Pro."
+    }
+
+    #if os(macOS)
+    static func openAppleIntelligenceSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension"),
+           NSWorkspace.shared.open(url) {
+            return
+        }
+        if let fallback = URL(string: "x-apple.systempreferences:") {
+            NSWorkspace.shared.open(fallback)
+        }
+    }
+    #endif
 }
 
 // MARK: - OnDeviceWritingBandleader
@@ -313,9 +482,10 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
     private var lastPrewarmDate: Date? = nil
     private var _prewarmCount = 0
 
-    /// System instructions for bandleader guidance.
-    static let instructions = """
-    You are Swash's writing partner on this Mac. Read only the paragraph you are given, with its \
+    /// System instructions for bandleader guidance on `device`.
+    static func instructions(for device: WritingPartnerDevice) -> String {
+        """
+    You are Swash's writing partner on \(device.thisDevice). Read only the paragraph you are given, with its \
     immediate context, and do five things. First, say what kind of text it is (prose, notes, chat, \
     poem, list, technical or heading), and hold back punctuation and grammar rules where they'd be \
     wrong, such as in a poem, dialogue or a quotation, though a short quoted phrase or a heading \
@@ -338,6 +508,11 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
     words. Never change names, product names, code, capitals or a word the \
     writer uses more than once. Give a short reason. Do nothing else.
     """
+    }
+
+    static var instructions: String {
+        instructions(for: .current)
+    }
 
     init(
         customGenerator: Generator? = nil,
@@ -568,35 +743,19 @@ nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked
 
 // Fallback when FoundationModels cannot be imported (e.g. older SDKs)
 
-nonisolated final class OnDeviceBandleaderAvailability: Sendable {
-    enum Status: Equatable, Sendable {
-        case available
-        case notAvailable(String)
-        case unsupportedOS
-    }
-
-    static var currentStatus: Status {
-        .unsupportedOS
-    }
-
-    static var isAvailable: Bool {
-        false
-    }
-
-    static var isPreparing: Bool {
-        false
-    }
-
-    static var statusMessage: String? {
-        "Requires macOS 26 or later with Apple Intelligence."
-    }
-}
-
 nonisolated final class OnDeviceWritingBandleader: WritingBandleader, @unchecked Sendable {
     var provider: WritingPartnerProvider { .onDevice }
 
     typealias Generator = @MainActor @Sendable (JazzTextLeadRequest) async throws -> JazzTextLeadResponse?
     typealias PrewarmHandler = @Sendable () -> Void
+
+    static func instructions(for device: WritingPartnerDevice) -> String {
+        "You are Swash's writing partner on \(device.thisDevice)."
+    }
+
+    static var instructions: String {
+        instructions(for: .current)
+    }
 
     init(customGenerator: Generator? = nil, customPrewarm: PrewarmHandler? = nil, timeoutSeconds: TimeInterval = 3.0) {}
 
@@ -635,7 +794,8 @@ extension WritingBandleaderFactory {
 final class AppleIntelligenceMonitor {
     static let shared = AppleIntelligenceMonitor()
 
-    private(set) var isAvailable = OnDeviceBandleaderAvailability.isAvailable
+    private(set) var status = OnDeviceBandleaderAvailability.currentStatus
+    var isAvailable: Bool { status == .available }
     @ObservationIgnored private var started = false
     @ObservationIgnored private var pollTask: Task<Void, Never>?
 
@@ -654,12 +814,12 @@ final class AppleIntelligenceMonitor {
         updatePolling()
     }
 
-    /// Checks again, and tells the editors if the answer changed.
+    /// Checks again, and tells the editors if the status changed.
     func refresh() {
-        let now = OnDeviceBandleaderAvailability.isAvailable
+        let now = OnDeviceBandleaderAvailability.currentStatus
         updatePolling()
-        guard now != isAvailable else { return }
-        isAvailable = now
+        guard now != status else { return }
+        status = now
         NotificationCenter.default.post(name: WritingBandleaderFactory.availabilityDidChange, object: nil)
     }
 

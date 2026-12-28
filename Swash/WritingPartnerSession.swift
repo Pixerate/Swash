@@ -652,7 +652,7 @@ final class WritingPartnerSession {
         guard host.partnerIsWriting else { return }
         if !isPaused, !WritingPartnerDefaults.introShown(defaults), effectiveMode != .off {
             hasActiveIntroduction = true
-            let privacy = WritingPartnerCopy.privacy(signedIn: WritingPartnerDefaults.provider(defaults) == .pixerate)
+            let privacy = WritingPartnerCopy.introductionPrivacy(signedIn: WritingPartnerDefaults.provider(defaults) == .pixerate)
             let announcement = "\(WritingPartnerCopy.introduction). \(privacy)"
             lastAnnouncement = announcement
             let targetRect = host.partnerCaretRect(atRaw: raw.location) ?? CGRect(x: 0, y: 0, width: 2, height: 20)

@@ -51,6 +51,7 @@ final class IOSWritingPartnerHost: WritingPartnerHost {
         self.textView = textView
         self.isStyled = isStyled
         WritingPartnerCopy.isPad = textView.traitCollection.userInterfaceIdiom == .pad
+        WritingPartnerDevice.isPad = WritingPartnerCopy.isPad
     }
 
     var partnerRawText: String { rawText() }
@@ -665,7 +666,7 @@ final class IOSWritingPartnerOverlay: UIView, WritingPartnerCanvas {
         hideIntroduction()
         let isSubscribed = WritingBandleaderFactory.isPixerateAvailable()
         let signedIn = WritingPartnerDefaults.provider() == .pixerate
-        introduction = place(PartnerIntroductionCard(privacy: WritingPartnerCopy.privacy(signedIn: signedIn),
+        introduction = place(PartnerIntroductionCard(privacy: WritingPartnerCopy.introductionPrivacy(signedIn: signedIn),
                                                      isSubscribed: isSubscribed,
                                                      onChooseMode: onChooseMode,
                                                      onRequirePro: onRequirePro,

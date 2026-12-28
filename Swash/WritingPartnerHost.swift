@@ -112,7 +112,7 @@ enum WritingPartnerCopy {
     #endif
 
     nonisolated static var privacy: String {
-        "Punctuation and spelling rules run on \(device) and never leave this device."
+        "Punctuation and spelling rules run on \(device) and never leave \(WritingPartnerDevice.current.thisDevice)."
     }
 
     /// With Swash Pro, the pause tier sends the paragraph to Pixerate (docs/writing-partner-privacy.md),
@@ -123,5 +123,21 @@ enum WritingPartnerCopy {
 
     nonisolated static func privacy(signedIn: Bool) -> String {
         signedIn ? signedInPrivacy : privacy
+    }
+
+    @MainActor
+    static func introductionPrivacy(
+        signedIn: Bool,
+        status: OnDeviceBandleaderAvailability.Status? = nil,
+        device: WritingPartnerDevice? = nil
+    ) -> String {
+        let resolvedStatus = status ?? AppleIntelligenceMonitor.shared.status
+        let resolvedDevice = device ?? .currentOnMainActor
+        if signedIn {
+            return "Fixes as you type run on \(resolvedDevice.yourDevice). With Swash Pro, the paragraph you pause on is also sent to Pixerate for suggestions."
+        }
+        let base = "Punctuation and spelling rules run on \(resolvedDevice.yourDevice) and never leave \(resolvedDevice.thisDevice)."
+        guard resolvedStatus != .available else { return base }
+        return "\(base) \(OnDeviceBandleaderAvailability.copyeditUnavailableReason(for: resolvedStatus, device: resolvedDevice))"
     }
 }
