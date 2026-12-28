@@ -1106,6 +1106,26 @@ struct InteractionRunner {
                      tvOrd.undoManager?.undo(); pump(0.3)
                      log("writing-partner-paste-undo-paste-\(mode)", "⌘Z twice", bOrd.text, expect: orderedInit)
 
+                     // 1b. Multi-line plain-text paste into ordered list inside a callout
+                     defaults.removeObject(forKey: WritingPartnerDefaults.stats)
+                     let calloutInit = "> [!NOTE]\n> 1. First\n> 2. \n> 3. Fourth"
+                     let bCallout = TextBox(calloutInit); let tvCallout = makeEditor(bCallout, styled: styled)
+                     let coordCallout = tvCallout.delegate as! SwashTextView.Coordinator
+                     caretAfter("> 2. ", in: tvCallout)
+                     pb.clearContents(); pb.setString("Second\nThird", forType: .string)
+                     tvCallout.pasteAsPlainText(nil)
+                     waitForPartner(tvCallout)
+                     let caretAfterCallout = coordCallout.rawRange(forStorage: tvCallout.selectedRange(), in: tvCallout).location
+                     let expectedAfterCalloutThird = ("> [!NOTE]\n> 1. First\n> 2. Second\n> 3. Third" as NSString).length
+                     log("writing-partner-paste-callout-ordered-\(mode)", calloutInit,
+                         "text=\(bCallout.text) caret=\(caretAfterCallout) expected=\(expectedAfterCalloutThird) undo=\(tvCallout.undoManager?.undoActionName ?? "")",
+                         expect: "text=> [!NOTE]\n> 1. First\n> 2. Second\n> 3. Third\n> 4. Fourth caret=\(expectedAfterCalloutThird) expected=\(expectedAfterCalloutThird) undo=Formatting")
+                     tvCallout.undoManager?.undo(); pump(0.3)
+                     log("writing-partner-paste-callout-undo-format-\(mode)", "⌘Z once", bCallout.text,
+                         expect: "> [!NOTE]\n> 1. First\n> 2. Second\nThird\n> 3. Fourth")
+                     tvCallout.undoManager?.undo(); pump(0.3)
+                     log("writing-partner-paste-callout-undo-paste-\(mode)", "⌘Z twice", bCallout.text, expect: calloutInit)
+
                      // 2. Copyedit layer revert on paste continuation
                      defaults.removeObject(forKey: WritingPartnerDefaults.stats)
                      let bBullet = TextBox("- "); let tvBullet = makeEditor(bBullet, styled: styled)
