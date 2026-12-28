@@ -2213,6 +2213,75 @@ struct InteractionRunner {
              log("find-counts-attachment-matches", "", "tables=\(counts?.tables ?? -1) images=\(counts?.images ?? -1) visible=\(EditorFind.matches(of: "cat", in: tv.string as NSString).count)",
                  "matches inside the collapsed table and image are counted for the hint",
                  expect: "tables=1 images=2 visible=0") }
+        do { let md = "Intro cat.\n\n| cat | B |\n|---|---|\n| 1 | 2 |\n\n![cat photo](cat.png)\n\nLast cat."
+             let box = TextBox(md)
+             let controller = SwashEditorController()
+             let formattedBinding = Binding<String>(get: { box.text }, set: { box.text = $0 })
+             let formattedHost = NSHostingView(rootView: SwashTextView(
+                 text: formattedBinding, selectedRange: .constant(nil), selectionRect: .constant(nil),
+                 isStyled: true, flavor: .github, controller: controller
+             ).frame(width: 600, height: 600))
+             formattedHost.frame = NSRect(x: 0, y: 0, width: 600, height: 600)
+             let formattedWin = NSWindow(contentRect: formattedHost.frame, styleMask: [.titled], backing: .buffered, defer: false)
+             formattedWin.contentView = formattedHost
+             windows.append(formattedWin)
+             formattedHost.layoutSubtreeIfNeeded()
+             pump(0.3)
+
+             FindPasteboard.setQuery("cat")
+             controller.presentFindInNextEditor(query: "cat", showingReplace: false)
+
+             let sourceBinding = Binding<String>(get: { box.text }, set: { box.text = $0 })
+             let sourceHost = NSHostingView(rootView: SwashTextView(
+                 text: sourceBinding, selectedRange: .constant(nil), selectionRect: .constant(nil),
+                 isStyled: false, flavor: .github, controller: controller
+             ).frame(width: 600, height: 600))
+             sourceHost.frame = NSRect(x: 0, y: 0, width: 600, height: 600)
+             let sourceWin = NSWindow(contentRect: sourceHost.frame, styleMask: [.titled], backing: .buffered, defer: false)
+             sourceWin.contentView = sourceHost
+             windows.append(sourceWin)
+             sourceHost.layoutSubtreeIfNeeded()
+             pump(0.4)
+
+             let sourceTV = findTextView(in: sourceHost) as? SwashNSTextView
+             let visible = sourceTV?.enclosingScrollView?.isFindBarVisible ?? false
+             let matchCount = sourceTV?.textFinder.incrementalMatchRanges.count ?? -1
+             let expectedCount = EditorFind.matches(of: "cat", in: md as NSString).count
+             let firstMatch = (md as NSString).range(of: "cat")
+             let selected = sourceTV?.selectedRange() ?? NSRange(location: NSNotFound, length: 0)
+             log("find-show-in-source-match-count", md,
+                 "visible=\(visible) count=\(matchCount)/\(expectedCount) selected=\(selected.location),\(selected.length)",
+                 "Show in Source opens the Source find bar with the full match count and selects the first match",
+                 expect: "visible=true count=\(expectedCount)/\(expectedCount) selected=\(firstMatch.location),\(firstMatch.length)") }
+        do { let md = "First cat and second cat."
+             let box = TextBox(md)
+             let controller = SwashEditorController()
+             let binding = Binding<String>(get: { box.text }, set: { box.text = $0 })
+             let host = NSHostingView(rootView: SwashTextView(
+                 text: binding, selectedRange: .constant(nil), selectionRect: .constant(nil),
+                 isStyled: false, flavor: .github, controller: controller
+             ).frame(width: 600, height: 600))
+             host.frame = NSRect(x: 0, y: 0, width: 600, height: 600)
+             let win = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+             win.contentView = host
+             windows.append(win)
+             host.layoutSubtreeIfNeeded()
+             pump(0.3)
+
+             controller.inlineFind.begin(query: "cat")
+             controller.inlineFind.next()
+             let expectedSelection = (md as NSString).range(of: "cat", options: .backwards)
+             controller.inlineFind.showReplace()
+             pump(0.4)
+
+             let tv = findTextView(in: host) as? SwashNSTextView
+             let visible = tv?.enclosingScrollView?.isFindBarVisible ?? false
+             let matchCount = tv?.textFinder.incrementalMatchRanges.count ?? -1
+             let selectedAfter = tv?.selectedRange() ?? NSRange(location: NSNotFound, length: 0)
+             log("find-inline-handover-match-count", md,
+                 "visible=\(visible) count=\(matchCount) keptSelection=\(selectedAfter == expectedSelection)",
+                 "handing over from the inline search field to Replace refreshes the count and keeps the selected match",
+                 expect: "visible=true count=2 keptSelection=true") }
 
         // Reading (READING_AND_WRITING_PLAN.md, PR 3): read-only but selectable, copies, ignores
         // typing, and becomes editable without moving when the document enters writing

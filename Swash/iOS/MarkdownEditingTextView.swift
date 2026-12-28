@@ -60,12 +60,10 @@ final class IOSEditorController {
         inlineFind.resolveTarget = { [weak self] in self?.textView }
         inlineFind.presentReplace = { [weak self] query in
             guard self?.enterWriting(.command, focus: false) == true else { return }
-            self?.textView?.presentFind(showingReplace: true, query: query)
+            self?.textView?.presentFind(showingReplace: true, query: query, selectFirstMatchFromTop: false)
         }
         inlineFind.presentFindBar = { [weak self] query in
-            self?.textView?.presentFind(showingReplace: false, query: query)
-            // Setting the bar's text doesn't search: go to the first match, as typing would
-            DispatchQueue.main.async { self?.textView?.editorFindInteraction?.findNext() }
+            self?.textView?.presentFind(showingReplace: false, query: query, selectFirstMatchFromTop: false)
         }
     }
 
@@ -148,7 +146,7 @@ final class IOSEditorController {
             pendingFind = nil
             // Once the editor is in its window: the find bar attaches to it there
             DispatchQueue.main.async { [weak textView] in
-                textView?.presentFind(showingReplace: find.showingReplace, query: find.query)
+                textView?.presentFind(showingReplace: find.showingReplace, query: find.query, selectFirstMatchFromTop: true)
             }
         }
         if let partner = textView.writingPartner {
@@ -952,12 +950,26 @@ class MarkdownEditingTextView: UITextView {
     }
 
     /// Shows the find bar, searching for `query` if given (otherwise the last search).
-    func presentFind(showingReplace: Bool, query: String? = nil) {
+    func presentFind(showingReplace: Bool, query: String? = nil, selectFirstMatchFromTop: Bool = false) {
         guard let interaction = editorFindInteraction else { return }
         // One search at a time: the toolbar's field closes as the bar opens
         controller?.inlineFind.end(focusEditor: false)
+        if selectFirstMatchFromTop {
+            selectedRange = NSRange(location: 0, length: 0)
+        }
         if let query { interaction.searchText = query }
         interaction.presentFindNavigator(showingReplace: showingReplace)
+        if let query, !query.isEmpty {
+            DispatchQueue.main.async { [weak interaction] in
+                guard let interaction, interaction.isFindNavigatorVisible else { return }
+                let session = interaction.activeFindSession
+                let needsSearch = session == nil || session?.resultCount == 0
+                let needsFirstMatch = selectFirstMatchFromTop && session?.highlightedResultIndex != 0
+                if needsSearch || needsFirstMatch {
+                    interaction.findNext()
+                }
+            }
+        }
     }
 
     /// What the find bar can't show for the current search; reported to the controller.

@@ -149,12 +149,18 @@ enum FindPasteboard {
         return (query, options, wordMatch)
     }
 
-    /// Makes `query` the search, as Use Selection for Find does, so the find bar opens on it.
+    /// Makes `query` the search, as Use Selection for Find does, so the find bar opens on it,
+    /// preserving any existing find-panel search options.
     static func setQuery(_ query: String) {
         guard !query.isEmpty else { return }
         let pasteboard = NSPasteboard(name: .find)
+        if pasteboard.string(forType: .string) == query { return }
+        let options = pasteboard.propertyList(forType: .findPanelSearchOptions)
         pasteboard.clearContents()
         pasteboard.setString(query, forType: .string)
+        if let options {
+            pasteboard.setPropertyList(options, forType: .findPanelSearchOptions)
+        }
     }
 }
 
