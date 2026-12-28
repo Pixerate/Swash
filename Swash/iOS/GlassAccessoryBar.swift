@@ -302,20 +302,32 @@ final class FormatPanelInputView: UIInputView {
 /// empty line): block insertion options in a grid at keyboard height, on iPhone and iPad alike.
 final class InsertPanelInputView: UIInputView {
     private let host: UIHostingController<InsertPanelView>
+    let navigator: InsertPanelNavigator
+    private let onSelect: (BlockInsertKind) -> Void
+    private let onSelectCallout: (AlertType) -> Void
+    private let onSelectImageSource: (ImageInsertSource) -> Void
 
     init(
+        initialKeyboardSelection: Bool = false,
         onSelect: @escaping (BlockInsertKind) -> Void = { _ in },
         onSelectCallout: @escaping (AlertType) -> Void = { _ in },
         onSelectImageSource: @escaping (ImageInsertSource) -> Void = { _ in },
         close: @escaping () -> Void = {}
     ) {
+        let navigator = InsertPanelNavigator(selectedGridIndex: initialKeyboardSelection ? 0 : nil)
+        self.navigator = navigator
+        self.onSelect = onSelect
+        self.onSelectCallout = onSelectCallout
+        self.onSelectImageSource = onSelectImageSource
         host = UIHostingController(rootView: InsertPanelView(
+            navigator: navigator,
             onSelect: onSelect,
             onSelectCallout: onSelectCallout,
             onSelectImageSource: onSelectImageSource,
             close: close
         ))
         super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 300), inputViewStyle: .keyboard)
+        navigator.columnCount = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 1 : 2
         allowsSelfSizing = true
         autoresizingMask = .flexibleWidth
         host.view.backgroundColor = .clear
@@ -328,6 +340,23 @@ final class InsertPanelInputView: UIInputView {
             host.view.bottomAnchor.constraint(equalTo: bottomAnchor),
             heightAnchor.constraint(equalToConstant: 300),
         ])
+    }
+
+    func moveUp() { navigator.moveUp() }
+    func moveDown() { navigator.moveDown() }
+    func moveLeft() { navigator.moveLeft() }
+    func moveRight() { navigator.moveRight() }
+
+    func confirmSelection() {
+        navigator.confirm(
+            onSelect: onSelect,
+            onSelectCallout: onSelectCallout,
+            onSelectImageSource: onSelectImageSource
+        )
+    }
+
+    func handleEscape() -> Bool {
+        navigator.handleEscape()
     }
 
     required init?(coder: NSCoder) {

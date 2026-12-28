@@ -300,4 +300,196 @@ final class BlockInsertionTests: XCTestCase {
         e.pumpUntilStyled()
         XCTAssertEqual(e.text, "```swift\n\n```")
     }
+
+    // MARK: - Keyboard Navigation (SWA-153)
+
+    func testInsertPanelNavigatorTwoColumnWrapAndSubmenus() {
+        let nav = InsertPanelNavigator(selectedGridIndex: nil, columnCount: 2)
+        XCTAssertNil(nav.selectedKind)
+
+        // Touch-opened: first arrow selects index 0 (Table)
+        nav.moveDown()
+        XCTAssertEqual(nav.selectedGridIndex, 0)
+        XCTAssertEqual(nav.selectedKind, .table)
+
+        // Wrap around horizontally across 7 items
+        nav.moveLeft()
+        XCTAssertEqual(nav.selectedKind, .mermaid)
+        nav.moveRight()
+        XCTAssertEqual(nav.selectedKind, .table)
+
+        // Column 0 vertical wrap: 0 -> 2 -> 4 -> 6 -> 0
+        nav.moveDown()
+        XCTAssertEqual(nav.selectedKind, .codeBlock)
+        nav.moveDown()
+        XCTAssertEqual(nav.selectedKind, .divider)
+        nav.moveDown()
+        XCTAssertEqual(nav.selectedKind, .mermaid)
+        nav.moveDown()
+        XCTAssertEqual(nav.selectedKind, .table)
+        nav.moveUp()
+        XCTAssertEqual(nav.selectedKind, .mermaid)
+
+        // Column 1 vertical wrap (orphan row 3 has no col 1): 1 -> 3 -> 5 -> 1
+        nav.selectedGridIndex = 1
+        nav.moveDown()
+        XCTAssertEqual(nav.selectedKind, .math)
+        nav.moveDown()
+        XCTAssertEqual(nav.selectedKind, .image)
+        nav.moveDown()
+        XCTAssertEqual(nav.selectedKind, .callout)
+        nav.moveUp()
+        XCTAssertEqual(nav.selectedKind, .image)
+
+        // Enter Callout submenu, navigate, and back out preserving grid selection
+        nav.selectedGridIndex = 1
+        nav.confirm(onSelect: { _ in }, onSelectCallout: { _ in }, onSelectImageSource: { _ in })
+        XCTAssertEqual(nav.page, .calloutSubmenu)
+        XCTAssertEqual(nav.selectedCalloutType, .note)
+        nav.moveUp()
+        XCTAssertEqual(nav.selectedCalloutType, .caution)
+        nav.moveDown()
+        XCTAssertEqual(nav.selectedCalloutType, .note)
+        XCTAssertTrue(nav.handleEscape())
+        XCTAssertEqual(nav.page, .grid)
+        XCTAssertEqual(nav.selectedGridIndex, 1)
+        XCTAssertFalse(nav.handleEscape())
+
+        // Enter Image submenu and back out with Left arrow
+        nav.selectedGridIndex = 5
+        nav.confirm(onSelect: { _ in }, onSelectCallout: { _ in }, onSelectImageSource: { _ in })
+        XCTAssertEqual(nav.page, .imageSubmenu)
+        XCTAssertEqual(nav.selectedImageSource, .photoLibrary)
+        nav.moveDown()
+        nav.moveDown()
+        XCTAssertEqual(nav.selectedImageSource, .markdownTemplate)
+        nav.moveLeft()
+        XCTAssertEqual(nav.page, .grid)
+        XCTAssertEqual(nav.selectedGridIndex, 5)
+    }
+
+    func testInsertPanelNavigatorSingleColumnAccessibilityOrder() {
+        let nav = InsertPanelNavigator(selectedGridIndex: 0, columnCount: 1)
+        nav.moveUp()
+        XCTAssertEqual(nav.selectedKind, .mermaid)
+        nav.moveDown()
+        XCTAssertEqual(nav.selectedKind, .table)
+        nav.moveDown()
+        XCTAssertEqual(nav.selectedKind, .callout)
+    }
+
+    func testFormattedModeKeyboardNavigationInsertsBlocksAndSubmenus() throws {
+        let e = try formattedEditor("")
+        let textView = e.textView
+
+        // Arrow/Return commands are only registered while Insert panel is showing
+        let closedCommands = textView.keyCommands ?? []
+        XCTAssertFalse(closedCommands.contains { $0.input == UIKeyCommand.inputDownArrow && $0.modifierFlags.isEmpty })
+        XCTAssertFalse(closedCommands.contains { $0.input == "\r" && $0.modifierFlags.isEmpty })
+
+        // Command-/ opens panel with Table (0) highlighted
+        e.keyCommand("/", modifiers: .command)
+        XCTAssertTrue(textView.isShowingInsertPanel)
+        let panel = try XCTUnwrap(textView.inputView as? InsertPanelInputView)
+        XCTAssertEqual(panel.navigator.selectedGridIndex, 0)
+
+        let openCommands = try XCTUnwrap(textView.keyCommands)
+        for input in [UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow, UIKeyCommand.inputLeftArrow, UIKeyCommand.inputRightArrow, "\r", UIKeyCommand.inputEscape] {
+            let cmd = try XCTUnwrap(openCommands.first { $0.input == input && $0.modifierFlags.isEmpty })
+            XCTAssertTrue(cmd.wantsPriorityOverSystemBehavior)
+        }
+
+        // Navigate to Math (index 3: Down -> Code Block, Right -> Math) and press Return
+        e.keyCommand(UIKeyCommand.inputDownArrow)
+        e.keyCommand(UIKeyCommand.inputRightArrow)
+        XCTAssertEqual(panel.navigator.selectedKind, .math)
+        e.keyCommand("\r")
+        XCTAssertEqual(e.text, "$$\n\n$$")
+        XCTAssertFalse(textView.isShowingInsertPanel)
+        XCTAssertTrue(textView.isFirstResponder)
+
+        // Reset and test Callout submenu via keyboard: Right -> Callout, Return -> submenu, 3x Down -> Warning, Return
+        let e2 = try formattedEditor("")
+        e2.keyCommand("/", modifiers: .command)
+        e2.keyCommand(UIKeyCommand.inputRightArrow)
+        e2.keyCommand("\r")
+        let calloutPanel = try XCTUnwrap(e2.textView.inputView as? InsertPanelInputView)
+        XCTAssertEqual(calloutPanel.navigator.page, .calloutSubmenu)
+        e2.keyCommand(UIKeyCommand.inputDownArrow)
+        e2.keyCommand(UIKeyCommand.inputDownArrow)
+        e2.keyCommand(UIKeyCommand.inputDownArrow)
+        XCTAssertEqual(calloutPanel.navigator.selectedCalloutType, .warning)
+        e2.keyCommand("\r")
+        XCTAssertEqual(e2.text, "> [!WARNING]\n> ")
+        XCTAssertFalse(e2.textView.isShowingInsertPanel)
+        XCTAssertTrue(e2.textView.isFirstResponder)
+
+        // Reset and test Image submenu -> Escape back to grid -> Image -> Markdown Link -> Return
+        let e3 = try formattedEditor("")
+        e3.keyCommand("/", modifiers: .command)
+        e3.keyCommand(UIKeyCommand.inputLeftArrow) // wraps to Mermaid (6)
+        e3.keyCommand(UIKeyCommand.inputLeftArrow) // Image (5)
+        e3.keyCommand("\r")
+        let imagePanel = try XCTUnwrap(e3.textView.inputView as? InsertPanelInputView)
+        XCTAssertEqual(imagePanel.navigator.page, .imageSubmenu)
+
+        // Escape inside submenu returns to grid without dismissing panel
+        e3.keyCommand(UIKeyCommand.inputEscape)
+        XCTAssertTrue(e3.textView.isShowingInsertPanel)
+        XCTAssertEqual(imagePanel.navigator.page, .grid)
+        XCTAssertEqual(imagePanel.navigator.selectedKind, .image)
+
+        // Re-enter Image submenu, move Up (wraps to Markdown Link), press Return
+        e3.keyCommand("\r")
+        e3.keyCommand(UIKeyCommand.inputUpArrow)
+        XCTAssertEqual(imagePanel.navigator.selectedImageSource, .markdownTemplate)
+        e3.keyCommand("\r")
+        XCTAssertEqual(e3.text, "![Image]()")
+        XCTAssertFalse(e3.textView.isShowingInsertPanel)
+        XCTAssertTrue(e3.textView.isFirstResponder)
+    }
+
+    func testSourceModeKeyboardNavigationInsertsDividerAndDismissesOnEscape() throws {
+        var boxText = ""
+        let controller = IOSEditorController()
+        let binding = Binding(get: { boxText }, set: { boxText = $0 })
+        let host = UIHostingController(rootView: SourceTextView(text: binding, controller: controller))
+
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            throw XCTSkip("no window scene")
+        }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.rootViewController = host
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let textView = try XCTUnwrap(EditorHarness.find(MarkdownEditingTextView.self, in: host.view))
+        _ = textView.becomeFirstResponder()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        func send(_ input: String, modifiers: UIKeyModifierFlags = []) {
+            guard let cmd = textView.keyCommands?.first(where: { $0.input == input && $0.modifierFlags == modifiers }),
+                  let action = cmd.action else {
+                XCTFail("Missing key command \(input)")
+                return
+            }
+            textView.perform(action, with: cmd)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+
+        send("/", modifiers: .command)
+        XCTAssertTrue(textView.isShowingInsertPanel)
+        // Navigate to Divider (row 2, col 0 -> 2x Down) and press Return
+        send(UIKeyCommand.inputDownArrow)
+        send(UIKeyCommand.inputDownArrow)
+        send("\r")
+        XCTAssertEqual(boxText, "---\n")
+        XCTAssertFalse(textView.isShowingInsertPanel)
+        XCTAssertTrue(textView.isFirstResponder)
+    }
 }

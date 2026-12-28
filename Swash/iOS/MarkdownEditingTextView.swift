@@ -827,9 +827,19 @@ class MarkdownEditingTextView: UITextView {
         outdent.wantsPriorityOverSystemBehavior = true
         var commands = (super.keyCommands ?? []) + [indent, outdent]
         if isShowingInsertPanel {
-            let escape = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(handleInsertPanelEscape))
-            escape.wantsPriorityOverSystemBehavior = true
-            commands.append(escape)
+            let navCommands: [(String, Selector)] = [
+                (UIKeyCommand.inputUpArrow, #selector(handleInsertPanelUp)),
+                (UIKeyCommand.inputDownArrow, #selector(handleInsertPanelDown)),
+                (UIKeyCommand.inputLeftArrow, #selector(handleInsertPanelLeft)),
+                (UIKeyCommand.inputRightArrow, #selector(handleInsertPanelRight)),
+                ("\r", #selector(handleInsertPanelReturn)),
+                (UIKeyCommand.inputEscape, #selector(handleInsertPanelEscape)),
+            ]
+            for (input, action) in navCommands {
+                let command = UIKeyCommand(input: input, modifierFlags: [], action: action)
+                command.wantsPriorityOverSystemBehavior = true
+                commands.append(command)
+            }
         } else if let partner = writingPartner, partner.hasActiveIntroduction || partner.hasActiveUndoReminder
             || partner.hasActiveSuggestion || !partner.suggestions.isEmpty {
             let escape = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(dismissPartner))
@@ -853,10 +863,37 @@ class MarkdownEditingTextView: UITextView {
 
     @objc func handleInsertPanelKeyCommand() {
         guard isEditable, offersInsertPanel else { return }
-        toggleInsertPanel()
+        if isShowingInsertPanel {
+            dismissInsertPanel(restoreFocus: true)
+        } else {
+            presentInsertPanel(targeting: markdownSelection.location, initialKeyboardSelection: true)
+        }
+    }
+
+    @objc func handleInsertPanelUp() {
+        (inputView as? InsertPanelInputView)?.moveUp()
+    }
+
+    @objc func handleInsertPanelDown() {
+        (inputView as? InsertPanelInputView)?.moveDown()
+    }
+
+    @objc func handleInsertPanelLeft() {
+        (inputView as? InsertPanelInputView)?.moveLeft()
+    }
+
+    @objc func handleInsertPanelRight() {
+        (inputView as? InsertPanelInputView)?.moveRight()
+    }
+
+    @objc func handleInsertPanelReturn() {
+        (inputView as? InsertPanelInputView)?.confirmSelection()
     }
 
     @objc func handleInsertPanelEscape() {
+        if (inputView as? InsertPanelInputView)?.handleEscape() == true {
+            return
+        }
         dismissInsertPanel(restoreFocus: true)
     }
 
@@ -1634,7 +1671,7 @@ class MarkdownEditingTextView: UITextView {
     var targetedInsertLocation: Int?
 
     /// Presents the insert panel targeting the given markdown location (or the current selection location).
-    func presentInsertPanel(targeting location: Int? = nil) {
+    func presentInsertPanel(targeting location: Int? = nil, initialKeyboardSelection: Bool = false) {
         if isShowingFormatPanel {
             inputView = nil
             formatPanelButton?.isSelected = false
@@ -1643,6 +1680,7 @@ class MarkdownEditingTextView: UITextView {
         targetedInsertLocation = location ?? markdownSelection.location
 
         inputView = InsertPanelInputView(
+            initialKeyboardSelection: initialKeyboardSelection,
             onSelect: { [weak self] kind in
                 self?.handleInsertPanelSelection(kind)
             },

@@ -202,14 +202,179 @@ extension MarkdownEditingCommands {
     }
 }
 
+/// Active page within the Insert panel.
+public enum InsertPanelPage: Equatable, Sendable {
+    case grid
+    case calloutSubmenu
+    case imageSubmenu
+}
+
+/// Keyboard navigation state for `InsertPanelView`.
+@MainActor
+@Observable
+public final class InsertPanelNavigator {
+    public var page: InsertPanelPage
+    public var selectedGridIndex: Int?
+    public var selectedSubmenuIndex: Int
+    public var columnCount: Int
+
+    nonisolated deinit {} // Avoids swift_task_deinitOnExecutorImpl crash on iOS 26.3 simulator (GOTCHAS)
+
+    public init(
+        page: InsertPanelPage = .grid,
+        selectedGridIndex: Int? = nil,
+        selectedSubmenuIndex: Int = 0,
+        columnCount: Int = 2
+    ) {
+        self.page = page
+        self.selectedGridIndex = selectedGridIndex
+        self.selectedSubmenuIndex = selectedSubmenuIndex
+        self.columnCount = max(1, columnCount)
+    }
+
+    public var selectedKind: BlockInsertKind? {
+        guard let index = selectedGridIndex,
+              BlockInsertKind.allCases.indices.contains(index) else { return nil }
+        return BlockInsertKind.allCases[index]
+    }
+
+    public var selectedCalloutType: AlertType? {
+        guard page == .calloutSubmenu,
+              AlertType.allCases.indices.contains(selectedSubmenuIndex) else { return nil }
+        return AlertType.allCases[selectedSubmenuIndex]
+    }
+
+    public var selectedImageSource: ImageInsertSource? {
+        guard page == .imageSubmenu,
+              ImageInsertSource.allCases.indices.contains(selectedSubmenuIndex) else { return nil }
+        return ImageInsertSource.allCases[selectedSubmenuIndex]
+    }
+
+    public func moveUp() {
+        switch page {
+        case .grid:
+            guard let index = selectedGridIndex else {
+                selectedGridIndex = 0
+                return
+            }
+            let count = BlockInsertKind.allCases.count
+            let cols = max(1, columnCount)
+            if index - cols >= 0 {
+                selectedGridIndex = index - cols
+            } else {
+                let col = index % cols
+                var target = ((count - 1) / cols) * cols + col
+                if target >= count { target -= cols }
+                selectedGridIndex = target
+            }
+        case .calloutSubmenu, .imageSubmenu:
+            let count = submenuCount
+            guard count > 0 else { return }
+            selectedSubmenuIndex = (selectedSubmenuIndex - 1 + count) % count
+        }
+    }
+
+    public func moveDown() {
+        switch page {
+        case .grid:
+            guard let index = selectedGridIndex else {
+                selectedGridIndex = 0
+                return
+            }
+            let count = BlockInsertKind.allCases.count
+            let cols = max(1, columnCount)
+            selectedGridIndex = index + cols < count ? index + cols : index % cols
+        case .calloutSubmenu, .imageSubmenu:
+            let count = submenuCount
+            guard count > 0 else { return }
+            selectedSubmenuIndex = (selectedSubmenuIndex + 1) % count
+        }
+    }
+
+    public func moveLeft() {
+        switch page {
+        case .grid:
+            guard let index = selectedGridIndex else {
+                selectedGridIndex = 0
+                return
+            }
+            let count = BlockInsertKind.allCases.count
+            selectedGridIndex = (index - 1 + count) % count
+        case .calloutSubmenu, .imageSubmenu:
+            page = .grid
+        }
+    }
+
+    public func moveRight() {
+        switch page {
+        case .grid:
+            guard let index = selectedGridIndex else {
+                selectedGridIndex = 0
+                return
+            }
+            let count = BlockInsertKind.allCases.count
+            selectedGridIndex = (index + 1) % count
+        case .calloutSubmenu, .imageSubmenu:
+            break
+        }
+    }
+
+    public func confirm(
+        onSelect: (BlockInsertKind) -> Void,
+        onSelectCallout: (AlertType) -> Void,
+        onSelectImageSource: (ImageInsertSource) -> Void
+    ) {
+        switch page {
+        case .grid:
+            guard let kind = selectedKind else { return }
+            switch kind {
+            case .callout:
+                page = .calloutSubmenu
+                selectedSubmenuIndex = 0
+            case .image:
+                page = .imageSubmenu
+                selectedSubmenuIndex = 0
+            default:
+                onSelect(kind)
+            }
+        case .calloutSubmenu:
+            if let alertType = selectedCalloutType {
+                onSelectCallout(alertType)
+            }
+        case .imageSubmenu:
+            if let source = selectedImageSource {
+                onSelectImageSource(source)
+            }
+        }
+    }
+
+    /// Returns `true` when Escape backed out of a submenu, or `false` when already on the root grid.
+    @discardableResult
+    public func handleEscape() -> Bool {
+        guard page != .grid else { return false }
+        page = .grid
+        return true
+    }
+
+    private var submenuCount: Int {
+        switch page {
+        case .grid: return 0
+        case .calloutSubmenu: return AlertType.allCases.count
+        case .imageSubmenu: return ImageInsertSource.allCases.count
+        }
+    }
+}
+
 /// The insert panel shown in place of the keyboard (on iPhone and iPad alike), matching
 /// FormatPanel's glass background styling (`.ultraThinMaterial`).
 public struct InsertPanelView: View {
+    public let navigator: InsertPanelNavigator
     public let onSelect: (BlockInsertKind) -> Void
     public let onSelectCallout: (AlertType) -> Void
     public let onSelectImageSource: (ImageInsertSource) -> Void
     public let close: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     /// The icon's square, growing with the titles' text size.
     @ScaledMetric(relativeTo: .title3) private var iconSize: CGFloat = 28
 
@@ -219,21 +384,42 @@ public struct InsertPanelView: View {
     }
 
     public init(
+        navigator: InsertPanelNavigator? = nil,
         onSelect: @escaping (BlockInsertKind) -> Void = { _ in },
         onSelectCallout: @escaping (AlertType) -> Void = { _ in },
         onSelectImageSource: @escaping (ImageInsertSource) -> Void = { _ in },
         close: @escaping () -> Void = {}
     ) {
+        self.navigator = navigator ?? InsertPanelNavigator()
         self.onSelect = onSelect
         self.onSelectCallout = onSelectCallout
         self.onSelectImageSource = onSelectImageSource
         self.close = close
     }
 
+    private var headerTitle: String {
+        switch navigator.page {
+        case .grid: return "Insert"
+        case .calloutSubmenu: return "Callout"
+        case .imageSubmenu: return "Image"
+        }
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Insert")
+            HStack(spacing: 8) {
+                if navigator.page != .grid {
+                    Button {
+                        navigator.page = .grid
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .frame(width: 20, height: 20)
+                    }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .accessibilityLabel("Back to Insert Grid")
+                }
+                Text(headerTitle)
                     .font(.headline)
                 Spacer()
                 Button(action: close) {
@@ -245,23 +431,76 @@ public struct InsertPanelView: View {
                 .accessibilityLabel("Close Insert Panel")
             }
 
-            ScrollView {
-                LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(BlockInsertKind.allCases) { kind in
-                        gridTile(for: kind)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    switch navigator.page {
+                    case .grid:
+                        LazyVGrid(columns: columns, spacing: 12) {
+                            ForEach(Array(BlockInsertKind.allCases.enumerated()), id: \.element) { index, kind in
+                                gridTile(for: kind, isKeyboardSelected: navigator.selectedGridIndex == index)
+                                    .id(kind)
+                            }
+                        }
+                        .padding(2)
+                        .padding(.bottom, 12)
+                    case .calloutSubmenu:
+                        VStack(spacing: 6) {
+                            ForEach(Array(AlertType.allCases.enumerated()), id: \.element) { index, alertType in
+                                submenuRow(
+                                    title: alertType.title,
+                                    symbolName: alertType.symbolName,
+                                    isKeyboardSelected: navigator.selectedSubmenuIndex == index
+                                ) {
+                                    onSelectCallout(alertType)
+                                }
+                                .id(index)
+                            }
+                        }
+                        .padding(2)
+                        .padding(.bottom, 12)
+                    case .imageSubmenu:
+                        VStack(spacing: 6) {
+                            ForEach(Array(ImageInsertSource.allCases.enumerated()), id: \.element) { index, source in
+                                submenuRow(
+                                    title: source.title,
+                                    symbolName: source.symbolName,
+                                    isKeyboardSelected: navigator.selectedSubmenuIndex == index
+                                ) {
+                                    onSelectImageSource(source)
+                                }
+                                .id(index)
+                            }
+                        }
+                        .padding(2)
+                        .padding(.bottom, 12)
                     }
                 }
-                .padding(.bottom, 12)
+                .scrollBounceBehavior(.basedOnSize)
+                .onChange(of: navigator.selectedGridIndex) { _, newValue in
+                    guard navigator.page == .grid,
+                          let index = newValue,
+                          BlockInsertKind.allCases.indices.contains(index) else { return }
+                    proxy.scrollTo(BlockInsertKind.allCases[index], anchor: .center)
+                }
+                .onChange(of: navigator.selectedSubmenuIndex) { _, newValue in
+                    guard navigator.page != .grid else { return }
+                    proxy.scrollTo(newValue, anchor: .center)
+                }
             }
-            .scrollBounceBehavior(.basedOnSize)
         }
         .padding(.horizontal, 16)
         .padding(.top, 14)
         .background(.ultraThinMaterial)
+        .onAppear {
+            navigator.columnCount = dynamicTypeSize.isAccessibilitySize ? 1 : 2
+        }
+        .onChange(of: dynamicTypeSize) { _, newValue in
+            navigator.columnCount = newValue.isAccessibilitySize ? 1 : 2
+        }
     }
 
     @ViewBuilder
-    private func gridTile(for kind: BlockInsertKind) -> some View {
+    private func gridTile(for kind: BlockInsertKind, isKeyboardSelected: Bool) -> some View {
         switch kind {
         case .callout:
             Menu {
@@ -278,7 +517,9 @@ public struct InsertPanelView: View {
                 onSelect(.callout)
             }
             .buttonStyle(.glass)
+            .modifier(KeyboardSelectionModifier(isSelected: isKeyboardSelected, highContrast: colorSchemeContrast == .increased))
             .accessibilityLabel(kind.title)
+            .accessibilityAddTraits(isKeyboardSelected ? .isSelected : [])
         case .image:
             Menu {
                 ForEach(ImageInsertSource.allCases) { source in
@@ -294,7 +535,9 @@ public struct InsertPanelView: View {
                 onSelect(.image)
             }
             .buttonStyle(.glass)
+            .modifier(KeyboardSelectionModifier(isSelected: isKeyboardSelected, highContrast: colorSchemeContrast == .increased))
             .accessibilityLabel(kind.title)
+            .accessibilityAddTraits(isKeyboardSelected ? .isSelected : [])
         default:
             Button {
                 onSelect(kind)
@@ -302,8 +545,38 @@ public struct InsertPanelView: View {
                 tileLabel(for: kind)
             }
             .buttonStyle(.glass)
+            .modifier(KeyboardSelectionModifier(isSelected: isKeyboardSelected, highContrast: colorSchemeContrast == .increased))
             .accessibilityLabel(kind.title)
+            .accessibilityAddTraits(isKeyboardSelected ? .isSelected : [])
         }
+    }
+
+    private func submenuRow(
+        title: String,
+        symbolName: String,
+        isKeyboardSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: symbolName)
+                    .font(.body.weight(.medium))
+                    .frame(width: iconSize, height: iconSize)
+                    .foregroundStyle(Color.accentColor)
+                Text(title)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 36)
+        }
+        .buttonStyle(.glass)
+        .modifier(KeyboardSelectionModifier(isSelected: isKeyboardSelected, highContrast: colorSchemeContrast == .increased))
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isKeyboardSelected ? .isSelected : [])
     }
 
     private func tileLabel(for kind: BlockInsertKind) -> some View {
@@ -326,6 +599,27 @@ public struct InsertPanelView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, minHeight: 48)
+    }
+}
+
+private struct KeyboardSelectionModifier: ViewModifier {
+    let isSelected: Bool
+    let highContrast: Bool
+
+    func body(content: Content) -> some View {
+        if isSelected {
+            content
+                .background(
+                    Capsule()
+                        .fill(Color.accentColor.opacity(highContrast ? 0.28 : 0.16))
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(Color.accentColor, lineWidth: highContrast ? 2.5 : 2)
+                )
+        } else {
+            content
+        }
     }
 }
 
@@ -368,5 +662,23 @@ public struct InsertPanelView: View {
 #Preview("Insert Panel - Accessibility Text", traits: .fixedLayout(width: 393, height: 300)) {
     InsertPanelView()
         .dynamicTypeSize(.accessibility3)
+}
+
+#Preview("Insert Panel - Keyboard Selected") {
+    @Previewable @State var navigator = InsertPanelNavigator(selectedGridIndex: 0)
+    InsertPanelView(navigator: navigator)
+        .frame(width: 393, height: 260)
+}
+
+#Preview("Insert Panel - Callout Submenu") {
+    @Previewable @State var navigator = InsertPanelNavigator(page: .calloutSubmenu, selectedGridIndex: 1, selectedSubmenuIndex: 0)
+    InsertPanelView(navigator: navigator)
+        .frame(width: 393, height: 260)
+}
+
+#Preview("Insert Panel - Image Submenu") {
+    @Previewable @State var navigator = InsertPanelNavigator(page: .imageSubmenu, selectedGridIndex: 5, selectedSubmenuIndex: 0)
+    InsertPanelView(navigator: navigator)
+        .frame(width: 393, height: 260)
 }
 #endif

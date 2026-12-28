@@ -1408,9 +1408,9 @@ final class StyledUITextView: MarkdownEditingTextView {
 
     // MARK: - Insert Affordance Overlay
 
-    override func presentInsertPanel(targeting location: Int? = nil) {
+    override func presentInsertPanel(targeting location: Int? = nil, initialKeyboardSelection: Bool = false) {
         dismissBlockMenu()
-        super.presentInsertPanel(targeting: location)
+        super.presentInsertPanel(targeting: location, initialKeyboardSelection: initialKeyboardSelection)
     }
 
     func handleInsertAffordanceTap() {
