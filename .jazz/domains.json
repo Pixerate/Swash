@@ -12,6 +12,7 @@
         "Swash/BubbleMenuView.swift",
         "Swash/FormatCommands.swift",
         "Swash/InteractiveTableView.swift",
+        "Swash/ImageAssetStore.swift",
         "Swash/ImageInsertion.swift",
         "Swash/DetectedLink.swift",
         "Swash/DocumentOutlineView.swift",

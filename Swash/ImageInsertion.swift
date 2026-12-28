@@ -15,13 +15,12 @@ import UniformTypeIdentifiers
 import PixerateMarkdown
 
 enum ImageInsertion {
-    static let folderDefaultsKey = "imageAssetsFolder"
-    static let defaultFolderName = "assets"
+    static let folderDefaultsKey = ImageAssetStore.folderDefaultsKey
+    static let defaultFolderName = ImageAssetStore.defaultFolderName
 
     /// The folder, relative to the document, that new images are copied into ("" for the document's own folder).
     static var assetsFolderName: String {
-        let name = UserDefaults.standard.string(forKey: folderDefaultsKey) ?? defaultFolderName
-        return name.trimmingCharacters(in: CharacterSet(charactersIn: "/ ").union(.whitespacesAndNewlines))
+        ImageAssetStore.assetsFolderName
     }
 
     enum Item: Equatable {
@@ -31,19 +30,7 @@ enum ImageInsertion {
         case data(Data, UTType)
     }
 
-    enum InsertionError: LocalizedError {
-        case untitledDocument
-        case noFolderAccess(URL)
-
-        var errorDescription: String? {
-            switch self {
-            case .untitledDocument:
-                return "Save the document first, so the image can be stored beside it."
-            case .noFolderAccess(let folder):
-                return "Swash doesn’t have permission to add files to “\(folder.lastPathComponent)”."
-            }
-        }
-    }
+    typealias InsertionError = ImageAssetStore.AssetStoreError
 
     // MARK: Reading the pasteboard
 
@@ -65,8 +52,7 @@ enum ImageInsertion {
     }
 
     nonisolated static func isImageFile(_ url: URL) -> Bool {
-        guard url.isFileURL, let type = UTType(filenameExtension: url.pathExtension) else { return false }
-        return type.conforms(to: .image)
+        ImageAssetStore.isImageFile(url)
     }
 
     // MARK: Storing
@@ -80,33 +66,22 @@ enum ImageInsertion {
             switch item {
             case .file(let file):
                 guard let documentURL else {
-                    links.append(link(alt: file.deletingPathExtension().lastPathComponent, source: file.absoluteString))
+                    links.append(ImageAssetStore.markdownLink(for: file, relativeTo: nil))
                     continue
                 }
-                url = isInside(file, folder: documentURL.deletingLastPathComponent()) ? file : try copy(file, besides: documentURL)
+                url = try ImageAssetStore.copyImageFile(file, besides: documentURL, separator: " ")
             case .data(let data, let type):
                 guard let documentURL else { throw InsertionError.untitledDocument }
                 url = try write(data, type: type, besides: documentURL, date: date)
             }
-            links.append(link(alt: url.deletingPathExtension().lastPathComponent, source: MarkdownImageSource.source(for: url, relativeTo: documentURL)))
+            links.append(ImageAssetStore.markdownLink(for: url, relativeTo: documentURL))
         }
         return links.joined(separator: "\n")
     }
 
     /// The folder the images go into, created if needed.
     static func assetsFolder(besides documentURL: URL) throws -> URL {
-        let folder = documentURL.deletingLastPathComponent()
-        let name = assetsFolderName
-        guard !name.isEmpty else { return folder }
-        let assets = folder.appendingPathComponent(name, isDirectory: true)
-        try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
-        return assets
-    }
-
-    private static func copy(_ file: URL, besides documentURL: URL) throws -> URL {
-        let destination = uniqueURL(in: try assetsFolder(besides: documentURL), name: file.deletingPathExtension().lastPathComponent, extension: file.pathExtension)
-        try FileManager.default.copyItem(at: file, to: destination)
-        return destination
+        try ImageAssetStore.assetsFolder(besides: documentURL)
     }
 
     /// Writes pasted image data as a PNG named like a macOS screenshot.
@@ -118,34 +93,24 @@ enum ImageInsertion {
             }
             png = converted
         }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
-        let destination = uniqueURL(in: try assetsFolder(besides: documentURL), name: "Pasted Image \(formatter.string(from: date))", extension: "png")
-        try png.write(to: destination, options: .withoutOverwriting)
-        return destination
+        return try ImageAssetStore.writeImageData(
+            png,
+            besides: documentURL,
+            name: nil,
+            defaultNamePrefix: "Pasted Image ",
+            dateFormat: "yyyy-MM-dd 'at' HH.mm.ss",
+            extension: "png",
+            separator: " ",
+            date: date
+        )
     }
 
     static func uniqueURL(in folder: URL, name: String, extension ext: String) -> URL {
-        var candidate = folder.appendingPathComponent(name).appendingPathExtension(ext)
-        var counter = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = folder.appendingPathComponent("\(name) \(counter)").appendingPathExtension(ext)
-            counter += 1
-        }
-        return candidate
+        ImageAssetStore.uniqueURL(in: folder, name: name, extension: ext, separator: " ")
     }
 
     private static func isInside(_ file: URL, folder: URL) -> Bool {
-        let folderPath = folder.standardizedFileURL.path
-        return file.standardizedFileURL.path.hasPrefix(folderPath.hasSuffix("/") ? folderPath : folderPath + "/")
-    }
-
-    private static func link(alt: String, source: String) -> String {
-        let escaped = alt.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "[", with: "\\[")
-            .replacingOccurrences(of: "]", with: "\\]")
-        return "![\(escaped)](\(source))"
+        ImageAssetStore.isInside(file, folder: folder)
     }
 
     // MARK: Inserting

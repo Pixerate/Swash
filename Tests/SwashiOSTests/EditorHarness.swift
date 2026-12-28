@@ -35,13 +35,13 @@ final class EditorHarness {
     var text: String { box.text }
     var storage: NSTextStorage { textView.textStorage }
 
-    init(_ markdown: String, flavor: MarkdownFlavor = .github, size: CGSize = CGSize(width: 390, height: 800),
+    init(_ markdown: String, flavor: MarkdownFlavor = .github, baseURL: URL? = nil, size: CGSize = CGSize(width: 390, height: 800),
          file: StaticString = #filePath, line: UInt = #line) throws {
         box = TextBox(markdown)
         self.flavor = flavor
         let box = box
         let binding = Binding(get: { box.text }, set: { box.text = $0 })
-        host = UIHostingController(rootView: StyledTextView(text: binding, controller: controller, flavor: flavor, baseURL: nil))
+        host = UIHostingController(rootView: StyledTextView(text: binding, controller: controller, flavor: flavor, baseURL: baseURL))
         // The "/" menu is a bar above the keyboard in compact width, a popover in regular width
         host.traitOverrides.horizontalSizeClass = .compact
 
