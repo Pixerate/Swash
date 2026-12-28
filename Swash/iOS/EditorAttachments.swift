@@ -56,6 +56,9 @@ final class TableTextAttachment: NSTextAttachment, RawMarkdownAttachment {
     var host: UIHostingController<InteractiveTableView>?
     /// Height of the hosted table at the last measured width; an estimate until then.
     var measuredHeight: CGFloat?
+    /// Width and data behind `measuredHeight`, to skip redundant `sizeThatFits` passes.
+    var measuredWidth: CGFloat?
+    var measuredData: MarkdownTableData?
 
     var rawMarkdown: String {
         if let original = originalMarkdown, tableData == originalTableData {
