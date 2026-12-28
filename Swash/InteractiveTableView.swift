@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
 #else
@@ -15,6 +16,7 @@ import PixerateMarkdown
 
 extension Notification.Name {
     static let applyCellFormatting = Notification.Name("applyCellFormatting")
+    static let tableCellSelectionDidChange = Notification.Name("tableCellSelectionDidChange")
 }
 
 /// Point size of table cell text. The table sets it for its cells from `InteractiveTableView`'s
@@ -52,12 +54,17 @@ struct InteractiveTableView: View {
     /// widths add up to more, the widest columns narrow and their cells wrap (`fittedColumnWidths`).
     /// Nil keeps every column at its natural width, scrolling sideways when that's too wide.
     var availableWidth: CGFloat? = nil
+    /// Called when the table's partial cell selection changes.
+    var onSelectionChange: ((Set<CellIndex>) -> Void)? = nil
 
     @State private var headers: [String]
     @State private var alignments: [TableAlignment]
     @State private var rows: [[String]]
     
     @State private var editingCell: CellIndex? = nil
+    @State private var selectedCells: Set<CellIndex> = []
+    @State private var selectionAnchor: CellIndex? = nil
+    @State private var tableID = UUID()
     @State private var isHovered: Bool = false
     @State private var hoveredColumn: Int? = nil
     @State private var hoveredRow: Int? = nil
@@ -70,7 +77,7 @@ struct InteractiveTableView: View {
     init(tableData: MarkdownTableData, flavor: MarkdownFlavor, isEditable: Bool = true, reservesEditingSpace: Bool? = nil,
          fontSize: CGFloat = CellTextField.defaultFontSize, availableWidth: CGFloat? = nil,
          onChange: ((MarkdownTableData) -> Void)? = nil, onBeginEditing: (() -> Void)? = nil,
-         onRequestEditing: (() -> Bool)? = nil) {
+         onRequestEditing: (() -> Bool)? = nil, onSelectionChange: ((Set<CellIndex>) -> Void)? = nil) {
         self.initialData = tableData
         self.flavor = flavor
         self.isEditable = isEditable
@@ -80,6 +87,7 @@ struct InteractiveTableView: View {
         self.onChange = onChange
         self.onBeginEditing = onBeginEditing
         self.onRequestEditing = onRequestEditing
+        self.onSelectionChange = onSelectionChange
         
         _headers = State(initialValue: tableData.headers)
         _alignments = State(initialValue: tableData.alignments)
@@ -152,10 +160,10 @@ struct InteractiveTableView: View {
                     
                     Spacer()
                 }
-                .padding(.top, 2)
                 .opacity(isFocused ? 1.0 : 0.0)
                 .allowsHitTesting(isFocused)
                 .animation(.easeInOut(duration: 0.15), value: isFocused)
+                .padding(.top, 2)
             }
         }
         .onHover { hovering in
@@ -165,6 +173,18 @@ struct InteractiveTableView: View {
             headers = newData.headers
             alignments = newData.alignments
             rows = newData.rows
+            let valid = selectedCells.filter { isValidCell($0, headers: newData.headers, rows: newData.rows) }
+            if valid != selectedCells {
+                setSelection(valid, anchor: selectionAnchor.flatMap { isValidCell($0, headers: newData.headers, rows: newData.rows) ? $0 : nil })
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .tableCellSelectionDidChange)) { notification in
+            if let sourceID = notification.userInfo?["tableID"] as? UUID, sourceID == tableID {
+                return
+            }
+            if !selectedCells.isEmpty {
+                setSelection([], anchor: nil)
+            }
         }
         .environment(\.tableFontSize, fontSize)
     }
@@ -251,14 +271,20 @@ struct InteractiveTableView: View {
             ForEach(0..<headers.count, id: \.self) { colIndex in
                 let alignment = colIndex < alignments.count ? alignments[colIndex] : .defaultAlignment
                 let colWidth = colIndex < widths.count ? widths[colIndex] : 110
+                let headerIndex = CellIndex(row: -1, col: colIndex)
+                let isSelected = selectedCells.contains(headerIndex)
                 
                 // Top-aligned, so the menu stays on the first line of a wrapped header
                 HStack(alignment: .top, spacing: 4) {
-                    cellContent(text: headers[colIndex], index: CellIndex(row: -1, col: colIndex), isHeader: true)
+                    cellContent(text: headers[colIndex], index: headerIndex, isHeader: true)
                     
                     if reservesEditingSpace {
                         let showsMenu = isEditable && (hoveredColumn == colIndex || editingCell?.col == colIndex)
                         Menu {
+                            Button("Select Row") { selectRow(-1) }
+                            Button("Select Column") { selectColumn(colIndex) }
+                            Button("Copy") { copySelectionOrCell(headerIndex) }
+                            Divider()
                             Button("Align Left") { setAlignment(.left, for: colIndex) }
                             Button("Align Center") { setAlignment(.center, for: colIndex) }
                             Button("Align Right") { setAlignment(.right, for: colIndex) }
@@ -289,11 +315,17 @@ struct InteractiveTableView: View {
                 .frame(width: colWidth, alignment: frameAlignment(for: alignment))
                 // A row is as tall as its tallest cell; the others fill it, top-aligned
                 .frame(maxHeight: .infinity, alignment: .top)
+                .background(isSelected ? Color.accentColor.opacity(0.16) : Color.clear)
+                .overlay(isSelected ? Rectangle().stroke(Color.accentColor.opacity(0.45), lineWidth: 1) : nil)
                 .onHover { hovering in
                     if hovering { hoveredColumn = colIndex }
                 }
                 .contextMenu {
+                    Button("Select Row") { selectRow(-1) }
+                    Button("Select Column") { selectColumn(colIndex) }
+                    Button("Copy") { copySelectionOrCell(headerIndex) }
                     if isEditable {
+                        Divider()
                         Button("Insert Column Left") { insertColumn(at: colIndex) }
                         Button("Insert Column Right") { insertColumn(at: colIndex + 1) }
                         if headers.count > 1 {
@@ -326,14 +358,22 @@ struct InteractiveTableView: View {
                 let cellText = colIndex < row.count ? row[colIndex] : ""
                 let alignment = colIndex < alignments.count ? alignments[colIndex] : .defaultAlignment
                 let colWidth = colIndex < widths.count ? widths[colIndex] : 110
+                let cellIndex = CellIndex(row: rowIndex, col: colIndex)
+                let isSelected = selectedCells.contains(cellIndex)
 
-                cellContent(text: cellText, index: CellIndex(row: rowIndex, col: colIndex), isHeader: false)
+                cellContent(text: cellText, index: cellIndex, isHeader: false)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .frame(width: colWidth, alignment: frameAlignment(for: alignment))
                     .frame(maxHeight: .infinity, alignment: .top)
+                    .background(isSelected ? Color.accentColor.opacity(0.16) : Color.clear)
+                    .overlay(isSelected ? Rectangle().stroke(Color.accentColor.opacity(0.45), lineWidth: 1) : nil)
                     .contextMenu {
+                        Button("Select Row") { selectRow(rowIndex) }
+                        Button("Select Column") { selectColumn(colIndex) }
+                        Button("Copy") { copySelectionOrCell(cellIndex) }
                         if isEditable {
+                            Divider()
                             Button("Insert Row Above") { insertRow(at: rowIndex) }
                             Button("Insert Row Below") { insertRow(at: rowIndex + 1) }
                             if rows.count > 1 {
@@ -389,6 +429,20 @@ struct InteractiveTableView: View {
                 .frame(minHeight: CellTextField.lineHeight(fontSize), alignment: .top)
                 .contentShape(Rectangle())
                 .onTapGesture {
+                    #if os(macOS)
+                    let modifiers = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                    if modifiers.contains(.shift) {
+                        selectRange(to: index)
+                        return
+                    }
+                    if modifiers.contains(.command) {
+                        toggleCellSelection(index)
+                        return
+                    }
+                    #endif
+                    if !selectedCells.isEmpty {
+                        clearSelection()
+                    }
                     // Editing a cell while reading enters writing as the cell takes focus
                     if isEditable || onRequestEditing?() == true {
                         beginEditing(index)
@@ -398,8 +452,69 @@ struct InteractiveTableView: View {
     }
 
     private func beginEditing(_ index: CellIndex) {
+        if !selectedCells.isEmpty {
+            clearSelection()
+        }
         if editingCell == nil { onBeginEditing?() }
         editingCell = index
+    }
+
+    // MARK: - Selection & Copy
+    private var currentData: MarkdownTableData {
+        MarkdownTableData(headers: headers, alignments: alignments, rows: rows)
+    }
+
+    private func isValidCell(_ index: CellIndex, headers: [String], rows: [[String]]) -> Bool {
+        index.col >= 0 && index.col < headers.count && index.row >= -1 && index.row < rows.count
+    }
+
+    private func setSelection(_ cells: Set<CellIndex>, anchor: CellIndex?) {
+        selectedCells = cells
+        selectionAnchor = anchor
+        onSelectionChange?(cells)
+        if !cells.isEmpty {
+            NotificationCenter.default.post(name: .tableCellSelectionDidChange, object: nil, userInfo: ["tableID": tableID])
+        }
+    }
+
+    private func clearSelection() {
+        setSelection([], anchor: nil)
+    }
+
+    private func selectRange(to index: CellIndex) {
+        let anchor = selectionAnchor ?? editingCell ?? index
+        editingCell = nil
+        let rect = MarkdownTableData.rectangularCells(from: anchor, to: index)
+        setSelection(rect, anchor: anchor)
+    }
+
+    private func toggleCellSelection(_ index: CellIndex) {
+        editingCell = nil
+        var next = selectedCells
+        if next.contains(index) {
+            next.remove(index)
+            setSelection(next, anchor: next.isEmpty ? nil : selectionAnchor)
+        } else {
+            next.insert(index)
+            setSelection(next, anchor: index)
+        }
+    }
+
+    private func selectColumn(_ col: Int) {
+        editingCell = nil
+        let cells = MarkdownTableData.columnCells(col, rowCount: rows.count)
+        setSelection(cells, anchor: CellIndex(row: -1, col: col))
+    }
+
+    private func selectRow(_ row: Int) {
+        editingCell = nil
+        let cells = MarkdownTableData.rowCells(row, colCount: headers.count)
+        setSelection(cells, anchor: CellIndex(row: row, col: 0))
+    }
+
+    private func copySelectionOrCell(_ index: CellIndex) {
+        let cells = selectedCells.isEmpty ? [index] : selectedCells
+        _ = TableClipboard.copy(cells, from: currentData, flavor: flavor)
     }
 
     // MARK: - Helpers & Data Operations
@@ -1144,6 +1259,18 @@ struct CellTextView: NSViewRepresentable {
 
 // MARK: - Custom NSHostingView for Scroll Wheel Passthrough
 final class TableHostingView<Content: View>: NSHostingView<Content> {
+    var onCopySelection: (() -> Bool)?
+    var onClearSelection: (() -> Void)?
+
+    @objc func copy(_ sender: Any?) {
+        if onCopySelection?() == true { return }
+        nextResponder?.tryToPerform(#selector(NSText.copy(_:)), with: sender)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        onClearSelection?()
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         if let currentEvent = NSApp.currentEvent, currentEvent.type == .scrollWheel {
             if abs(currentEvent.deltaY) >= abs(currentEvent.deltaX) {
@@ -1182,6 +1309,7 @@ final class TableAttachmentCell: NSTextAttachmentCell {
     var flavor: MarkdownFlavor
     var onUpdate: ((MarkdownTableData) -> Void)?
     let fontSize: CGFloat
+    var selectedCells: Set<InteractiveTableView.CellIndex> = []
     /// Follows the text view's `isEditable`: a document being read has read-only tables, laid out
     /// at the same size (`reservesEditingSpace`), so entering writing doesn't move the text.
     var isTableEditable = true {
@@ -1241,8 +1369,25 @@ final class TableAttachmentCell: NSTextAttachmentCell {
     @MainActor private func makeHostingView() -> TableHostingView<InteractiveTableView> {
         if let hv = hostingView { return hv }
         let hv = TableHostingView(rootView: makeRootView())
+        hv.onCopySelection = { [weak self] in
+            self?.copySelectedCells() ?? false
+        }
+        hv.onClearSelection = { [weak self] in
+            self?.clearSelection()
+        }
         hostingView = hv
         return hv
+    }
+
+    @MainActor func copySelectedCells(pasteboard: NSPasteboard = .general) -> Bool {
+        guard !selectedCells.isEmpty else { return false }
+        return TableClipboard.copy(selectedCells, from: tableData, flavor: flavor, to: pasteboard)
+    }
+
+    @MainActor func clearSelection() {
+        guard !selectedCells.isEmpty else { return }
+        selectedCells = []
+        NotificationCenter.default.post(name: .tableCellSelectionDidChange, object: nil, userInfo: [:])
     }
 
     /// The table's SwiftUI view, on the current data. Replacing the hosting view's root with a new
@@ -1281,6 +1426,15 @@ final class TableAttachmentCell: NSTextAttachmentCell {
                 // table editable (`isTableEditable`) before the cell starts editing
                 guard let parentView = self?.parentView as? SwashNSTextView else { return false }
                 return parentView.enterWriting(.tableCell, placingCaret: false)
+            },
+            onSelectionChange: { [weak self] cells in
+                guard let self else { return }
+                self.selectedCells = cells
+                if !cells.isEmpty, let parentView = self.parentView,
+                   let location = self.characterLocation(in: parentView),
+                   parentView.selectedRange() != NSRange(location: location, length: 0) {
+                    parentView.setSelectedRange(NSRange(location: location, length: 0))
+                }
             }
         )
     }
@@ -1390,6 +1544,148 @@ final class TableTextAttachment: NSTextAttachment, RawMarkdownAttachment {
     }
 }
 #endif
+
+// MARK: - Partial Table Selection & Clipboard Export
+
+extension MarkdownTableData {
+    static func columnCells(_ col: Int, rowCount: Int) -> Set<InteractiveTableView.CellIndex> {
+        var cells: Set<InteractiveTableView.CellIndex> = [InteractiveTableView.CellIndex(row: -1, col: col)]
+        for r in 0..<rowCount {
+            cells.insert(InteractiveTableView.CellIndex(row: r, col: col))
+        }
+        return cells
+    }
+
+    static func rowCells(_ row: Int, colCount: Int) -> Set<InteractiveTableView.CellIndex> {
+        var cells: Set<InteractiveTableView.CellIndex> = []
+        for c in 0..<colCount {
+            cells.insert(InteractiveTableView.CellIndex(row: row, col: c))
+        }
+        return cells
+    }
+
+    static func rectangularCells(from a: InteractiveTableView.CellIndex, to b: InteractiveTableView.CellIndex) -> Set<InteractiveTableView.CellIndex> {
+        let minRow = min(a.row, b.row)
+        let maxRow = max(a.row, b.row)
+        let minCol = min(a.col, b.col)
+        let maxCol = max(a.col, b.col)
+        var cells: Set<InteractiveTableView.CellIndex> = []
+        for r in minRow...maxRow {
+            for c in minCol...maxCol {
+                cells.insert(InteractiveTableView.CellIndex(row: r, col: c))
+            }
+        }
+        return cells
+    }
+
+    private func normalizedSelection(_ cells: Set<InteractiveTableView.CellIndex>) -> (rows: [Int], cols: [Int], valid: Set<InteractiveTableView.CellIndex>)? {
+        let valid = cells.filter { $0.col >= 0 && $0.col < headers.count && $0.row >= -1 && $0.row < rows.count }
+        guard !valid.isEmpty else { return nil }
+        let sortedRows = Array(Set(valid.map(\.row))).sorted()
+        let sortedCols = Array(Set(valid.map(\.col))).sorted()
+        return (sortedRows, sortedCols, valid)
+    }
+
+    private func selectedCellValue(row: Int, col: Int, in valid: Set<InteractiveTableView.CellIndex>) -> String {
+        guard valid.contains(InteractiveTableView.CellIndex(row: row, col: col)) else { return "" }
+        if row == -1 {
+            return col < headers.count ? headers[col] : ""
+        }
+        guard row < rows.count, col < rows[row].count else { return "" }
+        return rows[row][col]
+    }
+
+    /// Extracts a valid `MarkdownTableData` for the selected cells. If the header row (`-1`) is not
+    /// included, the first selected row becomes the subtable's header so the result is valid GFM.
+    func subtableData(for cells: Set<InteractiveTableView.CellIndex>) -> MarkdownTableData? {
+        guard let (sortedRows, sortedCols, valid) = normalizedSelection(cells) else { return nil }
+        let subAlignments = sortedCols.map { $0 < alignments.count ? alignments[$0] : .defaultAlignment }
+        let headerRowIndex = sortedRows[0]
+        let subHeaders = sortedCols.map { selectedCellValue(row: headerRowIndex, col: $0, in: valid) }
+        let subRows = sortedRows.dropFirst().map { r in
+            sortedCols.map { selectedCellValue(row: r, col: $0, in: valid) }
+        }
+        return MarkdownTableData(headers: subHeaders, alignments: subAlignments, rows: subRows)
+    }
+
+    /// Formats the selected cells as a valid GFM Markdown subtable.
+    func markdownSubtable(for cells: Set<InteractiveTableView.CellIndex>) -> String? {
+        guard let sub = subtableData(for: cells) else { return nil }
+        return MarkdownParser.tableToMarkdown(headers: sub.headers, alignments: sub.alignments, rows: sub.rows)
+    }
+
+    /// Formats the selected cells as Tab-Separated Values (TSV) for spreadsheet apps like Numbers and Excel.
+    func tsvString(for cells: Set<InteractiveTableView.CellIndex>) -> String? {
+        guard let (sortedRows, sortedCols, valid) = normalizedSelection(cells) else { return nil }
+        return sortedRows.map { r in
+            sortedCols.map { c in
+                Self.tsvEscaped(selectedCellValue(row: r, col: c, in: valid))
+            }.joined(separator: "\t")
+        }.joined(separator: "\n")
+    }
+
+    static func tsvEscaped(_ value: String) -> String {
+        if value.contains("\t") || value.contains("\n") || value.contains("\r") || value.contains("\"") {
+            return "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+        }
+        return value
+    }
+}
+
+@MainActor
+enum TableClipboard {
+    #if os(macOS)
+    @discardableResult
+    static func copy(_ cells: Set<InteractiveTableView.CellIndex>, from data: MarkdownTableData,
+                     flavor: MarkdownFlavor = .github,
+                     to pasteboard: NSPasteboard = .general) -> Bool {
+        guard let markdown = data.markdownSubtable(for: cells),
+              let tsv = data.tsvString(for: cells) else { return false }
+
+        pasteboard.clearContents()
+        let item = NSPasteboardItem()
+
+        let html = DocumentExporter.clipboardHTML(for: DocumentExporter.Source(text: markdown, flavor: flavor, fileURL: nil, title: ""))
+        item.setString(html, forType: .html)
+        if let attributed = DocumentExporter.attributedString(fromHTML: html) {
+            if let rtfData = DocumentExporter.rtfData(from: attributed) {
+                item.setData(rtfData, forType: .rtf)
+            }
+            if let rtfdData = DocumentExporter.rtfdData(from: attributed) {
+                item.setData(rtfdData, forType: .rtfd)
+            }
+        }
+        item.setString(tsv, forType: .tabularText)
+        item.setString(markdown, forType: .swashMarkdown)
+        item.setString(markdown, forType: .string)
+
+        return pasteboard.writeObjects([item])
+    }
+    #else
+    @discardableResult
+    static func copy(_ cells: Set<InteractiveTableView.CellIndex>, from data: MarkdownTableData,
+                     flavor: MarkdownFlavor = .github,
+                     to pasteboard: UIPasteboard = .general) -> Bool {
+        guard let markdown = data.markdownSubtable(for: cells),
+              let tsv = data.tsvString(for: cells) else { return false }
+
+        var item: [String: Any] = [:]
+        item[EditorClipboard.swashMarkdownType] = Data(markdown.utf8)
+        item[UTType.utf8PlainText.identifier] = markdown
+        item[UTType.tabSeparatedText.identifier] = tsv
+        let html = DocumentExporter.clipboardHTML(for: markdown, flavor: flavor)
+        if let htmlData = html.data(using: .utf8) {
+            item[UTType.html.identifier] = htmlData
+        }
+        if let rtfData = DocumentExporter.rtfData(from: html) {
+            item[UTType.rtf.identifier] = rtfData
+        }
+
+        pasteboard.setItems([item])
+        return true
+    }
+    #endif
+}
 
 // MARK: - Previews
 

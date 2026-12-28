@@ -1384,6 +1384,9 @@ class SwashNSTextView: NSTextView {
                   let id = coordinator.writingPartner.activeMarkID else { return false }
             return (coordinator.writingPartner.marks.first { $0.id == id }?.candidates.count ?? 0) > 1
         }
+        if item.action == #selector(copy(_:)), selectedRange().length == 0, activeTableSelectionCell() != nil {
+            return true
+        }
         return super.validateUserInterfaceItem(item)
     }
 
@@ -1435,6 +1438,10 @@ class SwashNSTextView: NSTextView {
     }
 
     override func cancelOperation(_ sender: Any?) {
+        if isStyled, let tableCell = activeTableSelectionCell() {
+            tableCell.clearSelection()
+            return
+        }
         if let coordinator = delegate as? SwashTextView.Coordinator,
            coordinator.textView(self, doCommandBy: #selector(NSResponder.cancelOperation(_:))) {
             return
@@ -1586,11 +1593,27 @@ class SwashNSTextView: NSTextView {
     }
     
     override func copy(_ sender: Any?) {
+        if isStyled, selectedRange().length == 0, let tableCell = activeTableSelectionCell(),
+           tableCell.copySelectedCells(pasteboard: .general) {
+            return
+        }
         if isStyled {
             _ = copyFormattedWithRawFallback(range: selectedRange(), pasteboard: NSPasteboard.general)
         } else {
             super.copy(sender)
         }
+    }
+
+    private func activeTableSelectionCell() -> TableAttachmentCell? {
+        guard let storage = textStorage, storage.length > 0 else { return nil }
+        var found: TableAttachmentCell?
+        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { value, _, stop in
+            if let table = value as? TableTextAttachment, !table.cell.selectedCells.isEmpty {
+                found = table.cell
+                stop.pointee = true
+            }
+        }
+        return found
     }
     
     @discardableResult
@@ -1621,6 +1644,15 @@ class SwashNSTextView: NSTextView {
 
         item.setString(rawMarkdown, forType: .swashMarkdown)
         item.setString(rawMarkdown, forType: .string)
+        if range.length == 1, let table = textStorage.attribute(.attachment, at: range.location, effectiveRange: nil) as? TableTextAttachment {
+            let allCells = MarkdownTableData.rectangularCells(
+                from: InteractiveTableView.CellIndex(row: -1, col: 0),
+                to: InteractiveTableView.CellIndex(row: table.tableData.rows.count - 1, col: max(0, table.tableData.headers.count - 1))
+            )
+            if let tsv = table.tableData.tsvString(for: allCells) {
+                item.setString(tsv, forType: .tabularText)
+            }
+        }
         
         return pasteboard.writeObjects([item])
     }
