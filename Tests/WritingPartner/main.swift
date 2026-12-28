@@ -2849,6 +2849,7 @@ expect("Bonjour , comment ça va . ", "Bonjour, comment ça va. ")
 runFormattingTests()
 runUnmatchedMarksTests()
 runChoicesTests()
+await runDialectTests()
 runRecheckTests()
 
 do {

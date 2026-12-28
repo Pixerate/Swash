@@ -319,6 +319,7 @@ private struct UpdatesSettingsView: View {
 private struct WritingPartnerSettingsView: View {
     @AppStorage(WritingPartnerDefaults.mode) private var mode: WritingPartnerMode = .copyedit
     @AppStorage(WritingPartnerDefaults.ghostwriteStyle) private var ghostwriteStyle: JazzGhostwriteStyle = .general
+    @AppStorage(WritingPartnerDefaults.englishDialect) private var englishDialect: EnglishDialect = .automatic
     @AppStorage("markdownFlavor") private var defaultFlavor: MarkdownFlavor = .github
     private let activeVoice = WritingPartnerActiveVoice.shared
     @State private var proseStats = WritingPartnerStats.load(voice: .punctuate)
@@ -388,6 +389,10 @@ private struct WritingPartnerSettingsView: View {
     var body: some View {
         Form {
             WritingAidsSettingsSection()
+
+            Section {
+                WritingPartnerEnglishDialectPicker(dialect: $englishDialect)
+            }
 
             Section {
                 WritingPartnerDefaultModePicker(mode: $mode)

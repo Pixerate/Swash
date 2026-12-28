@@ -84,6 +84,31 @@ struct WritingPartnerGhostwriteStylePicker: View {
     .frame(width: 460)
 }
 
+/// Regional English spelling variant selector (#SWA-182). Affects local spell checking and
+/// on-device Copyedit even when the Writing Partner is off for new documents.
+struct WritingPartnerEnglishDialectPicker: View {
+    @Binding var dialect: EnglishDialect
+
+    var body: some View {
+        Picker(selection: $dialect) {
+            ForEach(EnglishDialect.allCases) { option in
+                Text(option.pickerTitle()).tag(option)
+            }
+        } label: {
+            Text("English Spelling")
+            Text("Applies to spell checking and on-device Writing Partner.")
+        }
+    }
+}
+
+#Preview("English spelling picker", traits: .sizeThatFitsLayout) {
+    @Previewable @State var dialect = EnglishDialect.automatic
+    Form {
+        WritingPartnerEnglishDialectPicker(dialect: $dialect)
+    }
+    .frame(width: 460)
+}
+
 #if os(iOS)
 /// Opens the Swash Pro paywall from an iPadOS hardware-keyboard menu command (GOTCHAS #142).
 struct ProPaywallAction {

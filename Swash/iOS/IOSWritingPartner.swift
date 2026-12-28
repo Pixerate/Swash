@@ -226,13 +226,25 @@ final class IOSWritingPartnerHost: WritingPartnerHost {
 
     /// The UITextChecker language for the document: its detected language, else the person's.
     static var checkerLanguage: String {
-        let available = UITextChecker.availableLanguages
-        let document = WritingPartnerActiveVoice.shared.documentLanguage.rawValue
-        let preferred = Locale.preferredLanguages.map { $0.replacingOccurrences(of: "-", with: "_") }
-        for candidate in preferred where candidate.hasPrefix(document) {
-            if available.contains(candidate) { return candidate }
-        }
-        return available.first { $0.hasPrefix(document) } ?? available.first ?? "en_US"
+        checkerLanguage(defaults: .standard)
+    }
+
+    static func checkerLanguage(
+        defaults: UserDefaults,
+        availableLanguages: [String] = UITextChecker.availableLanguages,
+        documentLanguage: NLLanguage? = nil,
+        preferredLanguages: [String] = Locale.preferredLanguages,
+        regionIdentifier: String? = Locale.current.region?.identifier
+    ) -> String {
+        let docLang = documentLanguage ?? WritingPartnerActiveVoice.shared.documentLanguage
+        let fallback = availableLanguages.first { $0.hasPrefix("en") } ?? availableLanguages.first ?? "en_US"
+        return WritingPartnerDefaults.englishDialect(defaults).resolvedCheckerLanguage(
+            documentLanguage: docLang,
+            availableLanguages: availableLanguages,
+            preferredLanguages: preferredLanguages,
+            regionIdentifier: regionIdentifier,
+            fallback: fallback
+        )
     }
 
     static func editDistance(_ a: String, _ b: String) -> Int {

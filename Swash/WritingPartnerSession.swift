@@ -2060,13 +2060,16 @@ final class WritingPartnerSession {
         let spellingOn = WritingPartnerDefaults.spelling(defaults)
         let voices = [stats.toVoiceState(spellingOn: spellingOn)]
         let recentFeedback = sessionMemory.recordedFeedback.isEmpty ? nil : sessionMemory.recordedFeedback
+        let requestLanguage: String? = detectedLanguage == .english
+            ? WritingPartnerDefaults.englishDialect(defaults).resolvedDialect()?.bcp47Tag
+            : detectedLanguage.rawValue
         let request = JazzTextLeadRequest(
             paragraph: extracted.paragraph,
             before: extracted.before,
             after: extracted.after,
             flavor: host.partnerFlavor.jazzTextFlavor,
             voices: voices,
-            language: detectedLanguage == .english ? nil : detectedLanguage.rawValue,
+            language: requestLanguage,
             feedback: recentFeedback,
             engagementMode: effectiveMode.engagementMode,
             ghostwriteStyle: effectiveMode == .ghostwrite ? WritingPartnerDefaults.ghostwriteStyle(defaults) : nil,
