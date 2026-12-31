@@ -1,6 +1,6 @@
 #!/bin/sh
 # Swaps the open-source SwashPixie stub for the full package with Pixie (Packages/SwashPixieFull),
-# for official releases and for developers with access to the private Pixerate/pixie repository.
+# for official releases and for developers with access to the private Pixerate/pixie-library repository.
 # Symlinks are resolved (`cp -L`) so the shared interface file comes along as a real file.
 # Undo with `git checkout -- Packages/SwashPixie Swash.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`
 # and `git clean -fd Packages/SwashPixie`.
