@@ -1,6 +1,6 @@
 // swift-tools-version: 6.0
 // Open-source stub for PixerateStickers. In official App Store builds, CI replaces this package
-// directory with a checkout of https://github.com/Pixerate/stickers.git.
+// directory with a checkout of https://github.com/Pixerate/stickers-library.git.
 import PackageDescription
 
 let package = Package(
