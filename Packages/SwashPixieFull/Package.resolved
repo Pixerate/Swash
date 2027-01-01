@@ -1,5 +1,5 @@
 {
-  "originHash" : "be61d0b3d24267418e86e7027d3e3e7a8b6cf95b19f04a3d67ebfeb8d0a9a4fe",
+  "originHash" : "110f721e9a2071b0dbe355e5ca2d1baf2060d106b34f85f5afc09f5ec2785150",
   "pins" : [
     {
       "identity" : "editor-swift",
@@ -20,12 +20,12 @@
       }
     },
     {
-      "identity" : "pixie",
+      "identity" : "pixie-library",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/Pixerate/pixie.git",
+      "location" : "https://github.com/Pixerate/pixie-library.git",
       "state" : {
-        "revision" : "f971d6ecc44605a70306f04316beb437e324af9b",
-        "version" : "0.9.0"
+        "branch" : "feat/jp-176-tool-discovery-and-limit-warning",
+        "revision" : "b6a75ec07335e29027568310f66a430f1d31299e"
       }
     }
   ],

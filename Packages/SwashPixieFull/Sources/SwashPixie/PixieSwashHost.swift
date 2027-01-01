@@ -48,7 +48,9 @@ final class PixieSwashHost: PixieToolHost {
     }
 
     func toolsets() -> [PixieToolset] {
-        document.registry.toolsets().map { PixieToolset(name: $0.name, title: $0.title, description: $0.description) }
+        document.registry.toolsets().map {
+            PixieToolset(name: $0.name, title: $0.title, description: $0.description, skill: $0.skill, tools: $0.tools)
+        }
     }
 
     /**
