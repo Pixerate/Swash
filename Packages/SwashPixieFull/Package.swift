@@ -12,7 +12,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/Pixerate/editor-swift", .upToNextMinor(from: "0.152.0")),
         .package(url: "https://github.com/Pixerate/PixerateAccount", .upToNextMinor(from: "0.6.0")),
-        .package(url: "https://github.com/Pixerate/pixie.git", .upToNextMinor(from: "0.9.0")),
+        .package(url: "https://github.com/Pixerate/pixie-library.git", .upToNextMinor(from: "0.27.0")),
     ],
     targets: [
         .target(
@@ -20,8 +20,17 @@ let package = Package(
             dependencies: [
                 .product(name: "PixerateCore", package: "editor-swift"),
                 .product(name: "PixerateStore", package: "PixerateAccount"),
-                .product(name: "PixieKit", package: "pixie"),
-                .product(name: "PixieUI", package: "pixie"),
+                .product(name: "PixieKit", package: "pixie-library"),
+                .product(name: "PixieUI", package: "pixie-library"),
+            ]
+        ),
+        .testTarget(
+            name: "SwashPixieTests",
+            dependencies: [
+                "SwashPixie",
+                .product(name: "PixerateCore", package: "editor-swift"),
+                .product(name: "PixerateMarkdown", package: "editor-swift"),
+                .product(name: "PixieKit", package: "pixie-library"),
             ]
         ),
     ]

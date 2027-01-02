@@ -15,18 +15,27 @@ import PixieKit
 final class PixieSwashModel {
     let chat: PixieChat
     let host: PixieSwashHost
+    let discoveryHost: PixieDiscoveryHost
     @ObservationIgnored let service: PixieService
 
     init(document: SwashPixieDocument, store: PixerateStore) {
         let host = PixieSwashHost(document: document)
+        let discoveryHost = Self.makeDiscoveryHost(inner: host)
         let service = PixieService(baseURL: store.configuration.baseURL, surface: "text") { request in
             try await PixieSwashModel.send(request, signedBy: store)
         }
         self.host = host
+        self.discoveryHost = discoveryHost
         self.service = service
         // No place: her threads stay in this window and are never stored on Pixerate.
-        chat = PixieChat(service: service, host: { host }, placeId: { nil })
+        chat = PixieChat(service: service, host: { discoveryHost }, placeId: { nil })
         chat.brief = { _ in host.brief() }
+    }
+
+    static func makeDiscoveryHost(inner: PixieSwashHost) -> PixieDiscoveryHost {
+        // Keep Swash's existing document toolsets enabled by default while staying under MAX_CLIENT_TOOLS (120).
+        let defaultToolsets = inner.toolsets().map(\.name)
+        return PixieDiscoveryHost(inner: inner, defaultToolsets: defaultToolsets)
     }
 
     /// Signs a Pixie request with the store (customer and account tokens) and sends it.
