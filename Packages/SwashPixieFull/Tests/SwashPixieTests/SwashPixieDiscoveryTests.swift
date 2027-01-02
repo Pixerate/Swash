@@ -7,44 +7,32 @@ import Testing
 @MainActor
 @Suite("SwashPixie Discovery")
 struct SwashPixieDiscoveryTests {
-    @Test func discoveryHostStaysUnderMaxClientToolsAndExposesDiscovery() throws {
-        let registry = ToolRegistry()
-        try registry.register(AgentToolProvider(
-            id: "swash-doc",
-            title: "Document",
-            tools: [
-                AgentTool(
-                    name: "read_document",
-                    description: "Reads the Markdown document.",
-                    inputSchema: ["type": "object", "properties": [:]],
-                    annotations: ToolAnnotations(readOnlyHint: true),
-                    handler: { _, _ in .text("hello") }
-                ),
-                AgentTool(
-                    name: "replace_range",
-                    description: "Replaces a range of text.",
-                    inputSchema: ["type": "object", "properties": [:]],
-                    handler: { _, _ in .text("ok") }
-                ),
-            ]
-        ))
+    @Test func discoveryHostStaysUnderMaxClientToolsAndExposesRealRegistry() {
+        let session = AgentDocumentSession()
+        session.name = "Notes.md"
+        session.readMarkdown = { "# Notes" }
+        session.readSelection = { nil }
         let doc = SwashPixieDocument(
-            registry: registry,
-            markdown: { "# Notes" },
-            selection: { nil },
-            flavor: { "github" },
-            readOnlyReason: { nil },
-            name: { "Notes.md" }
+            registry: session.registry,
+            markdown: { session.readMarkdown() },
+            selection: { session.readSelection() },
+            flavor: { session.flavor == .slack ? "slack" : "github" },
+            readOnlyReason: { session.readOnlyReason },
+            name: { session.name }
         )
         let host = PixieSwashHost(document: doc)
         let discovery = PixieSwashModel.makeDiscoveryHost(inner: host)
+        let realToolNames = session.registry.listTools().map(\.name)
         let names = discovery.listTools().map(\.name)
+
+        #expect(realToolNames.count >= 10)
         #expect(names.count <= 120)
         #expect(names.contains("list_toolsets"))
         #expect(names.contains("search_tools"))
         #expect(names.contains("enable_tools"))
         #expect(names.contains("disable_tools"))
-        #expect(names.contains("swash-doc__read_document"))
-        #expect(names.contains("swash-doc__replace_range"))
+        for toolName in realToolNames {
+            #expect(names.contains(toolName), "Missing real Swash tool: \(toolName)")
+        }
     }
 }

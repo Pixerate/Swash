@@ -12,7 +12,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/Pixerate/editor-swift", .upToNextMinor(from: "0.152.0")),
         .package(url: "https://github.com/Pixerate/PixerateAccount", .upToNextMinor(from: "0.6.0")),
-        .package(url: "https://github.com/Pixerate/pixie-library.git", branch: "feat/jp-176-tool-discovery-and-limit-warning"),
+        .package(url: "https://github.com/Pixerate/pixie-library.git", .upToNextMinor(from: "0.27.0")),
     ],
     targets: [
         .target(
@@ -29,6 +29,7 @@ let package = Package(
             dependencies: [
                 "SwashPixie",
                 .product(name: "PixerateCore", package: "editor-swift"),
+                .product(name: "PixerateMarkdown", package: "editor-swift"),
                 .product(name: "PixieKit", package: "pixie-library"),
             ]
         ),
